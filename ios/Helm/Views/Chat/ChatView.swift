@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var renameText = ""
     @State private var confirmDelete = false
     @State private var copiedTmux = false
+    @AppStorage("helm.chat.showToolDetails") private var showToolDetails = false
 
     private var accent: Color { HarnessStyle.of(model.session.harness).color }
 
@@ -24,10 +25,20 @@ struct ChatView: View {
                         if model.transcript.isEmpty && model.pending.isEmpty {
                             EmptyChatHeader(session: model.session)
                         }
-                        ForEach(model.transcript.items) { item in
-                            ChatItemView(item: item, accent: accent, isLive: model.isRunning)
-                                .id(item.id)
-                                .transition(HelmMotion.appear)
+                        let rows = ChatRow.build(model.transcript.items, groupTools: !showToolDetails)
+                        let liveActivity = model.isRunning ? ChatRow.trailingActivityId(rows) : nil
+                        ForEach(rows) { row in
+                            switch row {
+                            case .item(let item):
+                                ChatItemView(item: item, accent: accent, isLive: model.isRunning)
+                                    .id(item.id)
+                                    .transition(HelmMotion.appear)
+                            case .activity(let id, let items):
+                                ToolActivityScene(items: items, accent: accent,
+                                                  isActive: id == liveActivity)
+                                    .id(id)
+                                    .transition(HelmMotion.appear)
+                            }
                         }
                         ForEach(model.pending) { p in
                             PendingBubble(message: p, accent: accent, reconnecting: model.isReconnecting,
@@ -188,3 +199,67 @@ struct ChatView: View {
     }
 }
 
+
+/// A chat list row: a plain item, or (when tool details are hidden) a run of
+/// consecutive tool calls and the thinking between them, shown as one animated scene.
+enum ChatRow: Identifiable {
+    case item(ChatItem)
+    case activity(id: String, items: [ChatItem])
+
+    var id: String {
+        switch self {
+        case .item(let i): return i.id
+        case .activity(let id, _): return id
+        }
+    }
+
+    static func build(_ items: [ChatItem], groupTools: Bool) -> [ChatRow] {
+        guard groupTools else { return items.map { .item($0) } }
+        var rows: [ChatRow] = []
+        var run: [ChatItem] = []
+        var pendingThinking: [ChatItem] = []
+
+        func flush() {
+            if run.contains(where: { if case .tool = $0.kind { return true } else { return false } }) {
+                // Key by the first item so the row keeps its identity as the run grows.
+                rows.append(.activity(id: "activity-" + run[0].id, items: run))
+            } else {
+                rows.append(contentsOf: run.map { .item($0) })
+            }
+            run = []
+        }
+
+        for item in items {
+            switch item.kind {
+            case .tool:
+                run.append(contentsOf: pendingThinking)
+                pendingThinking = []
+                run.append(item)
+            case .thinking:
+                // Thinking inside a run of tools folds into it; before any tool it stands alone.
+                if run.isEmpty { rows.append(.item(item)) } else { pendingThinking.append(item) }
+            default:
+                flush()
+                rows.append(contentsOf: pendingThinking.map { .item($0) })
+                pendingThinking = []
+                rows.append(.item(item))
+            }
+        }
+        flush()
+        rows.append(contentsOf: pendingThinking.map { .item($0) })
+        return rows
+    }
+
+    /// The activity row the agent is still inside: the last one, with only thinking after it.
+    static func trailingActivityId(_ rows: [ChatRow]) -> String? {
+        for row in rows.reversed() {
+            switch row {
+            case .activity(let id, _): return id
+            case .item(let i):
+                if case .thinking = i.kind { continue }
+                return nil
+            }
+        }
+        return nil
+    }
+}

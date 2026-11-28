@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var inbox = CertInbox.shared
     @State private var p12Password = ""
     @State private var certError: String?
+    @AppStorage("helm.chat.showToolDetails") private var showToolDetails = false
 
     private var draft: ServerConfig { ServerConfig(urlString: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
@@ -139,6 +140,20 @@ struct SettingsView: View {
                 HelmSectionHeader(title: "Client certificate")
             } footer: {
                 Text("Or share the .p12 to Helm from Telegram, Mail or Files. Password is in Bitwarden as \u{201C}Helm Client Cert\u{201D}. Required for the public https route, which rejects any device without it before helmd is reached. Not needed over WireGuard.")
+                    .foregroundStyle(HelmColor.textTertiary)
+            }
+            .helmRow()
+
+            Section {
+                Toggle(isOn: $showToolDetails) {
+                    Label("Show raw tool output", systemImage: "terminal")
+                        .foregroundStyle(HelmColor.textPrimary)
+                }
+                .tint(HelmColor.lime)
+            } header: {
+                HelmSectionHeader(title: "Chat")
+            } footer: {
+                Text("Off: while the agent works you see an animation for each kind of step (shell, reading, editing, searching, web, helpers), and finished steps fold into one line. Tap that line to see the commands and output. On: every tool call is shown as its own card.")
                     .foregroundStyle(HelmColor.textTertiary)
             }
             .helmRow()

@@ -10,6 +10,11 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.5.0 (2026-11-28)
+- New: while an agent works, its tool calls play as an animated scene instead of raw shell output. Each kind of step has its own loop: a scrolling terminal for shell commands, turning pages for reads, a scribbling pencil for edits, a sweeping lens for searches, a spinning globe for web fetches, orbiting helpers for subagents, and ticking boxes for to-do lists. A rotating caption and a trail of step icons go with it.
+- New: when the steps finish, the run folds to one line (e.g. "7 steps", or "7 steps · 1 failed"). Tap it to see the commands and their output.
+- New: **Settings → Chat → Show raw tool output** brings back the old per-call cards. Reduce Motion shows a still icon instead of the animation.
+
 ## iOS 1.4.0 (2026-11-26)
 - New: the **Box** tab is now a live controller dashboard. It shows CPU, memory, load and disk rings, and a 15m or 1h history chart for CPU, memory, swap, load, network or disk I/O.
 - New: an **Attention** strip lists failed units, unhealthy or restarting containers, full disks, hung mounts, and memory, swap or load pressure. Tap an alert to open its logs or the right screen.
