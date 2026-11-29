@@ -521,6 +521,13 @@ class ShellBody(BaseModel):
     timeout: int = 120
 
 
+@app.get("/box/git")
+def box_git(path: str = Query(...), authorization: Optional[str] = Header(None)):
+    """Read-only git status + diff of a folder (the Windows Changes panel)."""
+    check_auth(authorization)
+    return box.git_info(path)
+
+
 @app.post("/box/shell")
 def box_shell(body: ShellBody, authorization: Optional[str] = Header(None)):
     check_auth(authorization)

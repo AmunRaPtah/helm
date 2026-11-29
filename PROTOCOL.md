@@ -137,6 +137,7 @@ bounded (shell/tmux/transcript capped at ~20 KB).
 | method | path | body | returns |
 |---|---|---|---|
 | GET | `/box/system` | | `{uptime_seconds, loadavg:[3], cpus, mem_total_mb, mem_available_mb, mem_used_mb, swap_total_mb, swap_used_mb, disk_total_gb, disk_free_gb, disk_used_pct, hostname, now}` |
+| GET | `/box/git?path=` | | `{ok, path, root, branch, status:[{code, path}], status_truncated, diff, truncated}`; read-only `git status --porcelain` plus `git diff HEAD` of the folder's repo. Each git call is time-limited (15-20s), status is capped at 400 entries and diff at 200 KB (`truncated:true` past that). A folder outside a repo returns `{ok:false, error}` |
 | GET | `/box/tmux` | | `{"sessions":[{name, windows, created, attached, is_helm, last_active, idle_hours}]}` (all tmux sessions, not just `hx-*`) |
 | GET | `/box/tmux/{name}/capture?lines=200` | | `{name, text}` last N lines of the pane |
 | POST | `/box/tmux/{name}/send` | `{keys}` | `{ok}` types keys literally (no tmux key names or flags), then Enter |

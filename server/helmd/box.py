@@ -347,3 +347,45 @@ def run_shell(cmd: str, cwd: str = None, timeout: int = 120) -> dict:
         return {"ok": p.returncode == 0, "exit": p.returncode, "output": out[-20000:]}
     except Exception as e:
         return {"ok": False, "exit": -1, "output": str(e)[:1000]}
+
+
+# -------------------------------------------------------------------- git
+
+GIT_DIFF_CAP = 200_000
+GIT_STATUS_CAP = 400
+
+
+def git_info(path: str) -> dict:
+    """Read-only git view of a working folder: branch, short status, and the
+    working-tree diff against HEAD (staged + unstaged). Bounded: 15s per git
+    call, status capped at 400 entries, diff capped at 200 KB."""
+    path = os.path.realpath(path or "")
+    if not os.path.isdir(path):
+        return {"ok": False, "error": "not a directory", "path": path}
+
+    def git(*args, timeout=15):
+        try:
+            r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True,
+                               errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat"})
+            return r.returncode, r.stdout
+        except Exception as e:
+            return -1, str(e)
+
+    rc, root = git("rev-parse", "--show-toplevel")
+    if rc != 0:
+        return {"ok": False, "error": "not a git repository", "path": path}
+    root = root.strip()
+    _, branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    _, st = git("status", "--porcelain=v1", "--untracked-files=normal")
+    status = []
+    for line in st.splitlines()[:GIT_STATUS_CAP]:
+        if len(line) > 3:
+            status.append({"code": line[:2], "path": line[3:]})
+    rc, diff = git("diff", "HEAD", "--no-color", "--no-ext-diff", timeout=20)
+    if rc != 0:  # no commits yet
+        _, diff = git("diff", "--no-color", "--no-ext-diff", timeout=20)
+    truncated = len(diff) > GIT_DIFF_CAP
+    return {"ok": True, "path": path, "root": root, "branch": branch.strip(),
+            "status": status, "status_truncated": len(st.splitlines()) > GIT_STATUS_CAP,
+            "diff": diff[:GIT_DIFF_CAP], "truncated": truncated}
