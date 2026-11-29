@@ -330,7 +330,7 @@ function drawChart(wrap, points, series, cpus) {
   });
   svg.addEventListener("mouseleave", () => { vline.setAttribute("visibility", "hidden"); readout.classList.add("hidden"); });
   const legend = keys.length > 1 ? h("div", { class: "bx-legend" }, keys.map(([, lbl, color]) => h("span", {}, h("i", { style: { background: color } }), lbl))) : null;
-  wrap.replaceChildren(svg, readout, legend);
+  wrap.replaceChildren(...[svg, readout, legend].filter(Boolean));
 }
 
 function buildDashboard() {

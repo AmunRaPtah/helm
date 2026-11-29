@@ -75,7 +75,7 @@
 .bx-chart-skel { height: 140px; border-radius: var(--r); }
 .bx-chart-svg { display: block; width: 100%; overflow: visible; }
 .bx-grid { stroke: var(--line-soft); stroke-width: 1; }
-.bx-axis { fill: var(--text3); font: 10px var(--mono); }
+.bx-axis { fill: var(--text3); stroke: none; font: 10px var(--mono); }
 .bx-area { opacity: 0.12; stroke: none; }
 .bx-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .bx-rule { stroke: var(--amber); stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.8; }

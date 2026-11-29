@@ -13,7 +13,7 @@ import { provideCommands } from "./core.js";
 
 on("palette", () => openPalette());
 
-const VIEWS = [["chats", "Chats", "chat"], ["box", "Box", "cpu"], ["files", "Files", "folder"], ["drop", "Drop", "drop"], ["settings", "Settings", "gear"]];
+const VIEWS = [["chats", "Chats", "chat"], ["box", "Box", "cpu"], ["files", "Files", "folder"], ["drop", "Drop", "drop"], ["settings", "Settings", "sliders"]];
 
 // ---------- theme ----------
 function applyTheme() {
@@ -77,7 +77,7 @@ views.set("settings", {
   mounted: false,
   mount(el) {
     el.append(h("div", { class: "settings-view" },
-      h("header", { class: "view-head" }, h("div", { class: "vh-title" }, icon("gear"), h("h2", {}, "Settings"))),
+      h("header", { class: "view-head" }, h("div", { class: "vh-title" }, icon("sliders"), h("h2", {}, "Settings"))),
       h("section", { class: "set-card" }, h("h4", {}, "Appearance"),
         h("div", { class: "set-row" }, h("div", {}, h("div", { class: "set-label" }, "Theme"), h("div", { class: "small muted" }, "Dark is the default; System follows Windows.")),
           seg("theme", [["dark", "Dark"], ["light", "Light"], ["system", "System"]])),

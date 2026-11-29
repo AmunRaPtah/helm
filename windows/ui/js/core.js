@@ -56,6 +56,7 @@ const P = {
   helpers: "M8 8a3 3 0 1 0 0-.1zM16 8a3 3 0 1 0 0-.1zM3 20c0-3 2-5 5-5s5 2 5 5M11 20c0-3 2-5 5-5s5 2 5 5",
   todo: "M4 6l1.5 1.5L8 5M11 6h9M4 12l1.5 1.5L8 11M11 12h9M4 18h4M11 18h9",
   gear: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2",
+  sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   chevron: "M9 6l6 6-6 6",
   down: "M6 9l6 6 6-6",
   check: "M5 12l5 5 9-10",

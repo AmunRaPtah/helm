@@ -10,6 +10,18 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.0.0 (2026-11-29)
+- New: **Drop**, the same thread as the phone. Send files and notes, see and save what `helm-send` delivers, with an unread badge on the rail. Drop files onto the window to send them.
+- New: **Box** is a controller. It has a dashboard with CPU, memory, load and disk rings, a 15m or 1h history chart and an Attention strip. Containers are grouped by compose project, with actions and searchable, followable logs. Services have actions and the unit journal. Processes take signals. Network shows WireGuard peers, interfaces and ports. Cron schedules are in plain English. Quick actions can be edited. The first container scan can take about two minutes, and a loading state shows while it runs.
+- New: tool calls play as animated scenes per kind of step, with a rotating caption and a step trail. Finished runs fold to one line (e.g. "7 steps · 1 failed") and expand on click. **Settings → Show raw tool output** brings back per-call cards.
+- New: a project sidebar. Sessions are grouped by folder, the groups collapse, each session has a status dot, and the list is searchable. New sessions start from a composer: pick the folder, harness and model, then type the first message.
+- New: tool blocks collapse. Edit, MultiEdit and Write show red/green diffs, Bash shows the command with collapsible output, and TodoWrite shows a plan panel.
+- New: a resizable side panel (Ctrl+\) with Changes (files the session touched, plus a git diff when available), Preview (any file, highlighted) and Terminal (the session's tmux pane).
+- New: a command palette (Ctrl+K), full keyboard control, a shortcuts list (Ctrl+/) and a usage meter in the chat header.
+- Design: rebuilt as ES modules with no framework or bundler. The look is calm, dense and dark-first, with a light theme. Animations respect the reduced-motion setting.
+- Fix: a hidden sidebar or panel no longer collapses the main view, and long session lists no longer stretch the window.
+- helmd: new `GET /box/git` (read-only status and diff for a folder, bounded like `/box/*`). The panel falls back to the shell when the server is older.
+
 ## iOS 1.5.0 (2026-11-28)
 - New: while an agent works, its tool calls play as an animated scene instead of raw shell output. Each kind of step has its own loop: a scrolling terminal for shell commands, turning pages for reads, a scribbling pencil for edits, a sweeping lens for searches, a spinning globe for web fetches, orbiting helpers for subagents, and ticking boxes for to-do lists. A rotating caption and a trail of step icons go with it.
 - New: when the steps finish, the run folds to one line (e.g. "7 steps", or "7 steps · 1 failed"). Tap it to see the commands and their output.

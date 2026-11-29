@@ -1,6 +1,8 @@
 # Helm for Windows
 
-A desktop client for helmd, built with Tauri 2: Chats, Box (system, tmux, services, shell) and Files.
+A desktop client for helmd, built with Tauri 2: Chats (with a Changes / Preview / Terminal side
+panel), Box (dashboard, containers, services, processes, network, cron, quick actions, tmux, shell),
+Files and Drop.
 It connects to the public mTLS route (`https://helm.178-18-250-254.sslip.io`) with its own client
 certificate (`CN=helm-windows-1`).
 
@@ -44,5 +46,34 @@ if it might have leaked.
 
 ## Shortcuts
 
-Enter sends, Shift+Enter adds a new line, `/` completes commands, Ctrl+N opens a new chat,
-Ctrl+L locks. Drop files on a chat to attach them, or on Files to upload them to the current folder.
+Ctrl+/ shows this list in the app. Ctrl+K opens the command palette, which reaches every action.
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+K | Command palette |
+| Ctrl+/ | Shortcuts list |
+| Ctrl+L | Lock Helm |
+| Ctrl+1 … 5 | Chats, Box, Files, Drop, Settings |
+| Esc | Close the dialog or palette |
+| Ctrl+N | New session (Ctrl+Enter starts it) |
+| Ctrl+F | Search sessions (↑ ↓ Enter to pick) |
+| Alt+↑ / Alt+↓ | Previous / next session |
+| Ctrl+. | Interrupt the running turn |
+| Ctrl+M | Switch model |
+| Ctrl+\ | Toggle the side panel |
+| Ctrl+Shift+1 / 2 / 3 | Panel: Changes, Preview, Terminal |
+| Enter / Shift+Enter | Send / new line |
+| `/` | Slash commands (↑ ↓ Tab to pick) |
+
+Drop files on a chat to attach them, on Files to upload them to the current folder, or on Drop to
+send them to the phone.
+
+## UI development without Windows
+
+`tools/devshim.py` serves `ui/` in an ordinary browser on 127.0.0.1 and fakes the Tauri API. It
+forwards calls to helmd with the token it reads from `~/.helm/token` at run time. The shim sits
+outside `ui/` (the bundled `frontendDist`), so it never ships, and it never writes the token anywhere.
+
+```sh
+python3 windows/tools/devshim.py --port 8765   # then open http://127.0.0.1:8765/
+```

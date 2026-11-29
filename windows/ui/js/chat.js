@@ -463,10 +463,10 @@ function renderLive() {
   const lastRow = ui.items.lastElementChild;
   const sceneShowing = lastRow && lastRow.classList.contains("act-live");
   const offline = c.streamId == null && c.gen > 0 && c.backoff > 1000;
-  ui.live.replaceChildren(
+  ui.live.replaceChildren(...[
     rc ? h("div", { class: "reconnect" }, h("span", { class: "spinner" }), rc) : null,
     offline && !rc ? h("div", { class: "reconnect" }, h("span", { class: "spinner" }), "Stream disconnected, reconnecting…") : null,
-    state === "running" && !sceneShowing ? h("div", { class: "typing" }, h("i"), h("i"), h("i")) : null);
+    state === "running" && !sceneShowing ? h("div", { class: "typing" }, h("i"), h("i"), h("i")) : null].filter(Boolean));
   if (state !== lastLive && c.pending.some((p) => p.state === "sending")) renderPending();
   lastLive = state;
 }
@@ -483,7 +483,7 @@ function renderHead() {
   ui.sub.textContent = [tilde(s.cwd), s.profile, s.permission].filter(Boolean).join(" · ");
   const hx = harnessOf(s.harness);
   const switchable = !!(hx && hx.models && hx.models.length);
-  ui.model.replaceChildren(icon("cpu"), h("span", {}, s.model || (hx && hx.default_model) || "default"), switchable ? icon("down") : null);
+  ui.model.replaceChildren(icon("cpu"), h("span", {}, s.model || (hx && hx.default_model) || "default"), ...(switchable ? [icon("down")] : []));
   ui.model.disabled = !switchable;
   ui.model.classList.toggle("fixed", !switchable);
   ui.interrupt.classList.toggle("hidden", s.state !== "running");
@@ -491,7 +491,7 @@ function renderHead() {
   const u = c.usage;
   ui.usage.classList.toggle("hidden", !u.n);
   if (u.n) {
-    ui.usage.replaceChildren(icon("pulse"), h("span", { class: "num" }, `${kfmt(u.input)} in`), h("span", { class: "num" }, `${kfmt(u.output)} out`), u.cost ? h("span", { class: "num cost" }, `$${u.cost < 10 ? u.cost.toFixed(3) : u.cost.toFixed(2)}`) : null);
+    ui.usage.replaceChildren(icon("pulse"), h("span", { class: "num" }, `${kfmt(u.input)} in`), h("span", { class: "num" }, `${kfmt(u.output)} out`), u.cost ? h("span", { class: "num cost" }, `$${u.cost < 10 ? u.cost.toFixed(3) : u.cost.toFixed(2)}`) : "");
     ui.usage.title = `${u.n} usage report${u.n > 1 ? "s" : ""}: ${u.input.toLocaleString()} input + ${u.output.toLocaleString()} output tokens${u.cost ? `, $${u.cost.toFixed(4)}` : ""}`;
   }
   renderLive();
@@ -513,7 +513,7 @@ function renderPlan() {
       h("span", { class: "plan-bar" }, h("i", { style: { width: `${(done / p.length) * 100}%` } })),
       icon(open ? "down" : "chevron", "plan-chev"),
       h("button", { class: "icon-btn small", title: "Hide plan", onclick: (e) => { e.stopPropagation(); c.planHidden = true; renderPlan(); } }, icon("x"))),
-    open ? planList(p) : null);
+    ...(open ? [planList(p)] : []));
 }
 
 // ---------- actions ----------
