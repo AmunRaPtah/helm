@@ -498,6 +498,66 @@ async fn download_inner(
     Ok(total)
 }
 
+/// Fetch a small box file into memory for previews and image thumbnails.
+/// Returns `{size, truncated, text}` for UTF-8 content, otherwise
+/// `{size, truncated, b64}`. Capped at `max_bytes` (default 512 KB, max 8 MB).
+#[tauri::command]
+async fn fetch_file(remote_path: String, max_bytes: Option<u64>, state: State<'_, AppState>) -> Result<Value, String> {
+    let cap = max_bytes.unwrap_or(512 * 1024).min(8 * 1024 * 1024) as usize;
+    let c = conn(&state).await?;
+    let resp = c
+        .http
+        .get(url(&c, "/box/fs/download")?)
+        .query(&[("path", remote_path.as_str())])
+        .bearer_auth(&c.token)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("Network: {e}"))?;
+    if !resp.status().is_success() {
+        return into_json(resp).await;
+    }
+    let size = resp.content_length().unwrap_or(0);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        let room = cap - buf.len();
+        if chunk.len() > room {
+            buf.extend_from_slice(&chunk[..room]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let size = if size == 0 { buf.len() as u64 } else { size };
+    if !buf.contains(&0u8) {
+        // A cut can land inside a multi-byte character; drop up to 3 bytes.
+        for cut in 0..4usize.min(buf.len() + 1) {
+            if let Ok(s) = std::str::from_utf8(&buf[..buf.len() - cut]) {
+                if cut == 0 || truncated {
+                    return Ok(json!({"size": size, "truncated": truncated, "text": s}));
+                }
+            }
+        }
+    }
+    Ok(json!({"size": size, "truncated": truncated, "b64": b64(&buf)}))
+}
+
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for ch in data.chunks(3) {
+        let n = (ch[0] as u32) << 16 | (*ch.get(1).unwrap_or(&0) as u32) << 8 | *ch.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if ch.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if ch.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 /// Open the live event stream for a session. Frames arrive as `ws` events:
 /// `{id, data}` per frame, then `{id, closed: true, error?}` once.
 #[tauri::command]
@@ -590,7 +650,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_folder, download, cancel_transfer, ws_open, ws_send, ws_close])
+        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_folder, download, cancel_transfer, fetch_file, ws_open, ws_send, ws_close])
         .run(tauri::generate_context!())
         .expect("error while running Helm");
 }

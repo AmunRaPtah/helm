@@ -1,0 +1,336 @@
+// Helm for Windows 2.0: shared helpers. Every view module imports from here.
+// All network goes through the Rust side (invoke), which holds the decrypted
+// credentials only while unlocked.
+
+export const T = window.__TAURI__;
+export const invoke = T.core.invoke;
+export const $ = (id) => document.getElementById(id);
+export const md = window.renderMarkdown;
+export const esc = window.escapeHtml;
+export const U = window.HelmUtil;
+export const enc = encodeURIComponent;
+
+export const api = (method, path, body = null, timeoutSecs = null) => invoke("api", { method, path, body, timeoutSecs });
+
+/** Read a small box file: {size, truncated, text} or {size, truncated, b64}. */
+export const fetchFile = (remotePath, maxBytes = 512 * 1024) => invoke("fetch_file", { remotePath, maxBytes });
+
+export const HARNESS = {
+  claude: ["#D97757", "Claude"], codex: ["#10A37F", "Codex"], ds: ["#4D6BFE", "DeepSeek"],
+  cc: ["#A970FF", "Compound"], agy: ["#F4B400", "Antigravity"], dsh: ["#38BDF8", "DSH"],
+  glm: ["#22C55E", "GLM"], dsv: ["#0EA5E9", "DeepSeek V4"], sukuna: ["#DC2626", "Sukuna"],
+  venice: ["#F97316", "Venice"], api: ["#64748B", "API"],
+};
+export const hstyle = (id) => HARNESS[(id || "").toLowerCase()] || ["#8A93A0", id || "?"];
+
+export function h(tag, attrs = {}, ...kids) {
+  const e = tag === "svg" || tag === "path" ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.setAttribute("class", v);
+    else if (k === "html") e.innerHTML = v;
+    else if (k.startsWith("on") && typeof v === "function") e.addEventListener(k.slice(2), v);
+    else if (k === "style" && typeof v === "object") {
+      for (const [sk, sv] of Object.entries(v)) sk.startsWith("--") ? e.style.setProperty(sk, sv) : (e.style[sk] = sv);
+    } else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
+  return e;
+}
+
+// ---------- icons (24x24 stroke paths) ----------
+const P = {
+  chat: "M4 5h16v11H9l-5 4z",
+  drop: "M12 3v12M7 10l5 5 5-5M4 19h16",
+  box: "M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8",
+  files: "M3 6h6l2 2h10v11H3z",
+  settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12l2-1-1-3-2 .3-1.3-1.3L17 5l-3-1-1 2h-2L10 4 7 5l.3 2L6 8.3 4 8l-1 3 2 1v0l-2 1 1 3 2-.3L7.3 17 7 19l3 1 1-2h2l1 2 3-1-.3-2 1.3-1.3 2 .3 1-3z",
+  lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
+  plus: "M12 5v14M5 12h14",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5",
+  terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5",
+  pages: "M7 3h8l4 4v14H7zM15 3v4h4M10 12h6M10 16h6",
+  pencil: "M4 20l4-1 11-11-3-3L5 16zM14 6l3 3",
+  lens: "M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  helpers: "M8 8a3 3 0 1 0 0-.1zM16 8a3 3 0 1 0 0-.1zM3 20c0-3 2-5 5-5s5 2 5 5M11 20c0-3 2-5 5-5s5 2 5 5",
+  todo: "M4 6l1.5 1.5L8 5M11 6h9M4 12l1.5 1.5L8 11M11 12h9M4 18h4M11 18h9",
+  gear: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2",
+  chevron: "M9 6l6 6-6 6",
+  down: "M6 9l6 6 6-6",
+  check: "M5 12l5 5 9-10",
+  x: "M6 6l12 12M18 6L6 18",
+  warn: "M12 3l10 18H2zM12 10v5M12 18v.5",
+  folder: "M3 6h6l2 2h10v11H3z",
+  file: "M7 3h8l4 4v14H7zM15 3v4h4",
+  panel: "M3 4h18v16H3zM15 4v16",
+  sidebar: "M3 4h18v16H3zM9 4v16",
+  play: "M7 5l12 7-12 7z",
+  stop: "M7 7h10v10H7z",
+  refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  send: "M4 12l16-8-6 16-2-7z",
+  attach: "M20 11l-8 8a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8",
+  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+  cpu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
+  copy: "M8 8h12v12H8zM4 16V4h12",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  diff: "M6 3v12M3 9h6M15 21V9M12 15h6M18 3a3 3 0 1 0 0 .1",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  command: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
+  keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5",
+  moon: "M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z",
+  note: "M5 4h14v12l-4 4H5zM15 20v-4h4",
+  image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 9h.01",
+  zip: "M7 3h10v18H7zM12 3v2M12 7v2M12 11v2M11 15h2v3h-2z",
+  question: "M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .9-1 1.7V15M12 18v.5",
+  arrowdown: "M12 4v14M6 12l6 6 6-6",
+  arrowup: "M12 20V6M6 12l6-6 6 6",
+  wrench: "M14 6a4 4 0 0 0 5 5l-9 9-3-3 9-9a4 4 0 0 1-2-2z",
+  pulse: "M3 12h4l3-7 4 14 3-7h4",
+  network: "M12 3v6M5 21v-4h14v4M12 9a2 2 0 1 0 0 .1M12 11v6",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  burst: "M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4 4M15 15l4 4M5 19l4-4M15 9l4-4",
+  reaper: "M4 20L16 8M14 4a8 8 0 0 1 6 8c-3-1-5-3-6-8z",
+  shell: "M4 17l6-5-6-5M12 19h8",
+  tmux: "M3 4h18v16H3zM12 4v16M12 12h9",
+  service: "M5 5h14v5H5zM5 14h14v5H5zM8 7.5h.01M8 16.5h.01",
+  procs: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  dot: "M12 12h.01",
+};
+export function icon(name, cls = "") {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  if (cls) s.setAttribute("class", cls);
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", P[name] || P.dot);
+  s.append(p);
+  return s;
+}
+export const ICONS = Object.keys(P);
+
+// ---------- formatting ----------
+export function ago(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
+  return new Date(ts * 1000).toLocaleDateString();
+}
+export const kfmt = (n) => (n == null ? "?" : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+export const bytes = (n) => {
+  if (n == null) return "";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+};
+/** SI rate, e.g. "1.2 MB/s" (1000 steps, as the iOS dashboard). */
+export const rate = (n) => {
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  n = n || 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return `${n < 100 ? n.toFixed(1) : n.toFixed(0)} ${u[i]}/s`;
+};
+export const cid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+export const tilde = (p) => (p || "").replace(/^\/root(?=\/|$)/, "~");
+export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// ---------- app state + bus ----------
+export const app = { unlocked: false, view: "chats" };
+const bus = new EventTarget();
+export const on = (name, fn) => bus.addEventListener(name, (e) => fn(e.detail));
+export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));
+
+// ---------- settings (localStorage, no secrets) ----------
+const SKEY = "helm.settings.v2";
+const DEFAULTS = { theme: "dark", rawTools: false, panelOpen: false, panelWidth: 440, panelTab: "changes", sidebarWidth: 280, collapsed: [], recents: [], dropSeen: 0 };
+let S = { ...DEFAULTS };
+try { S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SKEY) || "{}") }; } catch { /* default */ }
+export const settings = {
+  get: (k) => S[k],
+  set: (k, v) => { S[k] = v; try { localStorage.setItem(SKEY, JSON.stringify(S)); } catch { /* full */ } emit("setting", { k, v }); },
+};
+export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- toasts and modals ----------
+export function toast(text, kind = "") {
+  const t = h("div", { class: `toast ${kind}` }, text);
+  $("toasts").append(t);
+  setTimeout(() => t.classList.add("out"), 3200);
+  setTimeout(() => t.remove(), 3700);
+}
+export const fail = (e) => toast(String(e && e.message ? e.message : e), "bad");
+
+export const openModals = new Set(); // close functions, so locking dismisses them
+export function modal(title, body, buttons, opts = {}) {
+  return new Promise((resolve) => {
+    let busy = false;
+    const close = (v) => {
+      openModals.delete(close);
+      root.remove();
+      document.removeEventListener("keydown", onKey, true);
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === "Escape" && !busy) { e.stopPropagation(); e.preventDefault(); close(null); } };
+    const btns = buttons.map((b) => h("button", { class: `btn ${b.kind || "ghost"}`, onclick: async () => {
+      // An async action (e.g. "Start" creating a session) runs once: a second
+      // click while it is in flight used to create a duplicate session.
+      if (busy) return;
+      if (!b.value) { close(b.result); return; }
+      busy = true;
+      btns.forEach((x) => (x.disabled = true));
+      let v;
+      try { v = await b.value(); } finally { busy = false; btns.forEach((x) => (x.disabled = false)); }
+      if (v !== undefined && openModals.has(close)) close(v);
+    } }, b.label));
+    const root = h("div", { class: "modal-back", onmousedown: (e) => e.target === root && !busy && close(null) },
+      h("div", { class: `modal ${opts.wide ? "wide" : ""}` },
+        h("h3", {}, title),
+        h("div", { class: "modal-body" }, typeof body === "function" ? body(close) : body),
+        btns.length ? h("div", { class: "modal-foot" }, btns) : null));
+    openModals.add(close);
+    document.addEventListener("keydown", onKey, true);
+    $("modal-root").append(root);
+    const f = root.querySelector("input,textarea,select");
+    if (f) setTimeout(() => f.focus(), 30);
+  });
+}
+export async function ask(title, label, value = "") {
+  const inp = h("input", { value, class: "wide" });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.closest(".modal").querySelector(".modal-foot .primary").click(); });
+  return modal(title, h("label", { class: "field" }, label, inp), [
+    { label: "Cancel", result: null },
+    { label: "OK", kind: "primary", result: undefined, value: () => inp.value },
+  ]);
+}
+export const confirmBox = (title, text, label = "Delete", kind = "danger") =>
+  modal(title, h("p", {}, text), [{ label: "Cancel", result: false }, { label, kind, result: true }]);
+
+/** A read-only text sheet (command output, logs). */
+export function textSheet(title, text, extra = null) {
+  return modal(title, h("div", { class: "sheet" }, extra, h("pre", { class: "mono out-pre" }, text || "(no output)")),
+    [{ label: "Copy", value: () => { navigator.clipboard.writeText(text || ""); toast("Copied"); return undefined; } }, { label: "Close", kind: "primary", result: null }], { wide: true });
+}
+
+// ---------- timers ----------
+// every(): cleared on lock. Views use their own loop() for "while visible".
+export const timers = new Set();
+export function every(ms, fn) { const t = setInterval(fn, ms); timers.add(t); return t; }
+export function clearEvery(t) { clearInterval(t); timers.delete(t); }
+export function stopTimers() { timers.forEach(clearInterval); timers.clear(); }
+
+/**
+ * Poll fn every ms while active() holds. Returns stop(). The first call runs
+ * at once; a slow call never overlaps the next tick.
+ */
+export function loop(fn, ms, active = () => true) {
+  let stopped = false, t = null;
+  const tick = async () => {
+    if (stopped) return;
+    if (app.unlocked && active()) { try { await fn(); } catch { /* the view shows its own error */ } }
+    if (!stopped) t = setTimeout(tick, typeof ms === "function" ? ms() : ms);
+  };
+  tick();
+  return () => { stopped = true; clearTimeout(t); };
+}
+
+// ---------- transfers ----------
+// Every upload/download carries a transfer id; Rust streams "transfer"
+// events {id, done, total} and aborts when cancel_transfer is called.
+const transfers = new Map();
+export const isCancel = (e) => String(e) === "cancelled";
+T.event.listen("transfer", (e) => {
+  const t = transfers.get(e.payload.id);
+  if (!t) return;
+  t.done = e.payload.done;
+  t.total = e.payload.total;
+  renderTransfer(t);
+  if (t.onProgress) t.onProgress(t);
+});
+export function transferPct(t) { return t.total ? Math.min(100, (t.done / t.total) * 100) : 0; }
+function renderTransfer(t) {
+  const secs = (Date.now() - t.started) / 1000;
+  const r = secs > 0.5 ? t.done / secs : 0;
+  const eta = r && t.total > t.done ? Math.round((t.total - t.done) / r) : null;
+  const status = t.state === "active"
+    ? [t.total ? `${bytes(t.done)} of ${bytes(t.total)}` : bytes(t.done), r ? `${bytes(r)}/s` : null, eta != null ? (eta >= 60 ? `${Math.ceil(eta / 60)} min left` : `${eta}s left`) : null].filter(Boolean).join(" · ")
+    : t.state === "done" ? `Done · ${bytes(t.total || t.done)}` : t.state === "cancelled" ? "Cancelled" : t.error;
+  t.el.className = `xfer ${t.state}`;
+  t.el.replaceChildren(
+    h("span", { class: "xfer-icon" }, t.kind === "down" ? "↓" : "↑"),
+    h("div", { class: "xfer-main" },
+      h("div", { class: "xfer-name", title: t.name }, t.name),
+      h("div", { class: "xfer-bar" + (t.state === "active" && !t.total ? " indet" : "") }, h("i", { style: { width: `${t.state === "done" ? 100 : transferPct(t)}%` } })),
+      h("div", { class: "xfer-meta" }, status)),
+    t.state === "active"
+      ? h("button", { class: "xfer-x", title: "Cancel", onclick: () => invoke("cancel_transfer", { id: t.id }).catch(fail) }, "×")
+      : h("button", { class: "xfer-x", title: "Dismiss", onclick: () => dropTransfer(t) }, "×"));
+  $("transfers").classList.toggle("hidden", !transfers.size);
+}
+function dropTransfer(t) { transfers.delete(t.id); t.el.remove(); $("transfers").classList.toggle("hidden", !transfers.size); }
+export async function runTransfer(kind, name, cmd, args, onProgress) {
+  const t = { id: cid(), kind, name, done: 0, total: 0, started: Date.now(), state: "active", error: "", onProgress, el: h("div") };
+  transfers.set(t.id, t);
+  $("transfers").append(t.el);
+  renderTransfer(t);
+  if (onProgress) onProgress(t);
+  try {
+    const r = await invoke(cmd, { ...args, transfer: t.id });
+    t.state = "done";
+    return r;
+  } catch (e) {
+    t.state = isCancel(e) ? "cancelled" : "failed";
+    t.error = String(e);
+    throw e;
+  } finally {
+    renderTransfer(t);
+    setTimeout(() => transfers.get(t.id) === t && dropTransfer(t), t.state === "done" ? 3000 : t.state === "cancelled" ? 2500 : 15000);
+  }
+}
+
+// ---------- file kinds ----------
+const EXT_KIND = {
+  code: "js mjs cjs ts tsx jsx py rs go rb java kt swift c h cc cpp hpp cs php sh bash zsh ps1 lua sql toml yaml yml json jsonc xml html htm css scss vue svelte dockerfile makefile r jl ex exs".split(" "),
+  doc: "md markdown txt rst log csv tsv pdf doc docx odt rtf tex ini conf cfg env".split(" "),
+  img: "png jpg jpeg gif webp svg bmp ico heic avif".split(" "),
+  arc: "zip tar gz tgz bz2 xz 7z rar zst".split(" "),
+  media: "mp3 wav flac ogg m4a mp4 mkv mov avi webm".split(" "),
+};
+export function fileKind(name, isDir) {
+  if (isDir) return "dir";
+  const n = (name || "").toLowerCase();
+  const ext = n.includes(".") ? n.split(".").pop() : n;
+  for (const [k, list] of Object.entries(EXT_KIND)) if (list.includes(ext)) return k;
+  return "file";
+}
+export const KIND_GLYPH = { dir: "▰", code: "</>", doc: "≣", img: "◩", arc: "▦", media: "♪", file: "▢" };
+export const fileGlyph = (name, isDir) => KIND_GLYPH[fileKind(name, isDir)];
+export const IMG_MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", ico: "image/x-icon", avif: "image/avif", svg: "image/svg+xml" };
+export const imageMime = (name) => IMG_MIME[(name || "").toLowerCase().split(".").pop()] || null;
+
+/** Load a box image as a data: URL (the CSP only allows data: images). */
+export async function imageURL(path, name, max = 6 * 1024 * 1024) {
+  const mime = imageMime(name || path);
+  if (!mime) return null;
+  const r = await fetchFile(path, max);
+  if (r.truncated) return null;
+  if (r.b64) return `data:${mime};base64,${r.b64}`;
+  if (r.text != null && mime === "image/svg+xml") return `data:${mime};charset=utf-8,${encodeURIComponent(r.text)}`;
+  return null;
+}
+
+// ---------- views ----------
+// Each view registers {mount(el), show(), hide()}. mount runs once.
+export const views = new Map();
+export function registerView(name, v) { views.set(name, { ...v, mounted: false }); }
+
+/** Commands contributed to the Ctrl+K palette: [{group, title, hint, run}] */
+const providers = [];
+export function provideCommands(fn) { providers.push(fn); }
+export function paletteCommands() { return providers.flatMap((fn) => { try { return fn() || []; } catch { return []; } }); }
