@@ -190,8 +190,8 @@ export function modal(title, body, buttons, opts = {}) {
       if (v !== undefined && openModals.has(close)) close(v);
     } }, b.label));
     const root = h("div", { class: "modal-back", onmousedown: (e) => e.target === root && !busy && close(null) },
-      h("div", { class: `modal ${opts.wide ? "wide" : ""}` },
-        h("h3", {}, title),
+      h("div", { class: `modal ${opts.wide ? "wide" : ""} ${opts.cls || ""}` },
+        title ? h("h3", {}, title) : null,
         h("div", { class: "modal-body" }, typeof body === "function" ? body(close) : body),
         btns.length ? h("div", { class: "modal-foot" }, btns) : null));
     openModals.add(close);

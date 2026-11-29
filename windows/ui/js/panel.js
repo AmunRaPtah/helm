@@ -214,7 +214,7 @@ function renderTerminal() {
   });
   ui.body.replaceChildren(h("div", { class: "pn-terminal" },
     h("div", { class: "pn-thead" }, icon("tmux"), h("span", { class: "mono" }, name), status,
-      h("button", { class: "linkbtn small", onclick: () => { emit("box-tmux", name); } }, "Open in Box")),
+      h("button", { class: "linkbtn small", onclick: async () => { window.helmShowView("box"); (await import("./box.js")).openBox("tmux"); } }, "Open in Box")),
     pre,
     h("div", { class: "pn-tkeys" }, keys)));
   const tick = async () => {
