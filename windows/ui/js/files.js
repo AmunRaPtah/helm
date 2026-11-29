@@ -1,0 +1,277 @@
+// Helm for Windows 2.0: the Files view. Browse the box filesystem, upload
+// files and whole folders (dialog or drag-drop), download (folders as .zip),
+// rename, delete to the box trash, and keyboard navigation.
+
+import {
+  T, invoke, $, U, api, enc, h, icon, ago, bytes, cid, tilde, app, settings,
+  toast, fail, ask, confirmBox, runTransfer, isCancel, fileKind, KIND_GLYPH,
+  registerView, provideCommands,
+} from "./core.js";
+
+let ui = null;
+let cwd = settings.get("filesPath") || "/root";
+let pending = null; // openFolder() before mount
+let entries = [];
+let sel = -1;
+let listGen = 0;
+let lastListed = null;
+
+const join = (dir, name) => `${dir.replace(/\/$/, "")}/${name}`;
+const parentOf = (p) => p.replace(/\/[^/]+\/?$/, "") || "/";
+const nameOf = (p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+
+function mount(el) {
+  const path = h("input", { class: "mono fx-path", spellcheck: "false", "aria-label": "Folder path" });
+  path.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); list(path.value.trim() || "/"); } });
+  const tools = h("div", { class: "fx-tools" },
+    h("button", { class: "icon-btn", title: "Up one folder (Backspace)", onclick: () => list(parentOf(cwd)) }, icon("arrowup")),
+    path,
+    h("button", { class: "icon-btn", title: "Refresh", onclick: () => list(cwd) }, icon("refresh")),
+    h("button", { class: "btn ghost small", onclick: mkdir }, icon("plus"), "New folder"),
+    h("button", { class: "btn ghost small", onclick: pickFolder }, icon("folder"), "Upload folder"),
+    h("button", { class: "btn primary small", onclick: pickFiles }, icon("arrowup"), "Upload"));
+  const crumbs = h("nav", { class: "fx-crumbs", "aria-label": "Path" });
+  const jobs = h("div", { class: "fx-jobs" });
+  const tbody = h("tbody");
+  const table = h("table", { class: "fx-table", tabindex: "0", "aria-label": "Files" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "r" }, "Size"), h("th", { class: "r" }, "Modified"), h("th", { class: "r" }, h("span", { class: "hidden" }, "Actions")))),
+    tbody);
+  table.addEventListener("keydown", onKey);
+  const status = h("div", { class: "fx-status small muted" });
+  const drop = h("div", { class: "fx-drop hidden" }, icon("arrowdown"), h("span", {}, "Drop to upload here"));
+  const wrap = h("div", { class: "fx-wrap" }, table, drop);
+  el.classList.add("fx-view");
+  el.replaceChildren(
+    h("header", { class: "view-head fx-head" }, h("h2", {}, "Files"), tools),
+    crumbs, jobs, wrap, status);
+  ui = { el, path, crumbs, jobs, tbody, table, status, drop, wrap };
+
+  // Drag-drop: the webview delivers OS paths. Only act while Files is on screen.
+  try {
+    T.webview.getCurrentWebview().onDragDropEvent((e) => {
+      if (app.view !== "files" || !app.unlocked) return;
+      const t = e.payload.type;
+      if (t === "enter" || t === "over") ui.drop.classList.remove("hidden");
+      else ui.drop.classList.add("hidden");
+      if (t === "drop" && e.payload.paths && e.payload.paths.length) uploadToFolder(e.payload.paths);
+    });
+  } catch { /* no drag-drop API: buttons still work */ }
+}
+
+// ---------- listing ----------
+function renderCrumbs(p) {
+  const parts = p.split("/").filter(Boolean);
+  const kids = [h("button", { class: "fx-crumb", onclick: () => list("/") }, "/")];
+  parts.forEach((part, i) => {
+    const to = `/${parts.slice(0, i + 1).join("/")}`;
+    if (i) kids.push(h("span", { class: "fx-sep" }, "/"));
+    kids.push(h("button", { class: `fx-crumb${i === parts.length - 1 ? " last" : ""}`, onclick: () => list(to) }, part));
+  });
+  ui.crumbs.replaceChildren(...kids);
+}
+
+async function list(p, keepSel = false) {
+  if (!ui) { pending = p; return; }
+  const gen = ++listGen;
+  ui.status.replaceChildren(h("span", { class: "spinner" }), " Loading…");
+  try {
+    const r = await api("GET", `/box/fs/list?path=${enc(p)}`);
+    if (gen !== listGen) return; // a newer navigation won
+    const prevName = keepSel && entries[sel] ? entries[sel].name : null;
+    const changedDir = r.path !== cwd;
+    cwd = r.path;
+    lastListed = r.path;
+    settings.set("filesPath", cwd);
+    ui.path.value = cwd;
+    renderCrumbs(cwd);
+    entries = [...(r.entries || [])].sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    sel = prevName ? entries.findIndex((e) => e.name === prevName) : -1;
+    if (changedDir) ui.wrap.scrollTop = 0;
+    render();
+    const dirs = entries.filter((e) => e.is_dir).length;
+    ui.status.textContent = `${tilde(cwd)} · ${dirs} folder${dirs === 1 ? "" : "s"}, ${entries.length - dirs} file${entries.length - dirs === 1 ? "" : "s"}`;
+  } catch (e) {
+    if (gen !== listGen) return;
+    ui.status.replaceChildren(h("span", { class: "err" }, String(e && e.message ? e.message : e)));
+    if (lastListed === null) { ui.path.value = p; renderCrumbs(p); ui.tbody.replaceChildren(); }
+    fail(e);
+  }
+}
+
+function render() {
+  if (!entries.length) {
+    ui.tbody.replaceChildren(h("tr", { class: "fx-empty" }, h("td", { colspan: 4 }, "This folder is empty. Drop files here to upload them.")));
+    return;
+  }
+  ui.tbody.replaceChildren(...entries.map((e, i) => {
+    const kind = fileKind(e.name, e.is_dir);
+    return h("tr", {
+      class: `${e.is_dir ? "dir" : ""}${i === sel ? " sel" : ""}`,
+      title: e.is_dir ? "" : "Double-click to download",
+      onclick: () => { select(i); if (e.is_dir) list(join(cwd, e.name)); },
+      ondblclick: () => !e.is_dir && download(e),
+    },
+    h("td", { class: "fx-name" }, h("span", { class: `fx-ic k-${kind}` }, KIND_GLYPH[kind]), h("span", { class: "fx-fn" }, e.name), e.is_link ? h("span", { class: "muted small", title: "Symlink" }, " ↪") : null),
+    h("td", { class: "r small muted num" }, e.is_dir ? "—" : bytes(e.size)),
+    h("td", { class: "r small muted" }, e.mtime ? ago(e.mtime) : ""),
+    h("td", { class: "r fx-acts", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => ev.stopPropagation() },
+      h("button", { class: "icon-btn", title: e.is_dir ? "Download as .zip" : "Download", onclick: () => download(e) }, icon("arrowdown")),
+      h("button", { class: "icon-btn", title: "Rename (F2)", onclick: () => rename(e) }, icon("pencil")),
+      h("button", { class: "icon-btn fx-del", title: "Delete (Del)", onclick: () => del(e) }, icon("trash"))));
+  }));
+}
+
+function select(i) {
+  sel = Math.max(-1, Math.min(entries.length - 1, i));
+  ui.tbody.querySelectorAll("tr").forEach((tr, k) => tr.classList.toggle("sel", k === sel));
+  const row = ui.tbody.children[sel];
+  if (row) row.scrollIntoView({ block: "nearest" });
+}
+
+function onKey(e) {
+  if (e.target !== ui.table) return;
+  const cur = entries[sel];
+  if (e.key === "ArrowDown") { e.preventDefault(); select(sel + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); select(sel <= 0 ? 0 : sel - 1); }
+  else if (e.key === "Home") { e.preventDefault(); select(0); }
+  else if (e.key === "End") { e.preventDefault(); select(entries.length - 1); }
+  else if (e.key === "Enter" && cur) { e.preventDefault(); if (cur.is_dir) list(join(cwd, cur.name)); else download(cur); }
+  else if (e.key === "Backspace") { e.preventDefault(); list(parentOf(cwd)); }
+  else if (e.key === "Delete" && cur) { e.preventDefault(); del(cur); }
+  else if (e.key === "F2" && cur) { e.preventDefault(); rename(cur); }
+}
+
+// ---------- mutations ----------
+async function mkdir() {
+  const n = await ask("New folder", "Name");
+  if (!n || !n.trim()) return;
+  try { await api("POST", "/box/fs/mkdir", { path: join(cwd, n.trim()) }); list(cwd); } catch (e) { fail(e); }
+}
+async function rename(e) {
+  const dir = cwd;
+  const n = await ask("Rename", "New name", e.name);
+  if (!n || !n.trim() || n === e.name) return;
+  if (n.includes("/")) { toast("A name can't contain /", "bad"); return; }
+  try { await api("POST", "/box/fs/move", { src: join(dir, e.name), dst: join(dir, n.trim()) }); list(dir); } catch (er) { fail(er); }
+}
+async function del(e) {
+  const dir = cwd;
+  if (!(await confirmBox(`Delete ${e.name}?`, "It moves to the box trash (~/.helm/trash) and is purged after 7 days."))) return;
+  try { await api("POST", "/box/fs/delete", { path: join(dir, e.name) }); toast(`Moved ${e.name} to trash`, "good"); list(dir, true); } catch (er) { fail(er); }
+  ui.table.focus();
+}
+async function download(e) {
+  const name = e.is_dir ? `${e.name}.zip` : e.name;
+  const dest = await T.dialog.save({ defaultPath: name, title: "Save as" });
+  if (!dest) return;
+  try { const n = await runTransfer("down", name, "download", { remotePath: join(cwd, e.name), dest }); toast(`Saved ${name} (${bytes(n)})`, "good"); }
+  catch (er) { if (!isCancel(er)) fail(er); }
+}
+
+// ---------- uploads ----------
+async function pickFiles() {
+  const picked = await T.dialog.open({ multiple: true, title: `Upload to ${cwd}` });
+  if (picked) uploadToFolder(Array.isArray(picked) ? picked : [picked]);
+}
+async function pickFolder() {
+  const picked = await T.dialog.open({ directory: true, multiple: false, title: `Upload a folder to ${cwd}` });
+  if (picked) await uploadFolder(Array.isArray(picked) ? picked[0] : picked, cwd);
+}
+
+/** Upload local paths (files or folders) into the folder on screen. */
+export async function uploadToFolder(paths) {
+  const dir = cwd;
+  for (const p of paths || []) {
+    const name = nameOf(p);
+    try { await runTransfer("up", name, "upload", { endpoint: "/box/upload", localPath: p, fields: { dir } }); }
+    catch (e) {
+      // A dropped folder: upload it recursively instead of failing.
+      if (/: not a file$/.test(String(e))) { dismissFailedTransfer(name); await uploadFolder(p, dir); }
+      else if (!isCancel(e)) fail(e);
+    }
+  }
+  if (app.view === "files" && cwd === dir) list(dir, true);
+}
+
+// core owns the transfer list; dismiss the stale "failed" card via its own X.
+function dismissFailedTransfer(name) {
+  const box = $("transfers");
+  if (!box) return;
+  for (const x of box.querySelectorAll(".xfer.failed")) {
+    const n = x.querySelector(".xfer-name");
+    if (n && n.textContent === name) { const b = x.querySelector(".xfer-x"); if (b) b.click(); return; }
+  }
+}
+
+// Recursive folder upload runs in Rust (one /box/upload per file with rel);
+// progress arrives as "folder-upload" events for the job id.
+const jobs = new Map();
+T.event.listen("folder-upload", (e) => {
+  const p = e.payload;
+  const j = jobs.get(p.job);
+  if (!j) return;
+  j.done = p.done;
+  j.total = p.total;
+  if (p.error) j.errors.push(`${p.rel}: ${p.error}`);
+  renderJob(j);
+});
+function renderJob(j) {
+  const pct = j.total ? (j.done / j.total) * 100 : 0;
+  const finished = j.result || j.fatal;
+  j.el.className = `fx-job${j.fatal || j.errors.length ? " bad" : finished ? " ok" : ""}`;
+  j.el.replaceChildren(
+    h("div", { class: "fx-job-head" },
+      finished ? icon(j.fatal || j.errors.length ? "warn" : "check", "fx-job-ic") : h("span", { class: "spinner" }),
+      h("span", { class: "fx-job-text" }, j.result ? U.folderSummary(j.result) : U.folderProgressText(j.name, j.done, j.total, j.errors.length)),
+      finished ? h("button", { class: "btn ghost small", onclick: () => { j.el.remove(); jobs.delete(j.id); } }, "Dismiss") : null),
+    finished ? null : h("div", { class: `fx-bar${j.total ? "" : " indet"}` }, h("i", { style: { width: `${pct}%` } })),
+    j.fatal ? h("div", { class: "err small" }, j.fatal) : null,
+    j.errors.length ? h("details", { open: !!j.result },
+      h("summary", { class: "small err" }, `${j.errors.length} failed`),
+      h("ul", { class: "fx-job-errs mono small" }, j.errors.map((x) => h("li", {}, x)))) : null);
+}
+async function uploadFolder(localDir, remoteDir) {
+  const j = { id: cid(), name: nameOf(localDir), done: 0, total: 0, errors: [], result: null, fatal: null, el: h("div") };
+  jobs.set(j.id, j);
+  if (ui) ui.jobs.append(j.el);
+  renderJob(j);
+  try {
+    j.result = await invoke("upload_folder", { job: j.id, localDir, remoteDir });
+    // Event order vs. the returned value isn't guaranteed; the result is the record.
+    j.errors = (j.result.failed || []).map((f) => `${f.rel}: ${f.error}`);
+    toast(U.folderSummary(j.result), j.errors.length ? "bad" : "good");
+  } catch (e) { j.fatal = String(e); fail(e); }
+  renderJob(j);
+  if (app.view === "files" && cwd === remoteDir) list(remoteDir, true);
+}
+
+// ---------- public ----------
+/** Navigate Files to a box folder (call after helmShowView("files")). */
+export function openFolder(path) {
+  if (!path) return;
+  if (!ui) { pending = path; cwd = path; return; }
+  list(path);
+}
+
+registerView("files", {
+  mount,
+  show() {
+    const p = pending || cwd;
+    pending = null;
+    list(p, true);
+    setTimeout(() => ui && document.activeElement === document.body && ui.table.focus(), 30);
+  },
+  hide() { if (ui) ui.drop.classList.add("hidden"); },
+});
+
+provideCommands(() => [{
+  group: "Files", title: "Files: Go to folder…",
+  hint: tilde(cwd),
+  run: async () => {
+    const p = await ask("Go to folder", "Path on the box", cwd);
+    if (!p || !p.trim()) return;
+    window.helmShowView("files");
+    openFolder(p.trim());
+  },
+}]);
+

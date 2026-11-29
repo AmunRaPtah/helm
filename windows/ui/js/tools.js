@@ -100,7 +100,7 @@ export function editsOf(it) {
   return [];
 }
 // "*** Update File: x" / "diff --git a/x b/x" sections, one entry per file.
-function splitPatch(text) {
+export function splitPatch(text) {
   const out = [];
   let cur = null;
   for (const line of text.split("\n")) {

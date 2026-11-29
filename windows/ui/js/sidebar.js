@@ -1,0 +1,269 @@
+// Project sidebar: sessions grouped by working folder, status dots, search,
+// and the composer-first "New session" flow.
+import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U } from "./core.js";
+import { store, loadHarnesses, harnessOf, refreshSessions, sessionStatus, STATUS_LABEL } from "./sessions.js";
+import { openChat, currentChat, modelPicker } from "./chat.js";
+
+let ui = null;
+let query = "";
+let focusIdx = -1;
+
+export function mountSidebar(el) {
+  const q = h("input", { type: "search", class: "sb-search", placeholder: "Search sessions", spellcheck: "false" });
+  ui = { el, q, list: h("div", { class: "sb-list", role: "tree" }) };
+  el.append(
+    h("div", { class: "sb-head" },
+      h("div", { class: "sb-brand" }, h("img", { src: "helm-mark.svg", alt: "" }), h("span", {}, "Sessions")),
+      h("button", { class: "btn primary small sb-new", title: "New session (Ctrl+N)", onclick: () => newSession() }, icon("plus"), "New")),
+    h("div", { class: "sb-tools" }, icon("search", "sb-q-ico"), q),
+    ui.list,
+    h("div", { class: "sb-resize", title: "Drag to resize" }));
+  q.addEventListener("input", () => { query = q.value.trim().toLowerCase(); focusIdx = -1; render(); });
+  q.addEventListener("keydown", onSearchKey);
+  resizer(el.querySelector(".sb-resize"), el, "sidebarWidth", 200, 460, "--sb-w", +1);
+  on("sessions", render);
+  on("chat-open", render);
+  on("chat-close", render);
+  on("new-session", () => newSession());
+  render();
+}
+export const focusSearch = () => { if (ui) { window.helmShowView("chats"); ui.q.focus(); ui.q.select(); } };
+
+/** Drag-resize helper shared with the side panel. dir +1 grows rightwards. */
+export function resizer(handle, el, key, min, max, cssVar, dir) {
+  document.documentElement.style.setProperty(cssVar, `${settings.get(key)}px`);
+  handle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = el.getBoundingClientRect().width;
+    document.body.classList.add("resizing");
+    const move = (m) => {
+      const w = Math.round(Math.max(min, Math.min(max, w0 + dir * (m.clientX - x0))));
+      document.documentElement.style.setProperty(cssVar, `${w}px`);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      document.body.classList.remove("resizing");
+      settings.set(key, Math.round(el.getBoundingClientRect().width));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+  });
+  handle.addEventListener("dblclick", () => { settings.set(key, key === "sidebarWidth" ? 280 : 440); document.documentElement.style.setProperty(cssVar, `${settings.get(key)}px`); });
+}
+
+function matches(s) {
+  if (!query) return true;
+  const hay = `${s.title || ""} ${s.id} ${s.cwd || ""} ${s.harness} ${s.model || ""}`.toLowerCase();
+  return query.split(/\s+/).every((t) => hay.includes(t));
+}
+function groups() {
+  const by = new Map();
+  for (const s of store.sessions) {
+    if (!matches(s)) continue;
+    const k = s.cwd || "(no folder)";
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(s);
+  }
+  // Groups ordered by their most recent session (list is updated-desc already).
+  return [...by.entries()];
+}
+
+function render() {
+  if (!ui) return;
+  const openId = currentChat() && currentChat().id;
+  const collapsed = new Set(settings.get("collapsed") || []);
+  const gs = groups();
+  if (!store.sessions.length) {
+    ui.list.replaceChildren(h("div", { class: "sb-empty muted small" }, store.connected === false ? "Can't reach helmd." : "No sessions yet."));
+    return;
+  }
+  if (!gs.length) { ui.list.replaceChildren(h("div", { class: "sb-empty muted small" }, `Nothing matches "${query}"`)); return; }
+  ui.list.replaceChildren(...gs.map(([cwd, list]) => {
+    const shut = !query && collapsed.has(cwd);
+    const live = list.filter((s) => s.state === "running").length;
+    const unread = list.filter((s) => sessionStatus(s, openId) === "done").length;
+    const name = cwd.split("/").filter(Boolean).pop() || cwd;
+    return h("div", { class: `sb-group ${shut ? "shut" : ""}`, role: "group" },
+      h("button", { class: "sb-ghead", title: cwd, "aria-expanded": shut ? "false" : "true", onclick: () => toggleGroup(cwd) },
+        icon("chevron", "sb-chev"), icon("folder", "sb-fold"),
+        h("span", { class: "sb-gname" }, name),
+        h("span", { class: "sb-gpath mono" }, tilde(cwd.replace(/\/[^/]+\/?$/, "")) || ""),
+        live ? h("span", { class: "sb-gbadge run", title: `${live} running` }, live) : null,
+        unread ? h("span", { class: "sb-gbadge done", title: `${unread} unread` }, unread) : null,
+        h("span", { class: "sb-gcount num" }, list.length),
+        h("span", { class: "sb-gadd", title: `New session in ${tilde(cwd)}`, onclick: (e) => { e.stopPropagation(); newSession({ cwd }); } }, icon("plus"))),
+      shut ? null : h("div", { class: "sb-items" }, list.map((s) => row(s, openId))));
+  }));
+  highlightFocus();
+}
+function row(s, openId) {
+  const st = sessionStatus(s, openId);
+  const [color, hname] = hstyle(s.harness);
+  return h("div", {
+    class: `sb-row ${s.id === openId ? "active" : ""} st-${st}`, role: "treeitem", tabindex: "-1", "data-id": s.id,
+    title: `${s.title || s.id}\n${hname}${s.model ? ` · ${s.model}` : ""} · ${STATUS_LABEL[st]}`,
+    onclick: () => openChat(s),
+  },
+    h("span", { class: `sdot ${st}`, title: STATUS_LABEL[st] }),
+    h("div", { class: "sb-rtext" },
+      h("div", { class: "sb-rtitle" }, s.title || s.id),
+      h("div", { class: "sb-rmeta" }, h("span", { class: "hx-mini", style: { "--hx": color } }, hname), s.model ? h("span", { class: "mono" }, s.model) : null)),
+    h("span", { class: "sb-rtime num" }, ago(s.updated)));
+}
+function toggleGroup(cwd) {
+  const c = new Set(settings.get("collapsed") || []);
+  if (c.has(cwd)) c.delete(cwd); else c.add(cwd);
+  settings.set("collapsed", [...c]);
+  render();
+}
+
+// Up/Down from the search box walks visible rows; Enter opens.
+function visibleRows() { return [...ui.list.querySelectorAll(".sb-row")]; }
+function highlightFocus() {
+  visibleRows().forEach((r, i) => r.classList.toggle("kfocus", i === focusIdx));
+}
+function onSearchKey(e) {
+  const rows = visibleRows();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!rows.length) return;
+    focusIdx = (focusIdx + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+    highlightFocus();
+    rows[focusIdx].scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    const r = rows[focusIdx >= 0 ? focusIdx : 0];
+    const s = r && store.sessions.find((x) => x.id === r.dataset.id);
+    if (s) { openChat(s); ui.q.blur(); }
+  } else if (e.key === "Escape") {
+    ui.q.value = ""; query = ""; focusIdx = -1; render(); ui.q.blur();
+  }
+}
+/** Alt+Up / Alt+Down: previous / next session in sidebar order. */
+export function stepSession(d) {
+  const rows = visibleRows();
+  if (!rows.length) return;
+  const cur = currentChat();
+  let i = rows.findIndex((r) => cur && r.dataset.id === cur.id);
+  i = i < 0 ? 0 : (i + d + rows.length) % rows.length;
+  const s = store.sessions.find((x) => x.id === rows[i].dataset.id);
+  if (s) { openChat(s); rows[i].scrollIntoView({ block: "nearest" }); }
+}
+
+// ---------- new session (composer-first) ----------
+function addRecent(cwd) {
+  const r = [cwd, ...(settings.get("recents") || []).filter((x) => x !== cwd)].slice(0, 8);
+  settings.set("recents", r);
+}
+function recentFolders() {
+  const seen = new Set(), out = [];
+  for (const p of [...(settings.get("recents") || []), ...store.sessions.map((s) => s.cwd)]) {
+    if (p && !seen.has(p)) { seen.add(p); out.push(p); }
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export async function newSession(pre = {}) {
+  let hxs;
+  const hxP = loadHarnesses().catch((e) => { fail(e); return []; });
+  const cur = currentChat();
+  const st = {
+    cwd: pre.cwd || (cur && cur.session.cwd) || recentFolders()[0] || "/root/projects",
+    harness: pre.harness || settings.get("lastHarness") || "claude",
+    profile: "", model: "", permission: settings.get("lastPermission") || "bypass",
+  };
+  const folder = h("input", { class: "mono ns-folder", value: st.cwd, spellcheck: "false" });
+  const dirs = h("ul", { class: "dirs ns-dirs" });
+  const recents = h("div", { class: "ns-recents" });
+  const hxRow = h("div", { class: "ns-harnesses" }, h("span", { class: "muted small" }, h("span", { class: "spinner" }), " Loading harnesses…"));
+  const profRow = h("div", { class: "ns-profile hidden" });
+  const modelBox = h("div", { class: "ns-model" });
+  const perm = h("select", {}, ["bypass", "acceptEdits", "default", "plan"].map((p) => h("option", { value: p, selected: p === st.permission }, p)));
+  const msg = h("textarea", { class: "ns-msg", rows: 4, placeholder: "What should it do? (optional: leave empty to start idle)" });
+
+  let dirTimer;
+  const browse = async (path) => {
+    try {
+      const r = await api("GET", `/dirs?path=${enc(path)}`);
+      st.cwd = r.path;
+      if (document.activeElement !== folder) folder.value = r.path;
+      const up = r.path.replace(/\/[^/]+\/?$/, "") || "/";
+      dirs.replaceChildren(
+        r.path !== "/" ? h("li", { class: "dir up", onclick: () => { folder.value = up; browse(up); } }, "‥ up") : null,
+        ...r.entries.filter((e) => e.is_dir && !e.name.startsWith(".")).slice(0, 200)
+          .map((e) => h("li", { class: "dir", onclick: () => { const p = `${r.path.replace(/\/$/, "")}/${e.name}`; folder.value = p; browse(p); } }, `${e.name}/`)));
+      if (!dirs.children.length) dirs.append(h("li", { class: "muted small dir-none" }, "No subfolders"));
+    } catch (e) { dirs.replaceChildren(h("li", { class: "err small dir-none" }, String(e))); }
+  };
+  folder.addEventListener("input", () => { clearTimeout(dirTimer); dirTimer = setTimeout(() => browse(folder.value.trim() || "/"), 250); });
+  recents.append(...recentFolders().map((p) => h("button", { class: "chip ns-recent", title: p, onclick: () => { folder.value = p; browse(p); } }, icon("clock"), tilde(p))));
+
+  const renderModel = () => {
+    const hx = harnessOf(st.harness);
+    if (!hx || !(hx.models && hx.models.length)) { modelBox.replaceChildren(h("p", { class: "small muted" }, hx ? `${hx.name} picks its own model.` : "")); st.model = ""; return; }
+    if (!hx.models.includes(st.model)) st.model = "";
+    modelBox.replaceChildren(modelPicker(hx, st.model, (id) => { st.model = id; }).el);
+  };
+  const renderProfiles = () => {
+    const hx = harnessOf(st.harness);
+    const profs = (hx && hx.supports_profiles && hx.profiles) || [];
+    profRow.classList.toggle("hidden", !profs.length);
+    if (!profs.includes(st.profile)) st.profile = "";
+    profRow.replaceChildren(h("span", { class: "ns-label" }, "Profile"),
+      h("div", { class: "seg" }, ["", ...profs].map((p) => h("button", { class: `seg-b ${p === st.profile ? "on" : ""}`, onclick: () => { st.profile = p; renderProfiles(); } }, p || "default"))));
+  };
+  const renderHarnesses = () => {
+    hxRow.replaceChildren(...(hxs || []).map((x) => {
+      const [color] = hstyle(x.id);
+      return h("button", {
+        class: `hx-card ${x.id === st.harness ? "on" : ""}`, style: { "--hx": color }, disabled: !x.available, title: x.available ? x.name : `${x.name} is not installed`,
+        onclick: () => { st.harness = x.id; renderHarnesses(); renderProfiles(); renderModel(); },
+      }, h("i", { class: "hx-dot" }), h("span", {}, x.name), U.LONG_LIVED.includes(x.id) ? null : h("small", { class: "muted" }, "per turn"));
+    }));
+  };
+  hxP.then((r) => {
+    hxs = r || [];
+    if (!harnessOf(st.harness) || !harnessOf(st.harness).available) st.harness = (hxs.find((x) => x.available) || hxs[0] || {}).id || "claude";
+    renderHarnesses(); renderProfiles(); renderModel();
+  });
+  browse(st.cwd);
+
+  const start = async () => {
+    const cwd = folder.value.trim();
+    if (!cwd.startsWith("/")) { toast("Folder must be an absolute path", "bad"); return undefined; }
+    const body = { harness: st.harness, cwd, permission: perm.value };
+    if (st.profile) body.profile = st.profile;
+    if (st.model) body.model = st.model;
+    if (msg.value.trim()) body.text = msg.value.trim();
+    try {
+      const s = await api("POST", "/sessions", body, 90);
+      addRecent(cwd);
+      settings.set("lastHarness", st.harness);
+      settings.set("lastPermission", perm.value);
+      return s;
+    } catch (e) { fail(e); return undefined; }
+  };
+  msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.closest(".modal").querySelector(".modal-foot .primary").click(); } });
+  const s = await modal("New session", h("div", { class: "form ns" },
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Folder"), folder, recents, dirs),
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Harness"), hxRow),
+    profRow,
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Model"), modelBox),
+    h("div", { class: "field ns-perm" }, h("span", { class: "ns-label" }, "Permissions"), perm),
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "First message"), msg, h("span", { class: "small muted" }, "Ctrl+Enter starts the session"))),
+    [{ label: "Cancel", result: null }, { label: "Start session", kind: "primary", value: start }], { wide: true });
+  if (s && s.id) {
+    await refreshSessions();
+    openChat(store.sessions.find((x) => x.id === s.id) || s);
+  }
+}
+
+provideCommands(() => [
+  { group: "Sessions", title: "New session…", hint: "Ctrl+N", run: () => newSession() },
+  { group: "Sessions", title: "Search sessions", hint: "Ctrl+F", run: focusSearch },
+  ...store.sessions.slice(0, 200).map((s) => ({
+    group: "Open session", title: s.title || s.id, hint: `${hstyle(s.harness)[1]} · ${tilde(s.cwd)}`, keywords: `${s.id} ${s.cwd} ${s.harness}`,
+    dot: sessionStatus(s, currentChat() && currentChat().id), run: () => openChat(s),
+  })),
+]);
