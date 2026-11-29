@@ -161,7 +161,7 @@ textarea { resize: none; }
 .xfer-main { flex: 1; min-width: 0; }
 .xfer-name { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .xfer-bar { height: 3px; margin: 5px 0 4px; background: #ffffff10; border-radius: 2px; overflow: hidden; }
-.xfer-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--lime-deep), var(--lime-glow)); border-radius: 2px; transition: width 0.25s linear; }
+.xfer-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--lime-deep), var(--lime-glow)); border-radius: 2px; width: 100%; transform-origin: left; transition: transform 0.25s linear; }
 .xfer-bar.indet i { width: 35% !important; animation: indet 1.2s ease-in-out infinite; }
 .xfer.failed .xfer-bar i { background: var(--red); }
 .xfer.cancelled .xfer-bar { opacity: 0.3; }
@@ -321,8 +321,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .kbd-hint { margin-top: 14px !important; color: var(--text3); }
 .kbd-hint kbd { margin: 0 1px; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--line); min-height: 56px; flex: none; }
-.ch-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.chat-head { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 10px 20px; border-bottom: 1px solid var(--line); min-height: 56px; flex: none; }
+.ch-left { display: flex; align-items: center; gap: 10px; min-width: 120px; flex: 1 1 auto; }
 .hx-badge { flex: none; font: 700 10.5px var(--sans); letter-spacing: 0.04em; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; color: var(--hx); background: color-mix(in srgb, var(--hx) 14%, transparent); border: 1px solid color-mix(in srgb, var(--hx) 28%, transparent); }
 .ch-text { min-width: 0; }
 .ch-title { font: 600 14.5px var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -390,7 +390,7 @@ details.thinking[open] summary::before { transform: rotate(90deg); }
 .plan-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 12px; border: 0; background: none; color: var(--text2); font: 500 12.5px var(--sans); cursor: pointer; text-align: left; }
 .plan-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .plan-bar { width: 80px; height: 4px; border-radius: 2px; background: var(--raised-top); overflow: hidden; flex: none; }
-.plan-bar i { display: block; height: 100%; background: var(--lime); border-radius: 2px; transition: width 0.3s var(--ease); }
+.plan-bar i { display: block; width: 100%; height: 100%; background: var(--lime); border-radius: 2px; transform-origin: left; transition: transform 0.3s var(--ease); }
 .plan-chev { display: inline-grid; transition: transform 0.15s; }
 .plan-card.open .plan-chev { transform: rotate(180deg); }
 .plan-card ol.plan { border-top: 1px solid var(--line); max-height: 220px; overflow-y: auto; }
@@ -688,3 +688,7 @@ body.dragging .drag-hint { display: grid; }
   .scene > :not(.sc-static) { display: none !important; }
   .sc-static { display: grid !important; }
 }
+
+/* chat header: give the title room when the side panel narrows the chat */
+@container (max-width: 760px) { .usage-meter { display: none; } .model-chip { max-width: 140px; } }
+@container (max-width: 560px) { .model-chip { display: none; } }

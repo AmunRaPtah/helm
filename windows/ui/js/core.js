@@ -267,7 +267,7 @@ function renderTransfer(t) {
     h("span", { class: "xfer-icon" }, t.kind === "down" ? "↓" : "↑"),
     h("div", { class: "xfer-main" },
       h("div", { class: "xfer-name", title: t.name }, t.name),
-      h("div", { class: "xfer-bar" + (t.state === "active" && !t.total ? " indet" : "") }, h("i", { style: { width: `${t.state === "done" ? 100 : transferPct(t)}%` } })),
+      h("div", { class: "xfer-bar" + (t.state === "active" && !t.total ? " indet" : "") }, h("i", { style: { transform: `scaleX(${(t.state === "done" ? 100 : transferPct(t)) / 100})` } })),
       h("div", { class: "xfer-meta" }, status)),
     t.state === "active"
       ? h("button", { class: "xfer-x", title: "Cancel", onclick: () => invoke("cancel_transfer", { id: t.id }).catch(fail) }, "×")

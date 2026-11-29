@@ -510,7 +510,7 @@ function renderPlan() {
     h("div", { class: "plan-head", onclick: () => { c.planOpen = !open; renderPlan(); } },
       icon("todo"), h("b", {}, "Plan"), h("span", { class: "muted num" }, `${done}/${p.length} done`),
       cur && !open ? h("span", { class: "plan-cur" }, cur.active || cur.text) : null,
-      h("span", { class: "plan-bar" }, h("i", { style: { width: `${(done / p.length) * 100}%` } })),
+      h("span", { class: "plan-bar" }, h("i", { style: { transform: `scaleX(${done / p.length})` } })),
       icon(open ? "down" : "chevron", "plan-chev"),
       h("button", { class: "icon-btn small", title: "Hide plan", onclick: (e) => { e.stopPropagation(); c.planHidden = true; renderPlan(); } }, icon("x"))),
     ...(open ? [planList(p)] : []));
