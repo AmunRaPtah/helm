@@ -19,11 +19,12 @@ ap.add_argument("--cert", required=True)
 ap.add_argument("--key", required=True)
 ap.add_argument("--token-file", default=os.path.expanduser("~/.helm/token"))
 ap.add_argument("--base", default="https://helm.178-18-250-254.sslip.io")
+ap.add_argument("--no-password", action="store_true", help="seal with an empty password: the app opens without a lock screen")
 ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "src-tauri" / "creds.bin"))
 a = ap.parse_args()
 
-pw = os.environ.get("HELM_APP_PASSWORD") or getpass.getpass("App password: ")
-if not pw:
+pw = "" if a.no_password else (os.environ.get("HELM_APP_PASSWORD") or getpass.getpass("App password: "))
+if not pw and not a.no_password:
     sys.exit("empty password")
 payload = json.dumps({
     "base": a.base,

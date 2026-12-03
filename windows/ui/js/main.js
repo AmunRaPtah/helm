@@ -118,19 +118,28 @@ $("lock-form").addEventListener("submit", async (e) => {
   try {
     await invoke("unlock", { password: pw });
     $("lock-pw").value = "";
-    app.unlocked = true;
-    $("lock").classList.add("hidden");
-    $("shell").classList.remove("hidden");
-    bumpIdle();
-    startApp();
+    enterApp();
   } catch (err) {
     $("lock-err").textContent = String(err);
     $("lock-pw").select();
   } finally { btn.disabled = false; btn.textContent = "Unlock"; }
 });
 
+function enterApp() {
+  app.unlocked = true;
+  $("lock").classList.add("hidden");
+  $("shell").classList.remove("hidden");
+  bumpIdle();
+  startApp();
+}
+
+// Builds sealed with an empty password (tools/seal.py --no-password) open
+// straight into the app: no lock screen, no idle lock, Lock does nothing.
+let noPassword = false;
+invoke("unlock", { password: "" }).then(() => { noPassword = true; enterApp(); }, () => { $("lock-pw").focus(); });
+
 async function lockNow() {
-  if (!app.unlocked) return;
+  if (!app.unlocked || noPassword) return;
   app.unlocked = false;
   closeChat();
   stopTimers();
@@ -144,7 +153,7 @@ async function lockNow() {
 }
 function bumpIdle() {
   clearTimeout(idleTimer);
-  if (app.unlocked) idleTimer = setTimeout(lockNow, IDLE_LOCK_MS);
+  if (app.unlocked && !noPassword) idleTimer = setTimeout(lockNow, IDLE_LOCK_MS);
 }
 ["mousedown", "keydown", "wheel"].forEach((ev) => document.addEventListener(ev, bumpIdle, { passive: true }));
 

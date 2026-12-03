@@ -10,6 +10,9 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.0.1 (2026-12-03)
+- Change: builds sealed with `tools/seal.py --no-password` open straight into the app, with no lock screen, no 30-minute idle lock, and Lock doing nothing. Password-sealed builds behave as before.
+
 ## Windows 2.0.0 (2026-11-29)
 - New: **Drop**, the same thread as the phone. Send files and notes, see and save what `helm-send` delivers, with an unread badge on the rail. Drop files onto the window to send them.
 - New: **Box** is a controller. It has a dashboard with CPU, memory, load and disk rings, a 15m or 1h history chart and an Attention strip. Containers are grouped by compose project, with actions and searchable, followable logs. Services have actions and the unit journal. Processes take signals. Network shows WireGuard peers, interfaces and ports. Cron schedules are in plain English. Quick actions can be edited. The first container scan can take about two minutes, and a loading state shows while it runs.
