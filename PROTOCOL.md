@@ -126,7 +126,7 @@ that only emits final `assistant` events is valid.
 | POST | `/sessions/{id}/interrupt` | | `{"ok":true}` (SIGINT to current turn) |
 | POST | `/sessions/{id}/resume` | | `Session` (restart runner in tmux for an exited session, resuming native_session_id) |
 | POST | `/upload` | multipart `file`, form `session_id` | `{"path": "/root/.helm/sessions/<id>/uploads/<name>"}` (an existing name gets a `-1`, `-2` suffix) |
-| GET | `/dirs?path=/root/projects` | | `{"path", "entries":[{"name","is_dir"}]}` (dirs only, for cwd picker) |
+| GET | `/dirs?path=/root/projects` | | `{"path", "entries":[{"name","is_dir"}]}` (dirs only, for cwd picker). A Windows path (`C:/...`) lists that folder **on the PC** and adds `parent` and `host:"pc"`; 404 if missing, 503 if the PC is offline |
 | GET | `/quota` | | raw JSON from `quota-axi --json` if available, else `{}` |
 
 ## Box remote control
@@ -157,15 +157,67 @@ bounded (shell/tmux/transcript capped at ~20 KB).
 | GET | `/box/fs/tree?path=` | | `{root, name, files: [{rel, size}], dirs: [rel], total_size}` for a folder download; 413 above 20000 files |
 | GET | `/box/fs/download?path=` | | the file, or a folder as a streamed stored `.zip` (`Content-Disposition: filename*=UTF-8''<name>.zip`) |
 | POST | `/box/fs/mkdir` | `{path, unique?}` | `{path}`; `unique` turns an existing name into `name-1` instead of reusing it (folder uploads use this so they never merge) |
-| GET | `/drop?after=0` | | `{dir, last_id, items:[{id, ts, from:"phone"\|"box", kind:"file"\|"note", name?, path?, size?, text, exists?, is_dir?}]}` the Drop thread; ids only grow, never reused |
-| POST | `/drop/upload` | multipart `file`, form `caption?` | the new item; stored in `/root/drop` (`HELM_DROP_DIR`), clash gets `-1` |
-| POST | `/drop/note` | `{text, sender?: "phone"\|"box"}` | the new item |
+| GET | `/drop?after=0` | | `{dir, last_id, items:[{id, ts, from:"phone"\|"box"\|"pc", kind:"file"\|"note", name?, path?, size?, text, exists?, is_dir?}]}` the Drop thread; ids only grow, never reused |
+| POST | `/drop/upload` | multipart `file`, form `caption?`, `sender?` (`phone` default, `box`, `pc`: the Windows app sends `pc`) | the new item; stored in `/root/drop` (`HELM_DROP_DIR`), clash gets `-1` |
+| POST | `/drop/note` | `{text, sender?: "phone"\|"box"\|"pc"}` | the new item |
 | POST | `/drop/send` | `{path, caption?, in_place?}` | puts a box file/folder in the thread as `from:"box"`; snapshot (hardlink or copy) into `/root/drop/to-phone/` unless `in_place`. Download with `/box/fs/download` |
 | DELETE | `/drop/{id}?delete_file=0` | | `{ok}`; `delete_file=1` also trashes the file, but only if it lives under `/root/drop` |
 | POST | `/box/fs/move` | `{src, dst}` | `{path}`; 409 if `dst` exists |
 | POST | `/box/fs/delete` | `{path}` | `{trashed}`; moved to `~/.helm/trash`, purged after 7 days; `/`, `$HOME` and top-level dirs refused |
 
 The thread is `$HELM_HOME/drop.jsonl` (flock-guarded). `server/helm-send` (linked to `~/.local/bin`) writes it directly: `helm-send FILE... [-c caption]`, `helm-send -m TEXT`, `helm-send --list`.
+
+## PC controller (server 2026-12-04, Windows 2.1.0, iOS 1.6.0)
+helmd also drives the owner's Windows PC (Windows 10, PowerShell 5.1). The PC
+keeps a reverse tunnel to the box (`contabo-tun`, RemoteForward 2222 → its
+OpenSSH server); helmd reaches it as the ssh alias `pc` (`HELM_PC_HOST`). Every
+call goes over one multiplexed ssh master (`ControlMaster`, persist 15 min):
+the link has ~250 ms RTT and a fresh login costs ~17 s, a multiplexed call
+~2-4 s. Server code: `server/helmd/pc.py`.
+
+Paths are Windows paths with forward slashes and an upper-case drive
+(`C:/Users/ennyo/Documents`); backslashes are accepted and normalised. A PC
+that is offline answers **503** (`PC unreachable`), a slow answer **504**.
+
+### Claude Code on the PC: harness `pc`
+`GET /harnesses` lists `{"id":"pc","name":"Claude Code · PC","host":"pc",
+"default_cwd":"C:/Users/ennyo","models":["sonnet","haiku","opus"], "available":<PC online>}`.
+Every harness object now carries `host` (`"box"` or `"pc"`). Clients pick the
+`cwd` with `/dirs?path=C:/...` (PC folders) when the harness's host is `pc`.
+
+`POST /sessions` with `harness:"pc"` needs a Windows `cwd` (default
+`default_cwd`; a Linux path is 400, and a Windows path on a box harness is 400).
+The session's `meta.host` is `"pc"`. It behaves like a `claude` session: the
+runner on the box runs `ssh pc powershell -EncodedCommand ...` → `claude -p
+--input-format stream-json --output-format stream-json ...` in that folder on
+the PC (PC's own Claude login), so events, queue, resume and models are the same.
+Differences:
+- first reply takes ~15 s (ssh + claude start on a slow laptop);
+- `interrupt` is sent in-band (`control_request` subtype `interrupt`), the PC
+  process keeps running and takes the next message;
+- `!cmd` runs in PowerShell on the PC, in the session folder;
+- attachments: images go inline as before; other files are copied to
+  `C:/Users/ennyo/helm-uploads/<session>/` and Claude is given that path.
+
+### PC endpoints
+| method | path | body | returns |
+|---|---|---|---|
+| GET | `/pc/status` | | `{online, host, home, latency_ms, error, checked, claude}`; `online` = the PC's sshd answers through the tunnel (banner check, ~1 s); `claude` = PC's `claude --version` |
+| GET | `/pc/system` | | `{hostname, user, os, version, cpu, cores, cpu_pct, mem_total_mb, mem_free_mb, mem_used_mb, uptime_seconds, disks:[{mount, label, total_gb, free_gb, used_pct}], gpus:[{name, util, mem_used_mb, mem_total_mb, temp_c}], battery_pct, on_ac}` |
+| POST | `/pc/shell` | `{cmd, cwd?, timeout?}` (timeout ≤ 900 s) | `{ok, exit, output}`; PowerShell, output capped ~20 KB |
+| GET | `/pc/procs?sort=cpu&limit=60&q=` | | `{"procs":[{pid, name, cpu_s, rss_mb, title, started}]}`; sort is cpu, mem or time; `title` = main window title |
+| POST | `/pc/procs/{pid}/kill` | | `{ok, error}` (Stop-Process -Force; pid ≤ 4 refused) |
+| POST | `/pc/power/{action}` | | `{ok, output}`; `restart` / `shutdown` (15 s grace), `cancel` (aborts a pending one), `sleep` |
+| GET | `/pc/drives` | | `{"drives":[{name:"C:/", free_gb, used_gb}]}` |
+| GET | `/pc/fs/list?path=&dirs_only=0` | | `{path, parent, entries:[{name, is_dir, size, mtime, is_link, hidden}]}` folders first; 404 if not a folder |
+| GET | `/pc/fs/download?path=` | | the file, or a folder as a `.zip`; staged on the box via sftp, then streamed |
+| POST | `/pc/upload` | multipart `file`, form `dir?` (default `C:/Users/ennyo/Downloads/Helm`, created), `rel?` (folder uploads), `overwrite?` | `{path, size}`; a clash becomes `name-1.ext` |
+| POST | `/pc/fs/mkdir` | `{path}` | `{path}` |
+| POST | `/pc/fs/delete` | `{path}` | `{recycled}`; to the PC's Recycle Bin. Drive roots, the home folder, `C:/Users`, `C:/Windows` refused |
+| POST | `/pc/send` | `{src?: box path, drop_id?: Drop item id, dir?}` | box file/folder or a Drop item → PC folder (default `Downloads/Helm`): `{path, size, files?}`. Folders go in one recursive sftp; a clashing name becomes `name-1` |
+| POST | `/pc/to-drop` | `{path, caption?}` | a PC file or folder into the Drop thread as `from:"pc"` (so it shows on the phone); the new item |
+
+Transfer speed is bounded by the PC's uplink through the tunnel, not by helmd.
 
 ### Box controller (iOS 1.4.0)
 Live-control endpoints that back the Box dashboard. Server code is `server/helmd/control.py`.

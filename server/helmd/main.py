@@ -13,10 +13,11 @@ from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, UploadFile, File, Form, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, config, control, drop, files, reaper, sessionio
+from . import adapters, box, config, control, drop, files, pc, reaper, sessionio
 from .harnesses import get_harnesses
 from .idgen import new_id
 
@@ -85,6 +86,8 @@ def tmux_start_runner(sid: str, cwd: str) -> None:
     name = f"hx-{sid}"
     if tmux_has_session(name):
         tmux_kill_session(name)
+    if pc.is_win_path(cwd):
+        cwd = str(config.session_dir(sid))  # a PC chat: the box side runs in its session dir
     Path(cwd).mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["tmux", "new-session", "-d", "-s", name, "-c", cwd,
@@ -161,7 +164,16 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     permission = body.get("permission", "bypass")
     if permission not in VALID_PERMISSIONS:
         raise HTTPException(400, f"bad permission {permission!r}")
-    cwd = body.get("cwd") or str(Path.home())
+    host = next((h for h in get_harnesses() if h["id"] == harness), {}).get("host", "box")
+    if host == "pc":
+        cwd = body.get("cwd") or pc.PC_HOME
+        if not pc.is_win_path(cwd):
+            raise HTTPException(400, "a PC chat needs a Windows folder like C:/Users/you/project")
+        cwd = pc.norm(cwd)
+    else:
+        cwd = body.get("cwd") or str(Path.home())
+        if pc.is_win_path(cwd):
+            raise HTTPException(400, f"{cwd} is a PC folder; pick the Claude Code · PC harness")
     sid = new_id()
     now = time.time()
     text = body.get("text")
@@ -171,7 +183,7 @@ async def create_session(request: Request, authorization: Optional[str] = Header
         "profile": body.get("profile"), "model": body.get("model"),
         "cwd": cwd, "permission": permission, "state": "starting",
         "created": now, "updated": now, "last_seq": 0,
-        "native_session_id": None, "tmux": f"hx-{sid}",
+        "native_session_id": None, "tmux": f"hx-{sid}", "host": host,
     }
     sdir = config.session_dir(sid)
     sdir.mkdir(parents=True, exist_ok=True)
@@ -390,6 +402,10 @@ async def _save_upload(file: UploadFile, udir: Path) -> Path:
 @app.get("/dirs")
 def dirs(path: str = Query(str(Path.home())), authorization: Optional[str] = Header(None)):
     check_auth(authorization)
+    if pc.is_win_path(path):
+        listing = _pc(pc.list_dir, path, True)
+        return {"path": listing["path"], "parent": listing.get("parent"), "host": "pc",
+                "entries": [{"name": e["name"], "is_dir": True} for e in listing["entries"]]}
     p = Path(path)
     if not p.is_dir():
         raise HTTPException(400, "not a directory")
@@ -648,7 +664,7 @@ def drop_list(after: int = 0, authorization: Optional[str] = Header(None)):
 
 
 @app.post("/drop/upload")
-async def drop_upload(file: UploadFile = File(...), caption: str = Form(""),
+async def drop_upload(file: UploadFile = File(...), caption: str = Form(""), sender: str = Form("phone"),
                       authorization: Optional[str] = Header(None)):
     check_auth(authorization)
     dest = drop.incoming_target(file.filename)
@@ -660,7 +676,7 @@ async def drop_upload(file: UploadFile = File(...), caption: str = Form(""),
         os.replace(part, dest)
     finally:
         part.unlink(missing_ok=True)
-    return drop.record_incoming(dest, caption)
+    return drop.record_incoming(dest, caption, sender)
 
 
 @app.post("/drop/note")
@@ -876,3 +892,175 @@ async def box_actions_set(request: Request, authorization: Optional[str] = Heade
 def box_action_run(aid: str, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
     return control.run_action(aid)
+
+
+# ---------- pc (the owner's Windows PC over the reverse ssh tunnel) ----------
+
+def _pc(fn, *args):
+    try:
+        return fn(*args)
+    except pc.PcError as e:
+        raise HTTPException(e.status, e.msg)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "the PC took too long to answer")
+
+
+async def _pc_async(fn, *args):
+    return await asyncio.get_event_loop().run_in_executor(None, lambda: _pc(fn, *args))
+
+
+@app.get("/pc/status")
+async def pc_status(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return await asyncio.get_event_loop().run_in_executor(None, pc.status)
+
+
+@app.get("/pc/system")
+async def pc_system(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return await _pc_async(pc.system)
+
+
+class PcShell(BaseModel):
+    cmd: str
+    cwd: Optional[str] = None
+    timeout: int = 120
+
+
+@app.post("/pc/shell")
+async def pc_shell(body: PcShell, authorization: Optional[str] = Header(None)):
+    """One PowerShell command on the PC; returns {code, output, truncated, ms}."""
+    check_auth(authorization)
+    return await _pc_async(pc.run_shell, body.cmd, body.cwd, body.timeout)
+
+
+@app.get("/pc/procs")
+async def pc_procs(sort: str = "cpu", limit: int = 60, q: str = "",
+                   authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return {"procs": await _pc_async(pc.procs, sort, limit, q)}
+
+
+@app.post("/pc/procs/{pid}/kill")
+async def pc_kill(pid: int, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return await _pc_async(pc.kill, pid)
+
+
+@app.post("/pc/power/{action}")
+async def pc_power(action: str, authorization: Optional[str] = Header(None)):
+    """restart | shutdown (60 s grace) | cancel | sleep"""
+    check_auth(authorization)
+    return await _pc_async(pc.power, action)
+
+
+@app.get("/pc/drives")
+async def pc_drives(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return {"drives": await _pc_async(pc.drives)}
+
+
+@app.get("/pc/fs/list")
+async def pc_fs_list(path: str = Query(pc.PC_HOME), dirs_only: bool = False,
+                     authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return await _pc_async(pc.list_dir, path, dirs_only)
+
+
+@app.get("/pc/fs/download")
+async def pc_fs_download(path: str = Query(...), authorization: Optional[str] = Header(None)):
+    """A PC file as-is, a PC folder as a zip. Staged on the box first (sftp),
+    then streamed; the staging copy is removed when the response ends."""
+    check_auth(authorization)
+    tmp, local, is_dir = await _pc_async(pc.pull, path)
+    cleanup = BackgroundTask(shutil.rmtree, tmp, True)
+    if is_dir:
+        quoted = urllib.parse.quote(local.name + ".zip")
+        return StreamingResponse(files.zip_stream(str(local)), media_type="application/zip", background=cleanup,
+                                 headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"})
+    return FileResponse(local, filename=local.name, media_type="application/octet-stream", background=cleanup)
+
+
+@app.post("/pc/upload")
+async def pc_upload(file: UploadFile = File(...), dir: str = Form(f"{pc.PC_HOME}/Downloads/Helm"),
+                    rel: Optional[str] = Form(None), overwrite: bool = Form(False),
+                    authorization: Optional[str] = Header(None)):
+    """Straight to a PC folder (default Downloads/Helm). rel rebuilds a folder tree."""
+    check_auth(authorization)
+    tmp = await asyncio.get_event_loop().run_in_executor(None, pc._cache_dir)
+    local = tmp / (Path(file.filename or "upload").name or "upload")
+    try:
+        with local.open("wb") as out:
+            while chunk := await file.read(1 << 20):
+                out.write(chunk)
+        return await _pc_async(pc.push, local, dir, rel, overwrite)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class PcPath(BaseModel):
+    path: str
+
+
+@app.post("/pc/fs/mkdir")
+async def pc_fs_mkdir(body: PcPath, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return await _pc_async(pc.mkdir, body.path)
+
+
+@app.post("/pc/fs/delete")
+async def pc_fs_delete(body: PcPath, authorization: Optional[str] = Header(None)):
+    """To the PC's Recycle Bin."""
+    check_auth(authorization)
+    return await _pc_async(pc.delete, body.path)
+
+
+class PcSend(BaseModel):
+    src: Optional[str] = None      # a box path
+    drop_id: Optional[int] = None  # or a Drop item
+    dir: Optional[str] = None      # PC folder, default Downloads/Helm
+
+
+@app.post("/pc/send")
+async def pc_send(body: PcSend, authorization: Optional[str] = Header(None)):
+    """Box file or Drop item -> PC folder. Folders are copied recursively."""
+    check_auth(authorization)
+    if body.drop_id is not None:
+        item = _drop(drop.get_item, body.drop_id)
+        if not item.get("path") or not item.get("exists"):
+            raise HTTPException(404, "that Drop item has no file on the box any more")
+        src = Path(item["path"])
+    elif body.src:
+        src = _fs(files.abs_path, body.src)
+    else:
+        raise HTTPException(400, "src or drop_id required")
+    dest = pc.norm(body.dir or f"{pc.PC_HOME}/Downloads/Helm")
+
+    def go():
+        return pc.push(src, dest) if src.is_file() else pc.push_dir(src, dest)
+    return await _pc_async(go)
+
+
+class PcToDrop(BaseModel):
+    path: str
+    caption: str = ""
+
+
+@app.post("/pc/to-drop")
+async def pc_to_drop(body: PcToDrop, authorization: Optional[str] = Header(None)):
+    """A PC file or folder into the Drop thread (from: pc), so the phone gets it."""
+    check_auth(authorization)
+    tmp, local, _ = await _pc_async(pc.pull, body.path)
+    try:
+        def move():
+            dest = drop.incoming_target(local.name)
+            shutil.move(str(local), str(dest))
+            if dest.is_dir():
+                with drop._locked():
+                    return drop._decorate(drop._append({"from": "pc", "kind": "file", "name": dest.name,
+                                                        "path": str(dest), "size": drop._size(dest),
+                                                        "text": body.caption.strip()[:drop.MAX_NOTE]}))
+            return drop.record_incoming(dest, body.caption, "pc")
+        return await asyncio.get_event_loop().run_in_executor(None, move)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

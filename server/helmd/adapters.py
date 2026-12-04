@@ -104,6 +104,13 @@ def _sandbox_env():
 def claude_cmd(meta):
     h = meta["harness"]
 
+    if h == "pc":
+        # Claude Code on the owner's Windows PC over the reverse tunnel; the
+        # PC's own login and config apply, so no box env is passed.
+        from . import pc
+        return pc.claude_cmd(meta, _STREAM_FLAGS,
+                             PERMISSION_MAP_CLAUDE.get(meta["permission"], "bypassPermissions")), {}
+
     if h in BURST_LAUNCHERS:
         launcher, prefix = BURST_LAUNCHERS[h]
         cmd = [launcher] + prefix + _STREAM_FLAGS
@@ -398,4 +405,4 @@ def codex_parse(obj):
     return events, native_id
 
 
-LONG_LIVED = {"claude", "ds", "cc", "agy", "glm", "dsv", "sukuna", "venice", "api"}
+LONG_LIVED = {"pc", "claude", "ds", "cc", "agy", "glm", "dsv", "sukuna", "venice", "api"}

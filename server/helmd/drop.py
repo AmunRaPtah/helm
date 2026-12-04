@@ -86,9 +86,14 @@ def incoming_target(filename: Optional[str]) -> Path:
     return files.unique(DROP_DIR / name)
 
 
-def record_incoming(dest: Path, caption: str = "") -> dict:
+SENDERS = ("phone", "box", "pc")
+
+
+def record_incoming(dest: Path, caption: str = "", sender: str = "phone") -> dict:
+    if sender not in SENDERS:
+        sender = "phone"
     with _locked():
-        return _decorate(_append({"from": "phone", "kind": "file", "name": dest.name,
+        return _decorate(_append({"from": sender, "kind": "file", "name": dest.name,
                                   "path": str(dest), "size": dest.stat().st_size,
                                   "text": caption.strip()[:MAX_NOTE]}))
 
@@ -97,8 +102,8 @@ def note(text: str, sender: str = "phone") -> dict:
     text = (text or "").strip()
     if not text:
         raise DropError(400, "empty note")
-    if sender not in ("phone", "box"):
-        raise DropError(400, "from must be phone or box")
+    if sender not in SENDERS:
+        raise DropError(400, "from must be phone, box or pc")
     with _locked():
         return _append({"from": sender, "kind": "note", "text": text[:MAX_NOTE]})
 
@@ -137,6 +142,14 @@ def send_to_phone(path: str, caption: str = "", copy: bool = True) -> dict:
         return _decorate(_append({"from": "box", "kind": "file", "name": dest.name,
                                   "path": str(dest), "size": _size(dest),
                                   "text": (caption or "").strip()[:MAX_NOTE]}))
+
+
+def get_item(item_id: int) -> dict:
+    with _locked():
+        hit = next((i for i in _read() if i["id"] == item_id), None)
+    if not hit:
+        raise DropError(404, "no such item")
+    return _decorate(hit)
 
 
 def delete(item_id: int, delete_file: bool = False) -> dict:

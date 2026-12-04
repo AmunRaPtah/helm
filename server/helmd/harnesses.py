@@ -15,6 +15,9 @@ _BASE = [
     {"id": "claude", "name": "Claude Code", "command": "claude",
      "supports_profiles": False, "profiles": [], "models": ["sonnet", "haiku", "opus"],
      "default_model": None, "note": None},
+    {"id": "pc", "name": "Claude Code · PC", "command": "ssh",
+     "supports_profiles": False, "profiles": [], "models": ["sonnet", "haiku", "opus"],
+     "default_model": None, "note": None, "host": "pc"},
     {"id": "ds", "name": "Claude via DeepSeek proxy", "command": "ds",
      "supports_profiles": False, "profiles": [], "models": [],
      "default_model": None, "note": None},
@@ -180,7 +183,14 @@ def get_harnesses() -> list:
             h.setdefault("available", os.access(_LAUNCHER_PATHS[h["id"]], os.X_OK))
         else:
             h.setdefault("available", shutil.which(h["command"]) is not None)
-        if h["id"] == "codex":
+        h.setdefault("host", "box")
+        if h["id"] == "pc":
+            from . import pc
+            up = pc.online(block=False)
+            h["available"] = up
+            h["default_cwd"] = pc.PC_HOME
+            h["note"] = None if up else "PC offline: the reverse tunnel is down"
+        elif h["id"] == "codex":
             profiles = _cx_profiles()
             h["profiles"] = [p["name"] for p in profiles]
             h["profile_accounts"] = profiles

@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__))))
 
-from helmd import config, sessionio, adapters  # noqa: E402
+from helmd import config, sessionio, adapters, pc  # noqa: E402
 from helmd.idgen import new_id  # noqa: E402
 
 SHELL_TIMEOUT = 600
@@ -81,6 +81,17 @@ class Runner:
         self.child = None
         self.child_pgid = None
         self.should_exit = threading.Event()
+        # harness "pc": the harness runs on the owner's Windows PC over ssh;
+        # this runner, its tmux pane and the event log stay on the box.
+        self.on_pc = self.meta["harness"] == "pc"
+        self.pc_interrupted = False
+
+    def local_cwd(self):
+        """Where processes started by this runner run on the box. A PC chat's
+        cwd is a Windows path, so the box side uses the session folder."""
+        if self.on_pc:
+            return str(config.session_dir(self.sid))
+        return self.meta["cwd"]
 
     def emit(self, ev):
         full = sessionio.append_event(self.sid, ev)
@@ -176,7 +187,7 @@ class Runner:
         full_env = dict(os.environ)
         full_env.update(env)
         self.child = subprocess.Popen(
-            cmd, cwd=self.meta["cwd"], env=full_env,
+            cmd, cwd=self.local_cwd(), env=full_env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, preexec_fn=os.setsid)
         self.child_pgid = os.getpgid(self.child.pid)
@@ -205,6 +216,10 @@ class Runner:
                 self.set_state(self.meta["state"], native_session_id=native_id)
             for ev in events:
                 if self.handle_internal(ev):
+                    continue
+                # An in-band interrupt ends the turn as error_during_execution;
+                # "interrupted current turn" already said so.
+                if ev["type"] == "error" and self.pc_interrupted and obj.get("type") == "result":
                     continue
                 self.emit(ev)
                 if ev["type"] == "assistant":
@@ -240,11 +255,28 @@ class Runner:
         if self.child is None or self.child.poll() is not None:
             self.start_long_lived()
         fn = adapters.agy_input_line if self.meta["harness"] == "agy" else adapters.claude_input_line
+        self.pc_interrupted = False
+        if self.on_pc:
+            attachments = self.pc_attachments(attachments)
         self.set_state("running")
         self.turn_text = False
         self.turn_n += 1
         self.child.stdin.write(fn(text, attachments))
         self.child.stdin.flush()
+
+    def pc_attachments(self, attachments):
+        """Images go inline (read from the box); other files are copied to
+        the PC so its Claude can open them by path."""
+        out = []
+        for a in attachments or []:
+            if adapters._is_image(a) or not os.path.isfile(a):
+                out.append(a)
+                continue
+            try:
+                out.append(pc.push_attachment(self.sid, a))
+            except pc.PcError as e:
+                self.emit({"type": "error", "text": f"could not copy {os.path.basename(a)} to the PC: {e.msg}"})
+        return out
 
     # ---------------- codex (process per turn) ----------------
 
@@ -294,8 +326,9 @@ class Runner:
         # message spawn a second one.
         saved = (self.child, self.child_pgid)
         try:
+            argv = pc.shell_argv(cmd, self.meta["cwd"]) if self.on_pc else ["bash", "-lc", cmd]
             self.child = subprocess.Popen(
-                ["bash", "-lc", cmd], cwd=self.meta["cwd"], stdin=subprocess.DEVNULL,
+                argv, cwd=self.local_cwd(), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 errors="replace", preexec_fn=os.setsid)
             self.child_pgid = os.getpgid(self.child.pid)
@@ -317,6 +350,19 @@ class Runner:
     # ---------------- interrupt ----------------
 
     def interrupt(self):
+        # A PC turn is interrupted in-band, like the Claude SDK does it:
+        # SIGINT would only kill the local ssh and with it the PC process.
+        # (A `!cmd` on the PC has stdin=DEVNULL and falls through to SIGINT.)
+        if self.on_pc and self.child is not None and self.child.stdin and self.child.poll() is None:
+            try:
+                self.child.stdin.write(json.dumps({"type": "control_request", "request_id": new_id(),
+                                                   "request": {"subtype": "interrupt"}}) + "\n")
+                self.child.stdin.flush()
+                self.pc_interrupted = True
+                self.emit({"type": "system", "text": "interrupted current turn"})
+                return
+            except (OSError, ValueError):
+                pass
         if self.child_pgid:
             try:
                 os.killpg(self.child_pgid, signal.SIGINT)
@@ -329,6 +375,8 @@ class Runner:
     def run(self):
         resuming = bool(self.meta.get("native_session_id"))
         self.emit({"type": "system", "text": "runner resumed session" if resuming else "runner started"})
+        if self.on_pc:
+            self.emit({"type": "system", "text": f"Claude Code runs on the PC in {self.meta['cwd']} (first reply takes ~15s)"})
         self.set_state("idle")
         threading.Thread(target=self.inbox_loop, daemon=True).start()
 
