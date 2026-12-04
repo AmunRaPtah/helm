@@ -621,32 +621,6 @@ pre.hl .lc { white-space: pre; padding-right: 16px; }
 
 /* ==================== drop ==================== */
 .drop-view { display: flex; flex-direction: column; height: 100%; }
-.dr-list { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px; display: flex; flex-direction: column; gap: 10px; }
-.dr-list > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
-.dr-empty { margin: auto !important; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; color: var(--text2); }
-.dr-empty svg { width: 28px; height: 28px; color: var(--text3); margin-bottom: 4px; }
-.dr-empty p { margin: 0; max-width: 340px; }
-.dr-day { text-align: center; margin-top: 8px !important; color: var(--text3); }
-.dr-item { display: flex; flex-direction: column; gap: 3px; animation: rise 0.2s var(--ease); }
-.dr-item.mine { align-items: flex-end; }
-.dr-item.theirs { align-items: flex-start; }
-.dr-bubble { max-width: min(520px, 86%); border-radius: 14px; border: 1px solid var(--line); background: var(--surface); overflow: hidden; }
-.dr-item.mine .dr-bubble { background: var(--raised-high); border-color: var(--line-soft); border-bottom-right-radius: 4px; }
-.dr-item.theirs .dr-bubble { border-bottom-left-radius: 4px; border-color: var(--lime-a15); }
-/* 2.1: items this app sent (sender "pc") */
-.dr-item.from-pc .dr-bubble { border-color: color-mix(in srgb, var(--amber) 38%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--amber) 70%, transparent); }
-.dr-item.from-pc .dr-meta { gap: 0; }
-.dr-text { padding: 8px 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.dr-file .dr-text { padding-top: 0; color: var(--text2); }
-.dr-thumb img { display: block; max-width: 100%; max-height: 280px; object-fit: contain; background: var(--bg); }
-.dr-frow { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; }
-.dr-glyph { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--raised); color: var(--text2); font: 600 12px var(--mono); }
-.dr-ftext { flex: 1; min-width: 0; }
-.dr-fname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dr-file.gone .dr-fname { color: var(--text3); text-decoration: line-through; }
-.dr-meta { display: flex; gap: 8px; align-items: center; padding: 0 4px; }
-.dr-del { opacity: 0; transition: opacity 0.15s; }
-.dr-item:hover .dr-del, .dr-del:focus-visible { opacity: 1; }
 .dr-compose { flex: none; padding: 0 24px 16px; }
 .dr-compose .composer, .dr-compose .kbd-hint { max-width: 760px; margin-left: auto; margin-right: auto; }
 .dr-compose .kbd-hint { margin-top: 6px !important; text-align: center; }

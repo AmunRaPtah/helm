@@ -75,6 +75,8 @@ function mount(el) {
     const c = chat;
     if (!c) return;
     const s = ui.scroll;
+    // A hidden view (display:none) reports scrollTop 0; that is not the user scrolling up.
+    if (!s.clientHeight) return;
     const dist = s.scrollHeight - s.scrollTop - s.clientHeight;
     if (dist <= 24) c.following = true;
     else if (s.scrollTop < c.lastTop - 1) c.following = false;
@@ -87,6 +89,8 @@ function mount(el) {
     if (chat && k) chat.openState.set(k, e.target.open);
   }, true);
   ui.items.addEventListener("click", onItemsClick);
+  // Late growth (images, fonts, expanding blocks) keeps a following chat pinned to the latest output.
+  new ResizeObserver(() => { if (chat && chat.following && ui.scroll.clientHeight) scrollToEnd(); }).observe(ui.items);
   input.addEventListener("input", () => { autosize(); updateSlash(); });
   input.addEventListener("keydown", onComposerKey);
   input.addEventListener("blur", () => setTimeout(() => ui.slash.classList.add("hidden"), 120));
@@ -103,13 +107,20 @@ function mount(el) {
     for (const el of ui.items.querySelectorAll(".act-live .act-cap")) el.textContent = caption(el.dataset.kind);
   }, 1000);
 }
-function show() { if (chat) setTimeout(() => ui.input.focus(), 0); }
+// Coming back to the chat view always lands on the latest output.
+function show() { if (chat) { jumpToLatest(); setTimeout(() => ui.input.focus(), 0); } }
+function jumpToLatest() {
+  if (!chat) return;
+  chat.following = true;
+  scrollToEnd();
+  requestAnimationFrame(() => chat && chat.following && scrollToEnd());
+}
 
 // ---------- open / close ----------
 export function openChat(s) {
   if (!ui) return;
   window.helmShowView("chats");
-  if (chat && chat.id === s.id) { ui.input.focus(); return; }
+  if (chat && chat.id === s.id) { jumpToLatest(); ui.input.focus(); return; }
   closeChat();
   chat = newChatState(s);
   ui.empty.classList.add("hidden");

@@ -67,6 +67,8 @@ export const SHORTCUTS = [
     ["Ctrl+L", "Lock Helm"],
     ["Ctrl+1 … 5", "Chats, Box, Files, Drop, Settings"],
     ["Ctrl+6", "PC (the Windows PC)"],
+    ["Ctrl+B", "Collapse or expand the navigation pane"],
+    ["Shift+F10", "Context menu (or right-click)"],
     ["Esc", "Close dialog or palette"],
   ]],
   ["Sessions", [

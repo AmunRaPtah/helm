@@ -43,6 +43,16 @@ export function h(tag, attrs = {}, ...kids) {
 
 // ---------- icons (24x24 stroke paths) ----------
 const P = {
+  code: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
+  music: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  sortup: "M12 8l4 5H8z",
+  sortdown: "M12 16l-4-5h8z",
+  open: "M14 4h6v6M20 4l-9 9M18 14v5H5V6h5",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  pc: "M3 5h18v11H3zM8 20h8M12 16v4",
+  inbox: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5",
   chat: "M4 5h16v11H9l-5 4z",
   drop: "M12 3v12M7 10l5 5 5-5M4 19h16",
   box: "M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8",
@@ -153,7 +163,7 @@ export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { 
 
 // ---------- settings (localStorage, no secrets) ----------
 const SKEY = "helm.settings.v2";
-const DEFAULTS = { theme: "dark", rawTools: false, panelOpen: false, panelWidth: 440, panelTab: "changes", sidebarWidth: 280, collapsed: [], recents: [], dropSeen: 0 };
+const DEFAULTS = { theme: "dark", rawTools: false, panelOpen: false, panelWidth: 440, panelTab: "changes", sidebarWidth: 280, collapsed: [], recents: [], dropSeen: 0, navCollapsed: false };
 let S = { ...DEFAULTS };
 try { S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SKEY) || "{}") }; } catch { /* default */ }
 export const settings = {
@@ -276,8 +286,15 @@ function renderTransfer(t) {
       ? h("button", { class: "xfer-x", title: "Cancel", onclick: () => invoke("cancel_transfer", { id: t.id }).catch(fail) }, "×")
       : h("button", { class: "xfer-x", title: "Dismiss", onclick: () => dropTransfer(t) }, "×"));
   $("transfers").classList.toggle("hidden", !transfers.size);
+  emitTransfers();
 }
-function dropTransfer(t) { transfers.delete(t.id); t.el.remove(); $("transfers").classList.toggle("hidden", !transfers.size); }
+function dropTransfer(t) { transfers.delete(t.id); t.el.remove(); $("transfers").classList.toggle("hidden", !transfers.size); emitTransfers(); }
+// Status bar: how many transfers are running and their combined progress.
+function emitTransfers() {
+  const act = [...transfers.values()].filter((x) => x.state === "active");
+  const total = act.reduce((a, x) => a + (x.total || 0), 0), done = act.reduce((a, x) => a + (x.done || 0), 0);
+  emit("transfers", { active: act.length, all: transfers.size, pct: total ? Math.min(100, (done / total) * 100) : null });
+}
 export async function runTransfer(kind, name, cmd, args, onProgress) {
   const t = { id: cid(), kind, name, done: 0, total: 0, started: Date.now(), state: "active", error: "", onProgress, el: h("div") };
   transfers.set(t.id, t);
@@ -314,6 +331,7 @@ export function fileKind(name, isDir) {
   return "file";
 }
 export const KIND_GLYPH = { dir: "▰", code: "</>", doc: "≣", img: "◩", arc: "▦", media: "♪", file: "▢" };
+export const KIND_ICON = { dir: "folder", code: "code", doc: "note", img: "image", arc: "zip", media: "music", file: "file" };
 export const fileGlyph = (name, isDir) => KIND_GLYPH[fileKind(name, isDir)];
 export const IMG_MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", ico: "image/x-icon", avif: "image/avif", svg: "image/svg+xml" };
 export const imageMime = (name) => IMG_MIME[(name || "").toLowerCase().split(".").pop()] || null;
@@ -338,3 +356,132 @@ export function registerView(name, v) { views.set(name, { ...v, mounted: false }
 const providers = [];
 export function provideCommands(fn) { providers.push(fn); }
 export function paletteCommands() { return providers.flatMap((fn) => { try { return fn() || []; } catch { return []; } }); }
+
+// ---------- context menus (2.2) ----------
+// contextMenu(event, items): items are {label, icon, run, danger, disabled, hint}
+// or "-" for a separator. Opens at the pointer (or under the focused element
+// for the keyboard menu key), clamps to the window, and closes on outside
+// click, Escape, scroll, resize or blur. Arrow keys move, Enter runs.
+let ctxClose = null;
+export function contextMenu(e, items) {
+  if (e && e.preventDefault) { e.preventDefault(); e.stopPropagation(); }
+  if (ctxClose) ctxClose();
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return;
+  const menu = h("div", { class: "ctx-menu", role: "menu" });
+  const btns = [];
+  for (const it of list) {
+    if (it === "-") { menu.append(h("div", { class: "ctx-sep", role: "separator" })); continue; }
+    const b = h("button", { class: `ctx-item${it.danger ? " danger" : ""}`, role: "menuitem", disabled: !!it.disabled, tabindex: "-1",
+      onclick: () => { close(); try { const r = it.run && it.run(); if (r && r.catch) r.catch(fail); } catch (er) { fail(er); } } },
+    it.icon ? icon(it.icon) : h("span", { class: "ctx-noic" }), h("span", { class: "ctx-label" }, it.label), it.hint ? h("span", { class: "ctx-hint" }, it.hint) : null);
+    btns.push(b);
+    menu.append(b);
+  }
+  document.body.append(menu);
+  let x = e && e.clientX, y = e && e.clientY;
+  if (!x && !y && e && e.target && e.target.getBoundingClientRect) { const r = e.target.getBoundingClientRect(); x = r.left + 12; y = r.bottom - 4; }
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  menu.style.left = `${Math.max(4, Math.min(x || 0, innerWidth - mw - 6))}px`;
+  menu.style.top = `${Math.max(4, (y || 0) + mh > innerHeight - 6 ? (y || 0) - mh : (y || 0))}px`;
+  const prevFocus = document.activeElement;
+  const enabled = () => btns.filter((b) => !b.disabled);
+  const focusAt = (i) => { const en = enabled(); if (en.length) en[(i + en.length) % en.length].focus(); };
+  const onKey = (ev) => {
+    const en = enabled(), i = en.indexOf(document.activeElement);
+    if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); close(); if (prevFocus && prevFocus.focus) prevFocus.focus(); }
+    else if (ev.key === "ArrowDown") { ev.preventDefault(); focusAt(i + 1); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); focusAt(i < 0 ? -1 : i - 1); }
+    else if (ev.key === "Home") { ev.preventDefault(); focusAt(0); }
+    else if (ev.key === "End") { ev.preventDefault(); focusAt(-1); }
+    else if (ev.key === "Tab") { ev.preventDefault(); }
+  };
+  const onDown = (ev) => { if (!menu.contains(ev.target)) close(); };
+  const close = () => {
+    if (!menu.isConnected) return;
+    menu.remove();
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("scroll", close, true);
+    window.removeEventListener("resize", close);
+    window.removeEventListener("blur", close);
+    ctxClose = null;
+  };
+  ctxClose = close;
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("scroll", close, true);
+  window.addEventListener("resize", close);
+  window.addEventListener("blur", close);
+  if (!e || !e.clientX) focusAt(0); else menu.focus({ preventScroll: true });
+}
+/** Wire right-click and the keyboard menu key (Shift+F10) on an element. */
+export function withMenu(el, itemsFn) {
+  el.addEventListener("contextmenu", (e) => contextMenu(e, itemsFn(e)));
+  el.addEventListener("keydown", (e) => { if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") contextMenu({ target: el, preventDefault: () => e.preventDefault(), stopPropagation: () => {} }, itemsFn(e)); });
+  return el;
+}
+export const copyText = (t, what = "Copied") => navigator.clipboard.writeText(String(t)).then(() => toast(what), fail);
+
+// ---------- sortable tables (2.2) ----------
+// sortable(table, key): headers with data-sort="text"|"num" become buttons
+// that sort the tbody client-side (click again to reverse, a third time to go
+// back to the server order). The choice is kept per key, survives tbody
+// re-renders (a MutationObserver re-applies it), and rows with class "dir" stay
+// on top when the table has data-dirs-first. Cells may carry data-v for the
+// sort value when the shown text differs (sizes, times).
+const sortKeys = new Map();
+export function sortable(table, key) {
+  const head = table.tHead && table.tHead.rows[0];
+  const body = table.tBodies[0];
+  if (!head || !body) return table;
+  const ths = [...head.cells];
+  const order = (tr) => (tr.dataset.ord != null ? Number(tr.dataset.ord) : 0);
+  let busy = false;
+  const apply = () => {
+    if (busy) return;
+    busy = true;
+    const st = sortKeys.get(key);
+    const rows = [...body.rows].filter((r) => !r.classList.contains("fx-empty"));
+    rows.forEach((r, i) => { if (r.dataset.ord == null) r.dataset.ord = String(i); });
+    let sorted = rows.slice().sort((a, b) => order(a) - order(b));
+    if (st) {
+      const type = ths[st.i] && ths[st.i].dataset.sort;
+      const val = (tr) => { const c = tr.cells[st.i]; if (!c) return ""; const v = c.dataset.v != null ? c.dataset.v : c.textContent.trim(); return type === "num" ? (v === "" || v === "—" ? -Infinity : Number(v)) : v.toLowerCase(); };
+      sorted.sort((a, b) => {
+        if (table.dataset.dirsFirst != null) { const d = b.classList.contains("dir") - a.classList.contains("dir"); if (d) return d; }
+        const x = val(a), y = val(b);
+        const c = type === "num" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
+        return (c || order(a) - order(b)) * st.dir;
+      });
+    }
+    if (sorted.some((r, i) => body.rows[i] !== r)) sorted.forEach((r) => body.append(r));
+    ths.forEach((th, i) => {
+      if (th.dataset.sort == null) return;
+      const on = st && st.i === i;
+      th.setAttribute("aria-sort", on ? (st.dir > 0 ? "ascending" : "descending") : "none");
+      const ic = th.querySelector(".th-sort");
+      if (ic) ic.replaceChildren(icon(on ? (st.dir > 0 ? "sortup" : "sortdown") : "sortdown"));
+      th.classList.toggle("sorted", !!on);
+    });
+    busy = false;
+  };
+  ths.forEach((th, i) => {
+    if (th.dataset.sort == null || th.dataset.sortBound) return;
+    th.dataset.sortBound = "1";
+    th.classList.add("th-sortable");
+    th.tabIndex = 0;
+    th.append(h("span", { class: "th-sort", "aria-hidden": "true" }));
+    const cycle = () => {
+      const st = sortKeys.get(key);
+      sortKeys.set(key, !st || st.i !== i ? { i, dir: th.dataset.sort === "num" ? -1 : 1 } : st.dir === (th.dataset.sort === "num" ? -1 : 1) ? { i, dir: -st.dir } : null);
+      if (!sortKeys.get(key)) sortKeys.delete(key);
+      apply();
+    };
+    th.addEventListener("click", cycle);
+    th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cycle(); } });
+  });
+  new MutationObserver(() => { if (!busy) apply(); }).observe(body, { childList: true });
+  apply();
+  return table;
+}

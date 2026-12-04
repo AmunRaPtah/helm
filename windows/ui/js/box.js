@@ -6,6 +6,7 @@
 import {
   api, h, icon, enc, toast, fail, modal, confirmBox, textSheet, loop, app,
   registerView, provideCommands, bytes, rate, ago, U, hstyle, reducedMotion,
+  contextMenu, copyText, sortable,
 } from "./core.js";
 
 const TABS = [
@@ -658,6 +659,15 @@ function buildServices() {
 
 // ================= Processes =================
 const rss = (mb) => (mb < 1024 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`);
+// Context-menu path: the same signal call as the sheet, behind a confirm box.
+async function signalProc(p, sig, reload) {
+  if (!(await confirmBox(`Send SIG${sig} to ${p.comm} (${p.pid})?`, sig === "KILL" ? "The process stops at once and can't clean up." : "The process is asked to exit.", `Send SIG${sig}`))) return;
+  try {
+    const r = await api("POST", `/box/procs/${p.pid}/signal`, { signal: sig }, 30);
+    if (r.ok) toast(`SIG${sig} → ${p.comm} (${p.pid})`, "good"); else toast(r.error || "signal failed", "bad");
+  } catch (e) { fail(e); }
+  reload();
+}
 function procSheet(p, reload) {
   const sigs = [["TERM", "Terminate"], ["KILL", "Kill"], ["HUP", "Reload"], ["INT", "Interrupt"], (p.stat || "").startsWith("T") ? ["CONT", "Continue"] : ["STOP", "Pause"]];
   const confirmRow = h("div", { class: "bx-confirm hidden" });
@@ -700,16 +710,25 @@ function buildProcs() {
     const kids = st.err ? [banner(st.err)] : [];
     if (!st.procs.length) kids.push(h("div", { class: "empty bx-empty" }, h("p", {}, "No matching processes.")));
     const tbl = h("table", { class: "bx-table" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Process"), h("th", { class: "r" }, "CPU"), h("th", { class: "r" }, "Memory"), h("th", { class: "r" }, "Age"))),
-      h("tbody", {}, st.procs.map((p) => h("tr", { tabindex: "0", onclick: () => procSheet(p, () => load(true)), onkeydown: (e) => e.key === "Enter" && procSheet(p, () => load(true)) },
-        h("td", { class: "bx-proc-cell" },
+      h("thead", {}, h("tr", {}, h("th", { "data-sort": "text" }, "Process"), h("th", { class: "r", "data-sort": "num" }, "CPU"), h("th", { class: "r", "data-sort": "num" }, "Memory"), h("th", { class: "r", "data-sort": "num" }, "Age"))),
+      h("tbody", {}, st.procs.map((p) => h("tr", { tabindex: "0", onclick: () => procSheet(p, () => load(true)), onkeydown: (e) => e.key === "Enter" && procSheet(p, () => load(true)),
+        oncontextmenu: (e) => contextMenu(e, [
+          { label: "Details…", icon: "list", run: () => procSheet(p, () => load(true)) },
+          { label: "Terminate (SIGTERM)…", icon: "stop", danger: true, run: () => signalProc(p, "TERM", () => load(true)) },
+          { label: "Kill (SIGKILL)…", icon: "x", danger: true, run: () => signalProc(p, "KILL", () => load(true)) },
+          "-",
+          { label: "Copy PID", icon: "copy", run: () => copyText(p.pid, `Copied PID ${p.pid}`) },
+          { label: "Copy command line", icon: "copy", run: () => copyText(p.args || p.comm, "Command line copied") },
+        ]) },
+        h("td", { class: "bx-proc-cell", "data-v": p.comm || "" },
           h("div", { class: "bx-row-title" }, h("strong", {}, p.comm), h("span", { class: "mono muted small" }, String(p.pid)),
             (p.stat || "").startsWith("D") ? h("span", { class: "bx-chip bad" }, "D-state") : null,
             (p.stat || "").startsWith("Z") ? h("span", { class: "bx-chip warn" }, "zombie") : null),
           h("div", { class: "mono small muted bx-args", title: p.args }, midTrunc(p.args, 150))),
-        h("td", { class: "r mono", style: { color: p.cpu >= 90 ? AMBER : "" } }, `${Math.round(p.cpu)}%`),
-        h("td", { class: "r mono" }, rss(p.rss_mb)),
-        h("td", { class: "r mono muted" }, dur(p.elapsed))))));
+        h("td", { class: "r mono", "data-v": String(p.cpu || 0), style: { color: p.cpu >= 90 ? AMBER : "" } }, `${Math.round(p.cpu)}%`),
+        h("td", { class: "r mono", "data-v": String(p.rss_mb || 0) }, rss(p.rss_mb)),
+        h("td", { class: "r mono muted", "data-v": String(p.elapsed || 0) }, dur(p.elapsed))))));
+    sortable(tbl, "box-procs");
     if (st.procs.length) kids.push(tbl);
     listEl.replaceChildren(...kids);
   };

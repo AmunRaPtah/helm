@@ -1,5 +1,5 @@
-// Helm for Windows: shell wiring. Lock screen + 30 min idle lock, rail
-// navigation, views, theme, settings, global shortcuts and drag-and-drop.
+// Helm for Windows: shell wiring. Lock screen + 30 min idle lock, the
+// navigation pane and status bar, views, theme, settings, global shortcuts and drag-and-drop.
 import { T, invoke, $, h, icon, app, on, emit, settings, views, openModals, stopTimers, every, toast } from "./core.js";
 import { store, refreshSessions, loadHarnesses } from "./sessions.js";
 import { mountSidebar, focusSearch, stepSession, newSession } from "./sidebar.js";
@@ -8,7 +8,7 @@ import { mountPanel, setTab } from "./panel.js";
 import { openPalette, showShortcuts } from "./palette.js";
 import { sendFiles, startDropPolling, unreadCount } from "./drop.js";
 import "./box.js";
-import { pcDropHint, pcDrop } from "./pc.js";
+import { pcDropHint, pcDrop, pcWatch, startPcWatch } from "./pc.js";
 import { uploadToFolder } from "./files.js";
 import { provideCommands } from "./core.js";
 
@@ -31,23 +31,67 @@ on("setting", ({ k }) => { if (k === "theme") applyTheme(); });
 
 T.app.getVersion().then((v) => { app.version = v; document.querySelectorAll("[data-version]").forEach((e) => (e.textContent = `v${v}`)); }).catch(() => {});
 
-// ---------- rail ----------
+// ---------- navigation pane (2.2) ----------
+// A WinUI-style NavigationView: icon + label rows, collapsible to icons with
+// the hamburger or Ctrl+B (remembered in settings.navCollapsed). Narrow
+// windows (< 1100 px) show the compact pane whatever the setting says.
 const rail = $("rail");
+const navBtn = (attrs, ic, label, hint, extra = null) => h("button", { class: "rail-btn", ...attrs, "aria-label": label, title: hint ? `${label} (${hint})` : label },
+  h("span", { class: "rail-ic" }, icon(ic), extra), h("span", { class: "rail-label" }, label), hint ? h("span", { class: "rail-key" }, hint) : null);
+rail.querySelector(".rail-mark").replaceWith(h("div", { class: "rail-top" },
+  h("button", { class: "rail-btn rail-toggle", "aria-label": "Collapse navigation", title: "Collapse navigation (Ctrl+B)", onclick: () => toggleNav() }, h("span", { class: "rail-ic" }, icon("menu"))),
+  h("div", { class: "rail-brand" }, h("img", { src: "helm-mark.svg", alt: "", class: "rail-mark" }), h("span", { class: "rail-label" }, "Helm"))));
 for (const [id, label, ic, key] of VIEWS) {
-  rail.querySelector(".rail-nav").append(h("button", { class: "rail-btn", "data-view": id, title: `${label} (Ctrl+${key})`, "aria-label": label, onclick: () => showView(id) },
-    icon(ic), id === "drop" ? h("b", { class: "rail-badge hidden", id: "drop-badge" }) : null));
+  rail.querySelector(".rail-nav").append(navBtn({ "data-view": id, onclick: () => showView(id) }, ic, label, `Ctrl+${key}`,
+    id === "drop" ? h("b", { class: "rail-badge hidden", id: "drop-badge" }) : null));
 }
 rail.querySelector(".rail-foot").append(
-  h("button", { class: "rail-btn", title: "Command palette (Ctrl+K)", "aria-label": "Command palette", onclick: () => openPalette() }, icon("command")),
-  h("button", { class: "rail-btn", title: "Keyboard shortcuts (Ctrl+/)", "aria-label": "Keyboard shortcuts", onclick: showShortcuts }, icon("keyboard")),
-  h("button", { class: "rail-btn", title: "Lock (Ctrl+L)", "aria-label": "Lock", onclick: () => lockNow() }, icon("lock")),
-  h("span", { class: "rail-conn", id: "conn", title: "Connecting…" }, h("i")));
+  navBtn({ onclick: () => openPalette() }, "command", "Commands", "Ctrl+K"),
+  navBtn({ onclick: showShortcuts }, "keyboard", "Shortcuts", "Ctrl+/"),
+  navBtn({ onclick: () => lockNow() }, "lock", "Lock", "Ctrl+L"));
+function applyNav() {
+  const c = !!settings.get("navCollapsed");
+  document.body.classList.toggle("nav-collapsed", c);
+  const t = rail.querySelector(".rail-toggle");
+  t.setAttribute("aria-label", c ? "Expand navigation" : "Collapse navigation");
+  t.title = `${c ? "Expand" : "Collapse"} navigation (Ctrl+B)`;
+  t.setAttribute("aria-expanded", String(!c));
+}
+function toggleNav() {
+  // In a narrow window the pane is compact regardless; the toggle then just flips the saved choice.
+  settings.set("navCollapsed", !settings.get("navCollapsed"));
+}
+applyNav();
+on("setting", ({ k }) => { if (k === "navCollapsed") applyNav(); });
 on("drop-unread", (n) => { const b = $("drop-badge"); b.textContent = n > 9 ? "9+" : String(n); b.classList.toggle("hidden", !n); });
+
+// ---------- status bar (2.2) ----------
+// Connection to helmd, PC reachability, transfers in flight, current view.
+const sbConn = h("span", { class: "stb-item", id: "conn", title: "Connecting…" }, h("i", { class: "stb-dot" }), h("span", { class: "stb-t" }, "Connecting…"));
+const sbPc = h("button", { class: "stb-item stb-btn", title: "Open the PC view (Ctrl+6)", onclick: () => showView("pc") }, h("i", { class: "stb-dot" }), h("span", { class: "stb-t" }, "PC: not checked"));
+const sbXfer = h("button", { class: "stb-item stb-btn hidden", title: "Show transfers", onclick: () => { const t = $("transfers"); t.classList.remove("hidden"); t.scrollIntoView({ block: "end" }); } },
+  icon("arrowdown"), h("span", { class: "stb-t" }), h("span", { class: "stb-bar" }, h("i")));
+const sbView = h("span", { class: "stb-item stb-muted" });
+$("shell").append(h("footer", { class: "statusbar", role: "status", "aria-label": "Status" }, sbConn, sbPc, sbXfer, h("span", { class: "stb-grow" }), sbView,
+  h("span", { class: "stb-item stb-muted", "data-version": "" }, app.version ? `v${app.version}` : "")));
 on("conn", ({ ok, err }) => {
-  const c = $("conn");
-  c.className = `rail-conn ${ok ? "ok" : "bad"}`;
-  c.title = ok ? "Connected to helmd" : `helmd unreachable: ${err}`;
+  sbConn.className = `stb-item ${ok ? "ok" : "bad"}`;
+  sbConn.title = ok ? "Connected to helmd over WireGuard" : `helmd unreachable: ${err}`;
+  sbConn.querySelector(".stb-t").textContent = ok ? "Connected" : "Offline";
   document.body.classList.toggle("offline", !ok);
+});
+pcWatch(({ status, checking, offline }) => {
+  const s = status;
+  const state = offline ? "bad" : s && s.online ? "ok" : checking ? "busy" : "";
+  sbPc.className = `stb-item stb-btn ${state}`;
+  sbPc.querySelector(".stb-t").textContent = offline ? "PC offline" : s && s.online ? `PC online${s.latency_ms != null ? ` · ${Math.round(s.latency_ms)} ms` : ""}` : checking ? "PC: checking…" : "PC: not checked";
+});
+on("transfers", ({ active, pct }) => {
+  sbXfer.classList.toggle("hidden", !active);
+  sbXfer.querySelector(".stb-t").textContent = `${active} transfer${active === 1 ? "" : "s"}${pct != null ? ` · ${Math.round(pct)}%` : ""}`;
+  const bar = sbXfer.querySelector(".stb-bar");
+  bar.classList.toggle("indet", pct == null);
+  bar.firstChild.style.width = pct == null ? "" : `${pct}%`;
 });
 
 // ---------- views ----------
@@ -59,6 +103,7 @@ function showView(v) {
   rail.querySelectorAll(".rail-btn[data-view]").forEach((b) => { b.classList.toggle("active", b.dataset.view === v); b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false"); });
   for (const [name] of VIEWS) $(`view-${name}`).classList.toggle("hidden", name !== v);
   document.body.dataset.view = v;
+  sbView.textContent = (VIEWS.find((x) => x[0] === v) || [])[1] || "";
   const view = views.get(v);
   const el = $(`view-${v}`);
   if (!view.mounted) { el.replaceChildren(); view.mount(el); view.mounted = true; }
@@ -103,6 +148,7 @@ provideCommands(() => [
   ...VIEWS.map(([id, label, , key]) => ({ group: "Go to", title: label, hint: `Ctrl+${key}`, run: () => showView(id) })),
   { group: "Helm", title: "Toggle light / dark theme", run: () => settings.set("theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark") },
   { group: "Helm", title: settings.get("rawTools") ? "Show activity scenes" : "Show raw tool cards", run: () => settings.set("rawTools", !settings.get("rawTools")) },
+  { group: "Helm", title: "Collapse or expand the navigation pane", hint: "Ctrl+B", run: () => toggleNav() },
   { group: "Helm", title: "Keyboard shortcuts", hint: "Ctrl+/", run: showShortcuts },
   { group: "Helm", title: "Lock Helm", hint: "Ctrl+L", run: () => lockNow() },
   { group: "Helm", title: "Reload sessions and harnesses", run: () => { refreshSessions(); loadHarnesses(true).catch(() => {}); } },
@@ -112,6 +158,8 @@ provideCommands(() => [
 let idleTimer = null;
 const IDLE_LOCK_MS = 30 * 60 * 1000;
 let started = false;
+let pcWatchStop = null;
+on("lock", () => { if (pcWatchStop) { pcWatchStop(); pcWatchStop = null; } });
 
 $("lock-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -172,6 +220,7 @@ function startApp() {
   loadHarnesses().catch(() => {});
   every(5000, () => app.unlocked && refreshSessions());
   startDropPolling();
+  if (!pcWatchStop) pcWatchStop = startPcWatch();
   emit("drop-unread", unreadCount());
 }
 
@@ -186,6 +235,7 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && !e.shiftKey && /^Digit[1-6]$/.test(e.code)) { e.preventDefault(); showView(viewByKey(Number(e.code.slice(5)))); return; }
   if (e.ctrlKey && e.shiftKey && /^Digit[1-3]$/.test(e.code)) { e.preventDefault(); showView("chats"); setTab(["changes", "preview", "terminal"][Number(e.code.slice(5)) - 1]); return; }
   if (e.ctrlKey && (k === "\\" || e.code === "Backslash")) { e.preventDefault(); if (app.view !== "chats") showView("chats"); emit("toggle-panel"); return; }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && k === "b") { e.preventDefault(); toggleNav(); return; }
   if (e.ctrlKey && k === "n") { e.preventDefault(); newSession(); return; }
   if (e.ctrlKey && k === "l") { e.preventDefault(); lockNow(); return; }
   if (e.ctrlKey && k === "f" && app.view === "chats") { e.preventDefault(); focusSearch(); return; }

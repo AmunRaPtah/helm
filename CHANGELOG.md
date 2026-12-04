@@ -10,6 +10,18 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.2.0 (2026-12-04)
+- New: a **navigation pane** in the Windows 11 style, with icons and labels for every view. Ctrl+B or the menu button collapses it to icons, and Helm remembers the choice. Below 1100px wide it collapses on its own.
+- New: a **status bar** along the bottom showing the connection, whether the PC is online (with its latency), transfers in progress, the current view and the app version.
+- New: **right-click menus** on files (box and PC), Drop items, sessions, and processes on the box and the PC. Shift+F10 or the menu key opens the same menu from the keyboard.
+- New: **sortable tables**. Click a column header in Files, PC files, or the Box and PC process lists to sort, and click again to reverse.
+- Change: **Drop** is now master-detail. The list sits on the left, and the selected item opens on the right with a preview, its details and its actions.
+- Change: the whole app follows **Fluent** styling: Segoe UI Variable, 30px controls, smaller corner radii, 1px borders, a Mica-like background, clear hover, pressed and focus states, and 150 to 250ms motion that turns off under reduced motion. Dark is the default, light is kept, and the lime accent is used more sparingly.
+- Change: every view has a command bar along the top, chats read at 760 to 900px wide, icons come from a single SVG set, and empty views show a short hint.
+- Change: the **PC overview** shows processor and memory as ring gauges.
+- Fix: the name column in Files no longer pushes its row borders out of line with the other columns.
+- Fix: coming back to a chat, from another view or by picking the same session again, always shows the latest output instead of jumping to the top.
+
 ## Windows 2.1.0 (2026-12-04)
 - New: a **PC** view on the rail (Ctrl+6) for the Windows PC that helmd reaches over the reverse tunnel. Overview shows online state, latency, the PC's Claude Code version, CPU, memory, disks and battery, and offers Restart, Shut down and Sleep (each confirmed) plus Cancel shutdown. Files browses every drive with download (folders as .zip), upload of files and folders (also by drag and drop), new folder, delete to the Recycle Bin, Send to Drop and "Claude here". PowerShell runs commands in a chosen folder. Processes sorts by CPU, memory or start time, searches, and ends a process after a confirm. An offline PC shows one clear "PC offline" card, and nothing polls faster than every 15 seconds.
 - New: Claude sessions on the PC. Pick the **Claude Code · PC** harness in the new-session composer and the folder switches to the PC home, the browser lists Windows folders, and switching back to a box harness restores the box folder. If the PC is offline, its note is shown. PC sessions carry a PC badge in the session list and the chat header. "New Claude session on PC" opens the composer with the PC harness already chosen.

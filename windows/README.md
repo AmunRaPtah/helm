@@ -55,6 +55,7 @@ Ctrl+/ shows this list in the app. Ctrl+K opens the command palette, which reach
 | Ctrl+L | Lock Helm |
 | Ctrl+1 … 5 | Chats, Box, Files, Drop, Settings |
 | Ctrl+6 | PC (the Windows PC) |
+| Ctrl+B | Collapse or expand the navigation pane |
 | Esc | Close the dialog or palette |
 | Ctrl+N | New session (Ctrl+Enter starts it) |
 | Ctrl+F | Search sessions (↑ ↓ Enter to pick) |
@@ -62,6 +63,7 @@ Ctrl+/ shows this list in the app. Ctrl+K opens the command palette, which reach
 | Ctrl+. | Interrupt the running turn |
 | Ctrl+M | Switch model |
 | Ctrl+\ | Toggle the side panel |
+| Shift+F10 | Context menu for the selected row (or right-click) |
 | Ctrl+Shift+1 / 2 / 3 | Panel: Changes, Preview, Terminal |
 | Enter / Shift+Enter | Send / new line |
 | `/` | Slash commands (↑ ↓ Tab to pick) |

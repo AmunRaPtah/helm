@@ -5,8 +5,8 @@
 
 import {
   T, invoke, $, U, api, enc, h, icon, ago, bytes, cid, tilde, app, settings,
-  toast, fail, ask, confirmBox, runTransfer, isCancel, fileKind, KIND_GLYPH,
-  registerView, provideCommands,
+  toast, fail, ask, confirmBox, runTransfer, isCancel, fileKind, KIND_ICON,
+  registerView, provideCommands, contextMenu, copyText,
 } from "./core.js";
 
 let ui = null;
@@ -16,6 +16,36 @@ let entries = [];
 let sel = -1;
 let listGen = 0;
 let lastListed = null;
+// 2.2 sortable columns: sort the entries array itself (keyboard selection is
+// index based), folders always first. null = the server's order.
+let sortBy = null; // { k: "name" | "size" | "mtime", dir: 1 | -1 }
+const SORT_DEFAULT_DIR = { name: 1, size: -1, mtime: -1 };
+function sortEntries() {
+  if (!sortBy) return;
+  const { k, dir } = sortBy;
+  const val = (e) => (k === "name" ? e.name : k === "size" ? (e.is_dir ? -1 : e.size || 0) : e.mtime || 0);
+  entries.sort((a, b) => (b.is_dir - a.is_dir) || (k === "name" ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) : val(a) - val(b)) * dir);
+}
+function sortTh(label, k, cls = "") {
+  const th = h("th", { class: `th-sortable ${cls}`, tabindex: "0", "data-k": k, "aria-sort": "none" }, label, h("span", { class: "th-sort", "aria-hidden": "true" }, icon("sortdown")));
+  const go = () => {
+    sortBy = !sortBy || sortBy.k !== k ? { k, dir: SORT_DEFAULT_DIR[k] } : sortBy.dir === SORT_DEFAULT_DIR[k] ? { k, dir: -sortBy.dir } : null;
+    const keep = entries[sel];
+    if (!sortBy) entries.sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    else sortEntries(); sel = keep ? entries.indexOf(keep) : -1; render(); paintSort();
+  };
+  th.addEventListener("click", go);
+  th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  return th;
+}
+function paintSort() {
+  ui.table.querySelectorAll("th[data-k]").forEach((th) => {
+    const on = sortBy && sortBy.k === th.dataset.k;
+    th.setAttribute("aria-sort", on ? (sortBy.dir > 0 ? "ascending" : "descending") : "none");
+    th.classList.toggle("sorted", !!on);
+    th.querySelector(".th-sort").replaceChildren(icon(on && sortBy.dir > 0 ? "sortup" : "sortdown"));
+  });
+}
 
 const join = (dir, name) => `${dir.replace(/\/$/, "")}/${name}`;
 const parentOf = (p) => p.replace(/\/[^/]+\/?$/, "") || "/";
@@ -35,7 +65,7 @@ function mount(el) {
   const jobs = h("div", { class: "fx-jobs" });
   const tbody = h("tbody");
   const table = h("table", { class: "fx-table", tabindex: "0", "aria-label": "Files" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "r" }, "Size"), h("th", { class: "r" }, "Modified"), h("th", { class: "r" }, h("span", { class: "hidden" }, "Actions")))),
+    h("thead", {}, h("tr", {}, sortTh("Name", "name"), sortTh("Size", "size", "r"), sortTh("Modified", "mtime", "r"), h("th", { class: "r fx-acth" }, h("span", { class: "hidden" }, "Actions")))),
     tbody);
   table.addEventListener("keydown", onKey);
   const status = h("div", { class: "fx-status small muted" });
@@ -86,6 +116,7 @@ async function list(p, keepSel = false) {
     ui.path.value = cwd;
     renderCrumbs(cwd);
     entries = [...(r.entries || [])].sort((a, b) => (b.is_dir - a.is_dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    sortEntries();
     sel = prevName ? entries.findIndex((e) => e.name === prevName) : -1;
     if (changedDir) ui.wrap.scrollTop = 0;
     render();
@@ -111,16 +142,31 @@ function render() {
       title: e.is_dir ? "" : "Double-click to download",
       onclick: () => { select(i); if (e.is_dir) list(join(cwd, e.name)); },
       ondblclick: () => !e.is_dir && download(e),
+      oncontextmenu: (ev) => { select(i); contextMenu(ev, menuFor(e)); },
     },
-    h("td", { class: "fx-name" }, h("span", { class: `fx-ic k-${kind}` }, KIND_GLYPH[kind]), h("span", { class: "fx-fn" }, e.name), e.is_link ? h("span", { class: "muted small", title: "Symlink" }, " ↪") : null),
+    h("td", { class: "fx-namecell" }, h("div", { class: "fx-name" }, h("span", { class: `fx-ic k-${kind}` }, icon(KIND_ICON[kind])), h("span", { class: "fx-fn" }, e.name), e.is_link ? h("span", { class: "muted small", title: "Symlink" }, " ↪") : null)),
     h("td", { class: "r small muted num" }, e.is_dir ? "—" : bytes(e.size)),
-    h("td", { class: "r small muted" }, e.mtime ? ago(e.mtime) : ""),
+    h("td", { class: "r small muted", title: e.mtime ? new Date(e.mtime * 1000).toLocaleString() : "" }, e.mtime ? ago(e.mtime) : ""),
     h("td", { class: "r fx-acts", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => ev.stopPropagation() },
       h("button", { class: "icon-btn", title: e.is_dir ? "Download as .zip" : "Download", onclick: () => download(e) }, icon("arrowdown")),
       h("button", { class: "icon-btn", title: "Send to PC (Downloads/Helm)", onclick: (ev) => sendToPc(e, ev.currentTarget) }, icon("send")),
       h("button", { class: "icon-btn", title: "Rename (F2)", onclick: () => rename(e) }, icon("pencil")),
       h("button", { class: "icon-btn fx-del", title: "Delete (Del)", onclick: () => del(e) }, icon("trash"))));
   }));
+}
+
+function menuFor(e) {
+  const p = join(cwd, e.name);
+  return [
+    e.is_dir ? { label: "Open", icon: "folder", hint: "Enter", run: () => list(p) } : null,
+    { label: e.is_dir ? "Download as .zip…" : "Download…", icon: "arrowdown", hint: e.is_dir ? "" : "Enter", run: () => download(e) },
+    { label: "Send to PC", icon: "pc", run: () => sendToPc(e, null) },
+    "-",
+    { label: "Copy path", icon: "copy", run: () => copyText(p, "Path copied") },
+    { label: "Rename…", icon: "pencil", hint: "F2", run: () => rename(e) },
+    "-",
+    { label: "Delete…", icon: "trash", danger: true, hint: "Del", run: () => del(e) },
+  ];
 }
 
 function select(i) {

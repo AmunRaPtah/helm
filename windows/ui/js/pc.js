@@ -8,7 +8,8 @@
 
 import {
   T, invoke, api, h, icon, enc, toast, fail, modal, ask, confirmBox, loop, app, cid, U,
-  registerView, provideCommands, bytes, ago, runTransfer, isCancel, fileKind, KIND_GLYPH,
+  registerView, provideCommands, bytes, ago, runTransfer, isCancel, fileKind, KIND_ICON,
+  contextMenu, copyText, sortable,
 } from "./core.js";
 import { newSession } from "./sidebar.js";
 
@@ -79,6 +80,24 @@ function meter(label, pct, right) {
     h("div", { class: "bx-meter-head" }, h("span", { class: "bx-meter-label" }, label), h("span", { class: "bx-meter-right mono" }, right)),
     h("div", { class: "bx-bar" }, h("i", { style: { width: `${Math.max(0, Math.min(100, pct || 0))}%`, background: tint(pct || 0) } })));
 }
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) e.setAttribute(k, v);
+  for (const k of kids.flat()) if (k != null) e.append(k);
+  return e;
+}
+// A ring gauge with a label and a detail line beside it (CPU, memory).
+function gauge(label, pct, detail) {
+  const r = 30, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, pct || 0)), color = tint(p);
+  return h("div", { class: "pc-gauge" },
+    h("div", { class: "bx-ring" },
+      sv("svg", { viewBox: "0 0 76 76", class: "bx-ring-svg", "aria-hidden": "true" },
+        sv("circle", { cx: 38, cy: 38, r, class: "bx-ring-track" }),
+        sv("circle", { cx: 38, cy: 38, r, class: "bx-ring-arc", style: `stroke:${color};stroke-dasharray:${(c * p) / 100} ${c}` })),
+      h("div", { class: "bx-ring-val", style: { color } }, `${Math.round(p)}%`)),
+    h("div", { class: "pc-gauge-text" }, h("div", { class: "pc-gauge-label" }, label), h("div", { class: "pc-gauge-detail muted mono" }, detail)));
+}
 function segTabs(items, current, onpick) {
   const el = h("div", { class: "tabs bx-seg" });
   const render = (active) => el.replaceChildren(...items.map(([id, label]) =>
@@ -120,6 +139,13 @@ function activate(tab, opts = {}) {
   if (visible) p.start(opts); else p.pending = opts;
 }
 
+// 2.2 status bar: a light background check (one GET /pc/status a minute,
+// skipped while a recent answer exists) and a subscription for the bar.
+export function pcWatch(fn) { const f = () => fn({ status: PC.status, checking: PC.checking, offline: offline(), err: PC.err }); PC.listeners.add(f); f(); }
+export function startPcWatch() {
+  const tick = () => { if (app.unlocked && !document.hidden && Date.now() - PC.at > 50000) checkStatus(); };
+  return loop(async () => tick(), 60000);
+}
 export function openPc(tab = "overview", opts = {}) { window.helmShowView("pc"); activate(tab, opts); }
 export const newPcSession = (cwd = null) => newSession(cwd ? { harness: "pc", cwd } : { harness: "pc" });
 
@@ -219,8 +245,9 @@ function buildOverview() {
     else {
       const memPct = y.mem_total_mb ? (y.mem_used_mb / y.mem_total_mb) * 100 : 0;
       res.replaceChildren(sectionHead("System", `${y.cores || "?"} cores`),
-        meter("CPU", y.cpu_pct, `${Math.round(y.cpu_pct || 0)}%`),
-        meter("MEMORY", memPct, `${mb(y.mem_used_mb)} of ${mb(y.mem_total_mb)}`),
+        h("div", { class: "pc-gauges" },
+          gauge("Processor", y.cpu_pct, `${y.cores || "?"} cores`),
+          gauge("Memory", memPct, `${mb(y.mem_used_mb)} of ${mb(y.mem_total_mb)}`)),
         factRows([["CPU", y.cpu], ["GPU", (y.gpus || []).map((g) => (typeof g === "string" ? g : g.name || JSON.stringify(g))).join(", ")],
           ["Battery", y.battery_pct != null ? `${Math.round(y.battery_pct)}%${y.on_ac ? " · plugged in" : y.on_ac === false ? " · on battery" : ""}` : "", y.battery_pct != null && y.battery_pct < 20 && !y.on_ac ? "bad" : ""],
           ["Claude", s && s.claude], ["Home", s && s.home, "mono"]]));
@@ -280,9 +307,10 @@ function buildFiles() {
   const top = h("div");
   const jobsEl = h("div", { class: "fx-jobs" });
   const tbody = h("tbody");
-  const table = h("table", { class: "fx-table", "aria-label": "PC files" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "r" }, "Size"), h("th", { class: "r" }, "Modified"), h("th", { class: "r" }, h("span", { class: "hidden" }, "Actions")))),
+  const table = h("table", { class: "fx-table", "aria-label": "PC files", "data-dirs-first": "" },
+    h("thead", {}, h("tr", {}, h("th", { "data-sort": "text" }, "Name"), h("th", { class: "r", "data-sort": "num" }, "Size"), h("th", { class: "r", "data-sort": "num" }, "Modified"), h("th", { class: "r fx-acth" }, h("span", { class: "hidden" }, "Actions")))),
     tbody);
+  sortable(table, "pc-files");
   const status = h("div", { class: "fx-status small muted" });
   el.append(tools, top, jobsEl, h("div", { class: "fx-wrap" }, table), status);
   filesUi = { path, drives, up, top, jobsEl, tbody, status };
@@ -347,10 +375,20 @@ function render() {
   } else {
     u.tbody.replaceChildren(...shown.map((e) => {
       const kind = fileKind(e.name, e.is_dir);
-      return h("tr", { class: `${e.is_dir ? "dir" : ""}${e.hidden ? " pc-hidden" : ""}`, title: e.is_dir ? "" : "Double-click to download", onclick: () => e.is_dir && list(pjoin(FS.cwd, e.name)), ondblclick: () => !e.is_dir && download(e) },
-        h("td", { class: "fx-name" }, h("span", { class: `fx-ic k-${kind}` }, KIND_GLYPH[kind]), h("span", { class: "fx-fn" }, e.name), e.is_link ? h("span", { class: "muted small", title: "Link" }, " ↪") : null),
-        h("td", { class: "r small muted num" }, e.is_dir ? "—" : bytes(e.size)),
-        h("td", { class: "r small muted" }, e.mtime ? ago(e.mtime) : ""),
+      return h("tr", { class: `${e.is_dir ? "dir" : ""}${e.hidden ? " pc-hidden" : ""}`, title: e.is_dir ? "" : "Double-click to download", onclick: () => e.is_dir && list(pjoin(FS.cwd, e.name)), ondblclick: () => !e.is_dir && download(e),
+        oncontextmenu: (ev) => contextMenu(ev, [
+          e.is_dir ? { label: "Open", icon: "folder", run: () => list(pjoin(FS.cwd, e.name)) } : null,
+          { label: e.is_dir ? "Download as .zip…" : "Download…", icon: "arrowdown", run: () => download(e) },
+          { label: "Send to Drop", icon: "drop", run: () => toDrop(e, null) },
+          e.is_dir ? { label: "Start Claude here", icon: "terminal", run: () => newPcSession(pjoin(FS.cwd, e.name)) } : null,
+          "-",
+          { label: "Copy path", icon: "copy", run: () => copyText(pjoin(FS.cwd, e.name), "Path copied") },
+          "-",
+          { label: "Delete…", icon: "trash", danger: true, run: () => del(e) },
+        ]) },
+        h("td", { class: "fx-namecell" }, h("div", { class: "fx-name" }, h("span", { class: `fx-ic k-${kind}` }, icon(KIND_ICON[kind])), h("span", { class: "fx-fn" }, e.name), e.is_link ? h("span", { class: "muted small", title: "Link" }, " ↪") : null)),
+        h("td", { class: "r small muted num", "data-v": e.is_dir ? "-1" : String(e.size || 0) }, e.is_dir ? "—" : bytes(e.size)),
+        h("td", { class: "r small muted", "data-v": String(e.mtime || 0), title: e.mtime ? new Date(e.mtime * 1000).toLocaleString() : "" }, e.mtime ? ago(e.mtime) : ""),
         h("td", { class: "r fx-acts", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => ev.stopPropagation() },
           h("button", { class: "icon-btn", title: e.is_dir ? "Download as .zip" : "Download", onclick: () => download(e) }, icon("arrowdown")),
           h("button", { class: "icon-btn", title: "Send to Drop", onclick: (ev) => toDrop(e, ev.currentTarget) }, icon("drop")),
@@ -535,15 +573,22 @@ function buildProcs() {
     if (!st.procs) { listEl.replaceChildren(offline() ? offlineCard() : st.err ? banner(st.err) : h("div", {}, skeletonRows(10))); return; }
     const kids = offline() ? [offlineCard()] : st.err ? [banner(st.err)] : [];
     if (!st.procs.length) kids.push(h("div", { class: "empty bx-empty" }, h("p", {}, "No matching processes.")));
-    else kids.push(h("table", { class: "bx-table" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Process"), h("th", { class: "r" }, "CPU time"), h("th", { class: "r" }, "Memory"), h("th", { class: "r" }, "Started"))),
-      h("tbody", {}, st.procs.map((p) => h("tr", { tabindex: "0", onclick: () => procSheet(p, () => load(true)), onkeydown: (e) => e.key === "Enter" && procSheet(p, () => load(true)) },
-        h("td", { class: "bx-proc-cell" },
+    else kids.push(sortable(h("table", { class: "bx-table" },
+      h("thead", {}, h("tr", {}, h("th", { "data-sort": "text" }, "Process"), h("th", { class: "r", "data-sort": "num" }, "CPU time"), h("th", { class: "r", "data-sort": "num" }, "Memory"), h("th", { class: "r", "data-sort": "num" }, "Started"))),
+      h("tbody", {}, st.procs.map((p) => h("tr", { tabindex: "0", onclick: () => procSheet(p, () => load(true)), onkeydown: (e) => e.key === "Enter" && procSheet(p, () => load(true)),
+        oncontextmenu: (e) => contextMenu(e, [
+          { label: "Details…", icon: "list", run: () => procSheet(p, () => load(true)) },
+          { label: "End process…", icon: "x", danger: true, run: () => endProc(p, () => load(true)) },
+          "-",
+          { label: "Copy PID", icon: "copy", run: () => copyText(p.pid, `Copied PID ${p.pid}`) },
+          { label: "Copy name", icon: "copy", run: () => copyText(p.name, "Name copied") },
+        ]) },
+        h("td", { class: "bx-proc-cell", "data-v": p.name || "" },
           h("div", { class: "bx-row-title" }, h("strong", {}, p.name), h("span", { class: "mono muted small" }, String(p.pid))),
           p.title ? h("div", { class: "small muted bx-args", title: p.title }, p.title) : null),
-        h("td", { class: "r mono" }, dur(p.cpu_s)),
-        h("td", { class: "r mono" }, mb(p.rss_mb)),
-        h("td", { class: "r mono muted", title: p.started || "" }, startedAgo(p.started)))))));
+        h("td", { class: "r mono", "data-v": String(p.cpu_s || 0) }, dur(p.cpu_s)),
+        h("td", { class: "r mono", "data-v": String(p.rss_mb || 0) }, mb(p.rss_mb)),
+        h("td", { class: "r mono muted", title: p.started || "", "data-v": String(Date.parse(p.started || "") || 0) }, startedAgo(p.started)))))), "pc-procs"));
     listEl.replaceChildren(...kids);
   };
   async function load(force = false) {
@@ -560,6 +605,15 @@ function buildProcs() {
 function startedAgo(s) {
   const t = s ? Date.parse(s) : NaN;
   return Number.isFinite(t) ? ago(t / 1000) : "";
+}
+// Context-menu path: the same kill call as the sheet, behind a confirm box.
+async function endProc(p, reload) {
+  if (!(await confirmBox(`End ${p.name} (${p.pid})?`, "It ends on the PC. Unsaved work in it is lost.", "End process"))) return;
+  try {
+    const r = await pcApi("POST", `/pc/procs/${p.pid}/kill`, null, 45);
+    if (r.ok) toast(`Ended ${p.name} (${p.pid})`, "good"); else toast(r.error || "Couldn't end the process", "bad");
+  } catch (e) { fail(nice(e)); }
+  reload();
 }
 function procSheet(p, reload) {
   const confirmRow = h("div", { class: "bx-confirm hidden" });

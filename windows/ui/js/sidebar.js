@@ -1,8 +1,8 @@
 // Project sidebar: sessions grouped by working folder, status dots, search,
 // and the composer-first "New session" flow.
-import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath } from "./core.js";
+import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath, contextMenu, copyText } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, sessionStatus, STATUS_LABEL } from "./sessions.js";
-import { openChat, currentChat, modelPicker } from "./chat.js";
+import { openChat, currentChat, modelPicker, rename, removeChat } from "./chat.js";
 
 let ui = null;
 let query = "";
@@ -104,6 +104,16 @@ function row(s, openId) {
     class: `sb-row ${s.id === openId ? "active" : ""} st-${st}`, role: "treeitem", tabindex: "-1", "data-id": s.id,
     title: `${s.title || s.id}\n${hname}${s.model ? ` · ${s.model}` : ""} · ${STATUS_LABEL[st]}`,
     onclick: () => openChat(s),
+    oncontextmenu: (e) => contextMenu(e, [
+      { label: "Open", icon: "chat", run: () => openChat(s) },
+      { label: "Rename…", icon: "pencil", run: () => { openChat(s); return rename(); } },
+      { label: "New session in this folder", icon: "plus", disabled: !s.cwd, run: () => newSession({ cwd: s.cwd }) },
+      "-",
+      { label: "Copy session ID", icon: "copy", run: () => copyText(s.id, "Session ID copied") },
+      s.cwd ? { label: "Copy folder path", icon: "copy", run: () => copyText(s.cwd, "Path copied") } : null,
+      "-",
+      { label: "Stop or delete…", icon: "trash", danger: true, run: () => removeChat(s) },
+    ]),
   },
     h("span", { class: `sdot ${st}`, title: STATUS_LABEL[st] }),
     h("div", { class: "sb-rtext" },
