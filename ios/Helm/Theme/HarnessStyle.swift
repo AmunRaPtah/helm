@@ -18,6 +18,7 @@ struct HarnessStyle {
         case "dsv": return .init(color: Color(hex: 0x0EA5E9), symbol: "water.waves", shortName: "DeepSeek V4")
         case "sukuna": return .init(color: Color(hex: 0xDC2626), symbol: "flame.fill", shortName: "Sukuna")
         case "venice": return .init(color: Color(hex: 0xF97316), symbol: "theatermasks.fill", shortName: "Venice")
+        case "pc": return .init(color: Color(hex: 0xD97757), symbol: "desktopcomputer", shortName: "Claude")
         case "api": return .init(color: Color(hex: 0x64748B), symbol: "network", shortName: "API")
         default: return .init(color: .gray, symbol: "cpu", shortName: id)
         }

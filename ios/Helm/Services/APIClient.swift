@@ -264,9 +264,14 @@ struct APIClient {
 
     /// Downloads a box file (or a folder as .zip) to a temp file the caller must move.
     func fsDownload(_ path: String) async throws -> URL {
-        var req = try makeRequest("GET", "/box/fs/download", query: [URLQueryItem(name: "path", value: path)], auth: true)
+        try await downloadFile("/box/fs/download", path: path, timeout: 300)
+    }
+
+    /// GET endpoint?path= streamed to a temp file the caller must move.
+    private func downloadFile(_ endpoint: String, path: String, timeout: Double) async throws -> URL {
+        var req = try makeRequest("GET", endpoint, query: [URLQueryItem(name: "path", value: path)], auth: true)
         req.setValue("*/*", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 300
+        req.timeoutInterval = timeout
         let (tmp, resp): (URL, URLResponse)
         do {
             (tmp, resp) = try await Self.session.download(for: req)
@@ -299,7 +304,8 @@ struct APIClient {
     }
 
     private func streamUpload(_ path: String, fields: [String: String], file: URL, filename: String,
-                              progress: (@Sendable (Int64) -> Void)?) async throws -> Data {
+                              progress: (@Sendable (Int64) -> Void)?,
+                              minTimeout: Double = 120, bytesPerSecond: Double = 100_000) async throws -> Data {
         let boundary = "helm-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("up-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }
@@ -307,7 +313,7 @@ struct APIClient {
 
         var req = try makeRequest("POST", path, query: [], auth: true)
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = max(120, Double(size) / 100_000)
+        req.timeoutInterval = max(minTimeout, Double(size) / bytesPerSecond)
         let (data, resp): (Data, URLResponse)
         do {
             (data, resp) = try await Self.session.upload(for: req, fromFile: body,
@@ -318,6 +324,33 @@ struct APIClient {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw Self.httpError(code, data) }
         return data
+    }
+
+    // MARK: PC transfers (PROTOCOL.md "Windows PC")
+    // The box reaches the PC over a ~20 KB/s reverse tunnel and stages every
+    // transfer via sftp before answering, so the response can be silent for a
+    // long time. Timeouts are sized for that link, not the box's.
+
+    /// Downloads a PC file (or a folder as .zip) to a temp file the caller must move.
+    func pcDownload(_ path: String, size: Int64 = 0, isDir: Bool = false) async throws -> URL {
+        // Folders report size 0 and are zipped on the box only after the whole copy lands, so allow an hour.
+        try await downloadFile("/pc/fs/download", path: path,
+                               timeout: isDir ? 3600 : max(600, 60 + Double(size) / 10_000))
+    }
+
+    /// Streams a local file to a PC folder (dir nil = Downloads/Helm on the PC).
+    /// rel ("Folder/sub/a.pdf") rebuilds folder structure under dir. Returns where it landed.
+    func pcUpload(file: URL, filename: String, dir: String?, rel: String? = nil,
+                  progress: (@Sendable (Int64) -> Void)? = nil) async throws -> String {
+        var fields: [String: String] = [:]
+        if let dir, !dir.isEmpty { fields["dir"] = dir }
+        if let rel { fields["rel"] = rel }
+        let data = try await streamUpload("/pc/upload", fields: fields, file: file, filename: filename,
+                                          progress: progress, minTimeout: 600, bytesPerSecond: 10_000)
+        guard let path = JSONValue.parse(data)?["path"]?.string else {
+            throw APIError.decoding("upload returned no path")
+        }
+        return path
     }
 
     // MARK: Drop (phone <-> box thread)

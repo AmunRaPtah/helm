@@ -92,7 +92,7 @@ struct TransfersView: View {
         .padding(.vertical, HelmSpace.xs)
         .contextMenu {
             if let p = t.remotePath {
-                Button { UIPasteboard.general.string = p } label: { Label("Copy box path", systemImage: "doc.on.doc") }
+                Button { UIPasteboard.general.string = p } label: { Label(t.pc ? "Copy PC path" : "Copy box path", systemImage: "doc.on.doc") }
             }
             if let url = t.localURL, !t.isRunning {
                 ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -110,7 +110,7 @@ struct TransfersView: View {
             if !t.current.isEmpty { s += "\n" + t.current }
             return s
         case .done:
-            let place = t.kind == .upload ? (t.remotePath ?? "") : "On My iPhone \u{203A} Helm \u{203A} \(t.localURL?.lastPathComponent ?? t.name)"
+            let place = t.kind == .upload ? (t.pc ? "PC \u{203A} " : "") + (t.remotePath ?? "") : "On My iPhone \u{203A} Helm \u{203A} \(t.localURL?.lastPathComponent ?? t.name)"
             let count = t.isFolder ? "\(t.totalFiles) files, " : ""
             return "\(count)\(total)\n\(place)"
         case .failed(let msg):

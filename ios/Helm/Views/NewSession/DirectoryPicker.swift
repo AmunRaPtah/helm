@@ -3,6 +3,8 @@ import SwiftUI
 struct DirectoryPicker: View {
     @Binding var selection: String
     var startPath: String = "/root/projects"
+    /// Browse the Windows PC (paths like "C:/Users/ennyo") instead of the box.
+    var pc: Bool = false
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -14,9 +16,9 @@ struct DirectoryPicker: View {
 
     var body: some View {
         List {
-            if path == startPath || listing == nil, !Recents.all.isEmpty, filter.isEmpty {
+            if path == startPath || listing == nil, !recents.isEmpty, filter.isEmpty {
                 Section {
-                    ForEach(Recents.all, id: \.self) { r in
+                    ForEach(recents, id: \.self) { r in
                         Button { choose(r) } label: {
                             Label {
                                 Text(r)
@@ -36,10 +38,10 @@ struct DirectoryPicker: View {
                 .helmRow()
             }
             Section {
-                if path != "/" {
+                if let up = upPath {
                     Button {
                         Haptics.tap()
-                        Task { await load(parent(of: path)) }
+                        Task { await load(up) }
                     } label: {
                         Label {
                             Text("..")
@@ -95,12 +97,18 @@ struct DirectoryPicker: View {
                         .listRowBackground(Color.clear)
                 }
             } header: {
-                Text(path)
-                    .font(HelmFont.mono(.caption, weight: .medium))
-                    .foregroundStyle(HelmColor.textTertiary)
-                    .textCase(nil)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                HStack(spacing: HelmSpace.sm) {
+                    if pc { MonoTag(text: "PC", systemImage: "desktopcomputer", tint: HelmColor.lime) }
+                    Text(path)
+                        .font(HelmFont.mono(.caption, weight: .medium))
+                        .foregroundStyle(HelmColor.textTertiary)
+                        .textCase(nil)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer(minLength: 0)
+                    // PC listings take a few seconds over the tunnel.
+                    if loading && listing != nil { ProgressView().controlSize(.mini) }
+                }
             }
             .helmRow()
         }
@@ -124,8 +132,22 @@ struct DirectoryPicker: View {
         }
         .task {
             guard listing == nil else { return }
-            await load(selection.hasPrefix("/") ? selection : startPath)
+            let fits = pc ? PCPath.isWindows(selection) : selection.hasPrefix("/")
+            await load(fits ? selection : startPath)
         }
+    }
+
+    /// Recent folders on the same machine as this picker.
+    private var recents: [String] {
+        Recents.all.filter { PCPath.isWindows($0) == pc }
+    }
+
+    /// The folder above: the server's `parent` when it sends one (PC listings),
+    /// else split the path. nil at a root.
+    private var upPath: String? {
+        if let p = listing?.parent, !p.isEmpty, p != path { return p }
+        if pc || PCPath.isWindows(path) { return PCPath.parent(path) }
+        return path == "/" || path.isEmpty ? nil : parent(of: path)
     }
 
     private var visible: [DirEntry] {
@@ -146,7 +168,13 @@ struct DirectoryPicker: View {
             filter = ""
         } catch {
             if listing == nil { path = p }
-            self.error = APIClient.describe(error)
+            if error.isPCOffline {
+                self.error = "The PC is offline. Folders can't be listed until it's back."
+            } else if pc, (error as? APIError)?.statusCode == 404 {
+                self.error = "No such folder on the PC."
+            } else {
+                self.error = APIClient.describe(error)
+            }
         }
     }
 

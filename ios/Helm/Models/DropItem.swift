@@ -2,7 +2,7 @@ import Foundation
 
 /// One bubble in the Drop thread: a file or a text note, sent by the phone or the box.
 struct DropItem: Identifiable, Hashable {
-    enum Sender: String { case phone, box }
+    enum Sender: String { case phone, box, pc }
     enum Kind: String { case file, note }
 
     var id: Int

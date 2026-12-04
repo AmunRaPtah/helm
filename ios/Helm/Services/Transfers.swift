@@ -24,6 +24,8 @@ final class Transfer: Identifiable {
     var remotePath: String?
     /// Where a download was saved on the phone.
     var localURL: URL?
+    /// The other end is the Windows PC rather than the box.
+    var pc = false
     var task: Task<Void, Never>?
 
     init(kind: Kind, name: String, isFolder: Bool) {
@@ -59,6 +61,29 @@ final class Transfers {
         }
     }
 
+    /// Uploads local files and folders into a PC folder (dir nil = Downloads/Helm on the PC).
+    /// Folders keep their structure via the server's `rel` field.
+    func uploadToPC(_ urls: [URL], dir: String?, api: APIClient, ownedTemp: Bool = false) {
+        for url in urls {
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? url.hasDirectoryPath
+            let t = Transfer(kind: .upload, name: url.lastPathComponent, isFolder: isDir)
+            t.pc = true
+            items.insert(t, at: 0)
+            t.task = Task { await runUpload(t, url: url, dir: dir ?? "", api: api, ownedTemp: ownedTemp) }
+        }
+    }
+
+    /// Downloads a PC file into the app's Documents; a folder comes down as one .zip.
+    func downloadFromPC(_ entry: FsEntry, api: APIClient) {
+        let t = Transfer(kind: .download, name: entry.name + (entry.isDir ? ".zip" : ""), isFolder: false)
+        t.pc = true
+        t.remotePath = entry.path
+        if !entry.isDir { t.totalBytes = entry.size }
+        t.totalFiles = 1
+        items.insert(t, at: 0)
+        t.task = Task { await runPCDownload(t, entry: entry, api: api) }
+    }
+
     /// Downloads a box file or folder into the app's Documents (Files > On My iPhone > Helm).
     /// asZip fetches a folder as one .zip instead of rebuilding the tree.
     func download(_ entry: FsEntry, api: APIClient, asZip: Bool = false) {
@@ -90,13 +115,24 @@ final class Transfers {
                 let plan = try await Task.detached { try LocalTree.scan(url) }.value
                 t.totalFiles = plan.files.count
                 t.totalBytes = plan.totalSize
-                let root = try await api.fsMkdir(FsPath.join(dir, url.lastPathComponent), unique: true)
-                t.remotePath = root
-                for d in plan.emptyDirs { _ = try await api.fsMkdir(FsPath.join(root, d)) }
+                let folder = url.lastPathComponent
+                let root: String
+                if t.pc {
+                    // The PC side has no "unique mkdir"; rel rebuilds the tree under dir.
+                    root = dir
+                    let base = FsPath.join(dir.isEmpty ? PCPath.defaultUploadDir : dir, folder)
+                    t.remotePath = base
+                    for d in plan.emptyDirs { _ = try await api.pcMkdir(FsPath.join(base, d)) }
+                } else {
+                    root = try await api.fsMkdir(FsPath.join(dir, folder), unique: true)
+                    t.remotePath = root
+                    for d in plan.emptyDirs { _ = try await api.fsMkdir(FsPath.join(root, d)) }
+                }
                 for f in plan.files {
                     try Task.checkCancellation()
                     do {
-                        try await sendOne(t, file: f.url, rel: f.rel, size: f.size, dir: root, api: api)
+                        let rel = t.pc ? folder + "/" + f.rel : f.rel
+                        try await sendOne(t, file: f.url, rel: rel, size: f.size, dir: root, api: api)
                     } catch let e where !(e is CancellationError) {
                         t.failures.append("\(f.rel): \(APIClient.describe(e))")
                     }
@@ -120,10 +156,18 @@ final class Transfers {
         let index = t.doneFiles
         // Pulls iCloud Drive files that are only placeholders down to the phone first.
         try await Task.detached { try LocalTree.materialize(file) }.value
-        let path = try await api.fsUpload(file: file, filename: file.lastPathComponent, dir: dir, rel: rel) { sent in
+        let progress: @Sendable (Int64) -> Void = { sent in
             Task { @MainActor in
                 if t.doneFiles == index { t.doneBytes = base + (size > 0 ? min(sent, size) : sent) }
             }
+        }
+        let path: String
+        if t.pc {
+            path = try await api.pcUpload(file: file, filename: file.lastPathComponent,
+                                          dir: dir.isEmpty ? nil : dir, rel: rel, progress: progress)
+        } else {
+            path = try await api.fsUpload(file: file, filename: file.lastPathComponent, dir: dir, rel: rel,
+                                          progress: progress)
         }
         t.doneFiles += 1
         t.doneBytes = base + size
@@ -175,6 +219,26 @@ final class Transfers {
                 t.totalBytes = max(t.totalBytes, size)
                 t.doneBytes = t.totalBytes
             }
+            finish(t)
+        } catch {
+            fail(t, error)
+        }
+    }
+
+    private func runPCDownload(_ t: Transfer, entry: FsEntry, api: APIClient) async {
+        let bg = BackgroundTime()
+        defer { bg.end() }
+        do {
+            // The box stages the file over sftp first, so there's no progress until it streams.
+            t.current = "Fetching from the PC\u{2026}"
+            let tmp = try await api.pcDownload(entry.path, size: entry.size, isDir: entry.isDir)
+            let dest = PhoneFiles.unique(PhoneFiles.root.appendingPathComponent(t.name))
+            try FileManager.default.moveItem(at: tmp, to: dest)
+            t.localURL = dest
+            t.doneFiles = 1
+            let size = Int64((try? dest.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            t.totalBytes = max(t.totalBytes, size)
+            t.doneBytes = t.totalBytes
             finish(t)
         } catch {
             fail(t, error)

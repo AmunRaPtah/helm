@@ -313,3 +313,14 @@
   .fx-bar.indet i { animation: none; width: 100% !important; opacity: 0.4; }
   .bx-tile:hover { transform: none; }
 }
+
+/* ---------- PC view (2.1) ---------- */
+.pc-head-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text2); white-space: nowrap; }
+.pc-offline { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); }
+.pc-offline-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.pc-offline p { margin: 6px 0; }
+.pc-ftools { flex-wrap: wrap; }
+.pc-drives { min-width: 110px; font: 12.5px var(--mono); }
+.pc-files .fx-wrap { padding: 0; min-height: 200px; }
+.pc-files tr.pc-hidden .fx-fn { opacity: 0.6; }
+.pc-cwd { width: 220px; }

@@ -54,6 +54,7 @@ Ctrl+/ shows this list in the app. Ctrl+K opens the command palette, which reach
 | Ctrl+/ | Shortcuts list |
 | Ctrl+L | Lock Helm |
 | Ctrl+1 … 5 | Chats, Box, Files, Drop, Settings |
+| Ctrl+6 | PC (the Windows PC) |
 | Esc | Close the dialog or palette |
 | Ctrl+N | New session (Ctrl+Enter starts it) |
 | Ctrl+F | Search sessions (↑ ↓ Enter to pick) |

@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct NewSessionSheet: View {
+    /// Preselects a harness (e.g. "pc" from the PC tab's shortcut).
+    var initialHarness: String? = nil
     var onCreated: (Session) -> Void
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage("helm.lastHarness") private var harnessId = "claude"
+    @State private var restoreHarness: String?
     @AppStorage("helm.lastProfile") private var profile = ""
     @AppStorage("helm.lastPermission") private var permission = PermissionMode.bypass.rawValue
     @AppStorage("helm.lastCwd") private var cwd = "/root/projects"
@@ -38,12 +41,18 @@ struct NewSessionSheet: View {
                     }
                 } header: {
                     HelmSectionHeader(title: "Harness")
+                } footer: {
+                    if let h = harness, !h.available {
+                        Label(h.note ?? "\(h.name) is unavailable right now.", systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(HelmColor.amber)
+                    }
                 }
                 .helmRow()
 
                 Section {
                     NavigationLink {
-                        DirectoryPicker(selection: $cwd)
+                        DirectoryPicker(selection: $cwd, startPath: pickerStart, pc: harness?.isPC ?? false)
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
@@ -62,7 +71,7 @@ struct NewSessionSheet: View {
                         }
                     }
                 } header: {
-                    HelmSectionHeader(title: "Working directory")
+                    HelmSectionHeader(title: "Working directory", trailing: harness?.isPC == true ? "on the PC" : nil)
                 }
                 .helmRow()
 
@@ -128,14 +137,27 @@ struct NewSessionSheet: View {
                 }
             }
             .task {
+                if let initialHarness {
+                    restoreHarness = harnessId
+                    harnessId = initialHarness
+                }
                 await store.refreshHarnesses()
-                if harness == nil || harness?.available == false,
+                // A shortcut's harness stays selected even when offline, so its note explains why.
+                if initialHarness == nil, harness == nil || harness?.available == false,
                    let first = store.harnesses.first(where: { $0.available }) {
                     harnessId = first.id
                 }
                 resetModel()
+                fitCwd(switched: initialHarness != nil)
             }
-            .onChange(of: harnessId) { _, _ in resetModel() }
+            .onDisappear {
+                // A shortcut (e.g. the PC tab) must not become the remembered default for the Chats list.
+                if let prev = restoreHarness, harnessId == initialHarness { harnessId = prev }
+            }
+            .onChange(of: harnessId) { _, _ in
+                resetModel()
+                fitCwd(switched: true)
+            }
         }
         .presentationDragIndicator(.visible)
     }
@@ -154,6 +176,24 @@ struct NewSessionSheet: View {
                 .autocorrectionDisabled()
                 .font(HelmFont.mono(.body))
                 .foregroundStyle(HelmColor.textPrimary)
+        }
+    }
+
+    private var pickerStart: String {
+        harness?.isPC == true ? (harness?.defaultCwd ?? PCPath.defaultHome) : "/root/projects"
+    }
+
+    /// A PC harness needs a Windows folder and a box harness a box one: picking
+    /// the PC lands on its default_cwd, switching back drops a Windows path.
+    /// On open (switched false) a Windows folder chosen last time is kept.
+    private func fitCwd(switched: Bool) {
+        guard let h = harness else { return }
+        if h.isPC {
+            if switched || !PCPath.isWindows(cwd) {
+                cwd = h.defaultCwd ?? PCPath.defaultHome
+            }
+        } else if PCPath.isWindows(cwd) {
+            cwd = Recents.all.first(where: { $0.hasPrefix("/") }) ?? "/root/projects"
         }
     }
 

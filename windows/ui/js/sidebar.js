@@ -1,6 +1,6 @@
 // Project sidebar: sessions grouped by working folder, status dots, search,
 // and the composer-first "New session" flow.
-import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U } from "./core.js";
+import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, sessionStatus, STATUS_LABEL } from "./sessions.js";
 import { openChat, currentChat, modelPicker } from "./chat.js";
 
@@ -108,7 +108,7 @@ function row(s, openId) {
     h("span", { class: `sdot ${st}`, title: STATUS_LABEL[st] }),
     h("div", { class: "sb-rtext" },
       h("div", { class: "sb-rtitle" }, s.title || s.id),
-      h("div", { class: "sb-rmeta" }, h("span", { class: "hx-mini", style: { "--hx": color } }, hname), s.model ? h("span", { class: "mono" }, s.model) : null)),
+      h("div", { class: "sb-rmeta" }, h("span", { class: "hx-mini", style: { "--hx": color } }, hname), isPcSession(s) ? h("span", { class: "pc-badge", title: "Runs on the Windows PC" }, "PC") : null, s.model ? h("span", { class: "mono" }, s.model) : null)),
     h("span", { class: "sb-rtime num" }, ago(s.updated)));
 }
 function toggleGroup(cwd) {
@@ -155,9 +155,10 @@ function addRecent(cwd) {
   const r = [cwd, ...(settings.get("recents") || []).filter((x) => x !== cwd)].slice(0, 8);
   settings.set("recents", r);
 }
-function recentFolders() {
+function recentFolders(host = null) {
   const seen = new Set(), out = [];
   for (const p of [...(settings.get("recents") || []), ...store.sessions.map((s) => s.cwd)]) {
+    if (host && (host === "pc") !== isWinPath(p)) continue;
     if (p && !seen.has(p)) { seen.add(p); out.push(p); }
     if (out.length >= 8) break;
   }
@@ -169,35 +170,69 @@ export async function newSession(pre = {}) {
   const hxP = loadHarnesses().catch((e) => { fail(e); return []; });
   const cur = currentChat();
   const st = {
-    cwd: pre.cwd || (cur && cur.session.cwd) || recentFolders()[0] || "/root/projects",
+    cwd: pre.cwd || (cur && cur.session.cwd) || recentFolders("box")[0] || "/root/projects",
     harness: pre.harness || settings.get("lastHarness") || "claude",
     profile: "", model: "", permission: settings.get("lastPermission") || "bypass",
+    host: "box", boxCwd: null, pcCwd: null,
   };
+  // Harnesses carry host "box" | "pc"; the folder follows the host.
+  const hostOf = (id) => ((harnessOf(id) || {}).host === "pc" ? "pc" : "box");
+  if (isWinPath(st.cwd)) st.pcCwd = st.cwd; else st.boxCwd = st.cwd;
   const folder = h("input", { class: "mono ns-folder", value: st.cwd, spellcheck: "false" });
   const dirs = h("ul", { class: "dirs ns-dirs" });
   const recents = h("div", { class: "ns-recents" });
   const hxRow = h("div", { class: "ns-harnesses" }, h("span", { class: "muted small" }, h("span", { class: "spinner" }), " Loading harnesses…"));
+  const hxNote = h("div", { class: "ns-hxnote small muted hidden" });
+  const hostLine = h("span", { class: "small muted ns-host hidden" });
   const profRow = h("div", { class: "ns-profile hidden" });
   const modelBox = h("div", { class: "ns-model" });
   const perm = h("select", {}, ["bypass", "acceptEdits", "default", "plan"].map((p) => h("option", { value: p, selected: p === st.permission }, p)));
   const msg = h("textarea", { class: "ns-msg", rows: 4, placeholder: "What should it do? (optional: leave empty to start idle)" });
 
-  let dirTimer;
+  let dirTimer, browseGen = 0;
   const browse = async (path) => {
+    const gen = ++browseGen;
+    const pc = isWinPath(path);
+    // PC listings go over the reverse tunnel and take a few seconds.
+    if (pc) dirs.replaceChildren(h("li", { class: "muted small dir-none" }, h("span", { class: "spinner" }), " Listing the PC folder…"));
     try {
-      const r = await api("GET", `/dirs?path=${enc(path)}`);
+      const r = await api("GET", `/dirs?path=${enc(path)}`, null, pc ? 45 : null);
+      if (gen !== browseGen) return; // a newer browse (or host switch) won
       st.cwd = r.path;
+      if (pc) st.pcCwd = r.path; else st.boxCwd = r.path;
       if (document.activeElement !== folder) folder.value = r.path;
-      const up = r.path.replace(/\/[^/]+\/?$/, "") || "/";
+      const up = pc ? r.parent : r.path.replace(/\/[^/]+\/?$/, "") || "/";
+      const join = (name) => `${r.path.replace(/[\\/]$/, "")}/${name}`;
       dirs.replaceChildren(
-        r.path !== "/" ? h("li", { class: "dir up", onclick: () => { folder.value = up; browse(up); } }, "‥ up") : null,
-        ...r.entries.filter((e) => e.is_dir && !e.name.startsWith(".")).slice(0, 200)
-          .map((e) => h("li", { class: "dir", onclick: () => { const p = `${r.path.replace(/\/$/, "")}/${e.name}`; folder.value = p; browse(p); } }, `${e.name}/`)));
+        up && r.path !== "/" ? h("li", { class: "dir up", onclick: () => { folder.value = up; browse(up); } }, "‥ up") : null,
+        ...r.entries.filter((e) => e.is_dir && !e.hidden && !e.name.startsWith(".")).slice(0, 200)
+          .map((e) => h("li", { class: "dir", onclick: () => { const p = join(e.name); folder.value = p; browse(p); } }, `${e.name}/`)));
       if (!dirs.children.length) dirs.append(h("li", { class: "muted small dir-none" }, "No subfolders"));
-    } catch (e) { dirs.replaceChildren(h("li", { class: "err small dir-none" }, String(e))); }
+    } catch (e) {
+      if (gen !== browseGen) return;
+      const offline = pc && /HTTP 503/.test(String(e));
+      dirs.replaceChildren(h("li", { class: "err small dir-none" }, offline ? "The PC is offline (helmd can't reach it). Start the tunnel on the PC and try again." : String(e)));
+    }
   };
-  folder.addEventListener("input", () => { clearTimeout(dirTimer); dirTimer = setTimeout(() => browse(folder.value.trim() || "/"), 250); });
-  recents.append(...recentFolders().map((p) => h("button", { class: "chip ns-recent", title: p, onclick: () => { folder.value = p; browse(p); } }, icon("clock"), tilde(p))));
+  const setFolder = (p) => { folder.value = p; st.cwd = p; browse(p); };
+  folder.addEventListener("input", () => { clearTimeout(dirTimer); dirTimer = setTimeout(() => browse(folder.value.trim() || (st.host === "pc" ? "C:/" : "/")), st.host === "pc" ? 600 : 250); });
+  const renderRecents = () => recents.replaceChildren(...recentFolders(st.host).map((p) => h("button", { class: "chip ns-recent", title: p, onclick: () => setFolder(p) }, icon("clock"), tilde(p))));
+  // Switching between a box and a PC harness swaps the folder; each side
+  // remembers where it was so switching back restores it.
+  const syncHost = (initial = false) => {
+    const host = hostOf(st.harness);
+    const changed = host !== st.host;
+    st.host = host;
+    hostLine.classList.toggle("hidden", host !== "pc");
+    hostLine.textContent = host === "pc" ? "Folder on the Windows PC" : "";
+    folder.placeholder = host === "pc" ? "C:/Users/…" : "/root/…";
+    renderRecents();
+    if (host === "pc" && !isWinPath(folder.value.trim())) {
+      setFolder(st.pcCwd || (harnessOf(st.harness) || {}).default_cwd || "C:/Users");
+    } else if (host === "box" && isWinPath(folder.value.trim())) {
+      setFolder(st.boxCwd || recentFolders("box")[0] || "/root/projects");
+    } else if (initial || changed) browse(folder.value.trim());
+  };
 
   const renderModel = () => {
     const hx = harnessOf(st.harness);
@@ -217,27 +252,39 @@ export async function newSession(pre = {}) {
     hxRow.replaceChildren(...(hxs || []).map((x) => {
       const [color] = hstyle(x.id);
       return h("button", {
-        class: `hx-card ${x.id === st.harness ? "on" : ""}`, style: { "--hx": color }, disabled: !x.available, title: x.available ? x.name : `${x.name} is not installed`,
-        onclick: () => { st.harness = x.id; renderHarnesses(); renderProfiles(); renderModel(); },
-      }, h("i", { class: "hx-dot" }), h("span", {}, x.name), U.LONG_LIVED.includes(x.id) ? null : h("small", { class: "muted" }, "per turn"));
+        class: `hx-card ${x.id === st.harness ? "on" : ""}`, style: { "--hx": color }, disabled: !x.available,
+        title: x.available ? x.name : x.note ? `${x.name}: ${x.note}` : `${x.name} is not installed`,
+        onclick: () => { st.harness = x.id; renderHarnesses(); renderProfiles(); renderModel(); syncHost(); },
+      }, h("i", { class: "hx-dot" }), h("span", {}, x.name), x.host === "pc" ? h("small", { class: "pc-badge" }, "PC") : null,
+      U.LONG_LIVED.includes(x.id) || x.host === "pc" ? null : h("small", { class: "muted" }, "per turn"));
     }));
+    // Unavailable harnesses with a reason (the PC one says why: offline, no claude, ...).
+    const notes = (hxs || []).filter((x) => !x.available && x.note);
+    hxNote.classList.toggle("hidden", !notes.length);
+    hxNote.replaceChildren(...notes.map((x) => h("div", {}, icon("warn"), ` ${x.name}: ${x.note}`)));
   };
   hxP.then((r) => {
     hxs = r || [];
-    if (!harnessOf(st.harness) || !harnessOf(st.harness).available) st.harness = (hxs.find((x) => x.available) || hxs[0] || {}).id || "claude";
-    renderHarnesses(); renderProfiles(); renderModel();
+    const wanted = harnessOf(st.harness);
+    if (!wanted || !wanted.available) {
+      if (pre.harness && wanted && wanted.note) toast(`${wanted.name}: ${wanted.note}`, "bad");
+      st.harness = (hxs.find((x) => x.available) || hxs[0] || {}).id || "claude";
+    }
+    renderHarnesses(); renderProfiles(); renderModel(); syncHost(true);
   });
-  browse(st.cwd);
+  renderRecents();
 
   const start = async () => {
     const cwd = folder.value.trim();
-    if (!cwd.startsWith("/")) { toast("Folder must be an absolute path", "bad"); return undefined; }
+    if (hostOf(st.harness) === "pc") {
+      if (!isWinPath(cwd)) { toast("PC folder must be a Windows path like C:/Users/…", "bad"); return undefined; }
+    } else if (!cwd.startsWith("/")) { toast("Folder must be an absolute path", "bad"); return undefined; }
     const body = { harness: st.harness, cwd, permission: perm.value };
     if (st.profile) body.profile = st.profile;
     if (st.model) body.model = st.model;
     if (msg.value.trim()) body.text = msg.value.trim();
     try {
-      const s = await api("POST", "/sessions", body, 90);
+      const s = await api("POST", "/sessions", body, hostOf(st.harness) === "pc" ? 150 : 90);
       addRecent(cwd);
       settings.set("lastHarness", st.harness);
       settings.set("lastPermission", perm.value);
@@ -246,8 +293,8 @@ export async function newSession(pre = {}) {
   };
   msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.closest(".modal").querySelector(".modal-foot .primary").click(); } });
   const s = await modal("New session", h("div", { class: "form ns" },
-    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Folder"), folder, recents, dirs),
-    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Harness"), hxRow),
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Folder", " ", hostLine), folder, recents, dirs),
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Harness"), hxRow, hxNote),
     profRow,
     h("div", { class: "field" }, h("span", { class: "ns-label" }, "Model"), modelBox),
     h("div", { class: "field ns-perm" }, h("span", { class: "ns-label" }, "Permissions"), perm),

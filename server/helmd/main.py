@@ -405,7 +405,8 @@ def dirs(path: str = Query(str(Path.home())), authorization: Optional[str] = Hea
     if pc.is_win_path(path):
         listing = _pc(pc.list_dir, path, True)
         return {"path": listing["path"], "parent": listing.get("parent"), "host": "pc",
-                "entries": [{"name": e["name"], "is_dir": True} for e in listing["entries"]]}
+                "entries": [{"name": e["name"], "is_dir": True, "hidden": bool(e.get("hidden"))}
+                            for e in listing["entries"]]}
     p = Path(path)
     if not p.is_dir():
         raise HTTPException(400, "not a directory")
@@ -929,7 +930,7 @@ class PcShell(BaseModel):
 
 @app.post("/pc/shell")
 async def pc_shell(body: PcShell, authorization: Optional[str] = Header(None)):
-    """One PowerShell command on the PC; returns {code, output, truncated, ms}."""
+    """One PowerShell command on the PC; returns {ok, exit, output}."""
     check_auth(authorization)
     return await _pc_async(pc.run_shell, body.cmd, body.cwd, body.timeout)
 

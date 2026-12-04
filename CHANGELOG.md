@@ -10,6 +10,13 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.1.0 (2026-12-04)
+- New: a **PC** view on the rail (Ctrl+6) for the Windows PC that helmd reaches over the reverse tunnel. Overview shows online state, latency, the PC's Claude Code version, CPU, memory, disks and battery, and offers Restart, Shut down and Sleep (each confirmed) plus Cancel shutdown. Files browses every drive with download (folders as .zip), upload of files and folders (also by drag and drop), new folder, delete to the Recycle Bin, Send to Drop and "Claude here". PowerShell runs commands in a chosen folder. Processes sorts by CPU, memory or start time, searches, and ends a process after a confirm. An offline PC shows one clear "PC offline" card, and nothing polls faster than every 15 seconds.
+- New: Claude sessions on the PC. Pick the **Claude Code · PC** harness in the new-session composer and the folder switches to the PC home, the browser lists Windows folders, and switching back to a box harness restores the box folder. If the PC is offline, its note is shown. PC sessions carry a PC badge in the session list and the chat header. "New Claude session on PC" opens the composer with the PC harness already chosen.
+- New: **Send to PC** on box files in Files, and **Save to PC** on Drop items. The toast shows where the file landed.
+- Change: Drop items sent from this app are labelled PC and drawn apart from Box and Phone items, since uploads and notes now go out as `sender: pc`.
+- Fix: dropping files onto the Files view uploaded them twice.
+
 ## Windows 2.0.1 (2026-12-03)
 - Change: builds sealed with `tools/seal.py --no-password` open straight into the app, with no lock screen, no 30-minute idle lock, and Lock doing nothing. Password-sealed builds behave as before.
 
@@ -24,6 +31,15 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - Design: rebuilt as ES modules with no framework or bundler. The look is calm, dense and dark-first, with a light theme. Animations respect the reduced-motion setting.
 - Fix: a hidden sidebar or panel no longer collapses the main view, and long session lists no longer stretch the window.
 - helmd: new `GET /box/git` (read-only status and diff for a folder, bounded like `/box/*`). The panel falls back to the shell when the server is older.
+
+## iOS 1.6.0 (2026-12-04)
+- New: a **PC** tab for the Windows PC, which is reached through the box's reverse tunnel. It shows whether the PC is online, the tunnel latency, the PC's Claude Code version and uptime, plus CPU, memory and battery rings, disks and GPUs. It polls every 20 s (system info every 60 s) and shows a clear offline state when the PC can't be reached.
+- New: **PowerShell** on the PC, in the same console as the box shell. **Processes** can be sorted by CPU, memory or start time and searched, and you can kill one after a confirm.
+- New: **Power**. Restart, shut down or sleep the PC, each with a confirm step. Cancel shutdown aborts a pending restart or shutdown.
+- New: **PC files**. Browse drives and folders, download files (folders come as a .zip) to Files or the share sheet, and upload files, folders, photos or videos from the phone. You can also make folders, delete to the Recycle Bin after a confirm, and send any file or folder to Drop.
+- New: **New Claude session on PC** starts a chat whose agent runs on the PC. In the composer, choosing the PC harness sets its default folder, the folder picker browses Windows paths (`C:/...`), and an unavailable harness shows why. PC sessions carry a PC badge in the list.
+- helmd (server 2026-12-04): the `pc` harness runs Claude Code on the PC, `/pc/*` adds PC status, system, PowerShell, processes, power, files and transfers, Drop items can come `from: pc`, and `/dirs` lists Windows folders, with hidden folders flagged. See PROTOCOL.md "PC controller".
+- New: Drop labels items sent from the PC and downloads them like box items. Files in Drop have a **Save to PC** action that lands them in the PC's Downloads › Helm and shows the path.
 
 ## iOS 1.5.0 (2026-11-28)
 - New: while an agent works, its tool calls play as an animated scene instead of raw shell output. Each kind of step has its own loop: a scrolling terminal for shell commands, turning pages for reads, a scribbling pencil for edits, a sweeping lens for searches, a spinning globe for web fetches, orbiting helpers for subagents, and ticking boxes for to-do lists. A rotating caption and a trail of step icons go with it.

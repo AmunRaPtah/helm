@@ -19,9 +19,12 @@ export const HARNESS = {
   claude: ["#D97757", "Claude"], codex: ["#10A37F", "Codex"], ds: ["#4D6BFE", "DeepSeek"],
   cc: ["#A970FF", "Compound"], agy: ["#F4B400", "Antigravity"], dsh: ["#38BDF8", "DSH"],
   glm: ["#22C55E", "GLM"], dsv: ["#0EA5E9", "DeepSeek V4"], sukuna: ["#DC2626", "Sukuna"],
-  venice: ["#F97316", "Venice"], api: ["#64748B", "API"],
+  venice: ["#F97316", "Venice"], api: ["#64748B", "API"], pc: ["#D97757", "Claude PC"],
 };
 export const hstyle = (id) => HARNESS[(id || "").toLowerCase()] || ["#8A93A0", id || "?"];
+// Sessions that run on the Windows PC (helmd sets host "pc"; older rows only carry the harness).
+export const isPcSession = (s) => !!s && (s.host === "pc" || s.harness === "pc" || !!(s.meta && s.meta.host === "pc"));
+export const isWinPath = (p) => /^[A-Za-z]:([\\/]|$)/.test(p || "");
 
 export function h(tag, attrs = {}, ...kids) {
   const e = tag === "svg" || tag === "path" ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);

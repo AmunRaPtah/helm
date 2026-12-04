@@ -48,7 +48,7 @@ final class DropStore {
 
     static var phoneDir: URL { PhoneFiles.root.appendingPathComponent("Drop", isDirectory: true) }
 
-    var unread: Int { items.filter { $0.sender == .box && $0.id > seenId }.count }
+    var unread: Int { items.filter { $0.sender != .phone && $0.id > seenId }.count }
 
     // MARK: Sync
 
@@ -184,7 +184,7 @@ final class DropStore {
     }
 
     private func autoDownload(_ item: DropItem) {
-        guard item.kind == .file, item.sender == .box, item.exists, !item.isDir,
+        guard item.kind == .file, item.sender != .phone, item.exists, !item.isDir,
               item.size <= Self.autoDownloadLimit, localURL(item) == nil else { return }
         download(item)
     }

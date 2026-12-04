@@ -47,6 +47,8 @@ struct Session: Codable, Identifiable, Hashable {
     var lastSeq: Int
     var nativeSessionId: String?
     var tmux: String
+    /// "pc" when the agent runs on the Windows PC; nil/"box" otherwise.
+    var host: String?
 
     init?(json: JSONValue) {
         guard let id = json["id"]?.string, !id.isEmpty else { return nil }
@@ -63,6 +65,7 @@ struct Session: Codable, Identifiable, Hashable {
         lastSeq = json["last_seq"]?.int ?? 0
         nativeSessionId = json["native_session_id"]?.string
         tmux = json["tmux"]?.string ?? "hx-\(id)"
+        host = json["host"]?.string ?? json["meta"]?["host"]?.string
     }
 
     init(from decoder: Decoder) throws {
@@ -74,7 +77,7 @@ struct Session: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux
+        case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux, host
         case lastSeq = "last_seq"
         case nativeSessionId = "native_session_id"
     }
@@ -94,7 +97,10 @@ struct Session: Codable, Identifiable, Hashable {
         try c.encode(lastSeq, forKey: .lastSeq)
         try c.encodeIfPresent(nativeSessionId, forKey: .nativeSessionId)
         try c.encode(tmux, forKey: .tmux)
+        try c.encodeIfPresent(host, forKey: .host)
     }
+
+    var isPC: Bool { host == "pc" || harness == "pc" }
 
     var displayTitle: String {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)

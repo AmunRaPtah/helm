@@ -2,7 +2,7 @@
 // activity scenes), usage meter, plan card and the composer.
 import {
   T, invoke, api, h, icon, md, U, enc, toast, fail, modal, ask, kfmt, cid, tilde, hstyle,
-  app, on, emit, settings, registerView, provideCommands, runTransfer, transferPct, isCancel, fileGlyph,
+  app, on, emit, settings, registerView, provideCommands, runTransfer, transferPct, isCancel, fileGlyph, isPcSession,
 } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, setConn, markSeen } from "./sessions.js";
 import { toolKind, oneLine, caption, scene, trail, stepSummary, toolBlock, todoPlan, editsOf, planList, KIND_ICON } from "./tools.js";
@@ -38,6 +38,7 @@ function mount(el) {
         h("button", { class: "btn ghost", onclick: () => emit("palette") }, icon("command"), "Command palette")),
       h("p", { class: "small muted kbd-hint" }, h("kbd", {}, "Ctrl"), "+", h("kbd", {}, "N"), " new session · ", h("kbd", {}, "Ctrl"), "+", h("kbd", {}, "K"), " palette · ", h("kbd", {}, "Ctrl"), "+", h("kbd", {}, "/"), " shortcuts")),
     badge: h("span", { class: "hx-badge" }),
+    pcBadge: h("span", { class: "pc-badge hidden", title: "This session runs on the Windows PC" }, "PC"),
     title: h("div", { class: "ch-title" }),
     sub: h("div", { class: "ch-sub mono" }),
     usage: h("button", { class: "usage-meter hidden", title: "Tokens and cost reported by this session" }),
@@ -55,7 +56,7 @@ function mount(el) {
   ui.scroll = h("div", { class: "chat-scroll" }, h("div", { class: "chat-col" }, ui.items, ui.pending, ui.live));
   ui.chat = h("div", { class: "chat hidden" },
     h("header", { class: "chat-head" },
-      h("div", { class: "ch-left" }, ui.badge, h("div", { class: "ch-text" }, ui.title, ui.sub)),
+      h("div", { class: "ch-left" }, ui.badge, ui.pcBadge, h("div", { class: "ch-text" }, ui.title, ui.sub)),
       h("div", { class: "ch-right" }, ui.usage, ui.model, ui.interrupt, ui.resume,
         h("button", { class: "icon-btn", title: "Rename", onclick: () => rename() }, icon("pencil")),
         h("button", { class: "icon-btn", title: "Stop or delete", onclick: () => removeChat() }, icon("trash")),
@@ -478,6 +479,7 @@ function renderHead() {
   const [color, name] = hstyle(s.harness);
   ui.badge.textContent = name;
   ui.badge.style.setProperty("--hx", color);
+  ui.pcBadge.classList.toggle("hidden", !isPcSession(s));
   ui.title.textContent = s.title || s.id;
   ui.title.title = s.id;
   ui.sub.textContent = [tilde(s.cwd), s.profile, s.permission].filter(Boolean).join(" · ");

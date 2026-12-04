@@ -14,6 +14,8 @@ struct DropView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var previewURL: URL?
     @State private var confirmDelete: DropItem?
+    @State private var savingToPC: Int?
+    @State private var pcResult: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -75,6 +77,11 @@ struct DropView: View {
             }
             .tint(HelmColor.lime)
             .quickLookPreview($previewURL)
+            .alert("Save to PC", isPresented: Binding(get: { pcResult != nil }, set: { if !$0 { pcResult = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(pcResult ?? "")
+            }
             .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 50,
                           matching: .any(of: [.images, .videos]))
             .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -186,7 +193,7 @@ struct DropView: View {
                 .contentShape(RoundedRectangle(cornerRadius: HelmRadius.card))
                 .onTapGesture { open(item) }
                 .contextMenu { menu(item) }
-                Text((mine ? "" : "box \u{00B7} ") + item.date.formatted(date: .abbreviated, time: .shortened))
+                Text(footer(item))
                     .font(HelmFont.mono(.caption2))
                     .foregroundStyle(HelmColor.textTertiary)
             }
@@ -255,6 +262,36 @@ struct DropView: View {
         }
     }
 
+    private func footer(_ item: DropItem) -> String {
+        var s = senderPrefix(item) + item.date.formatted(date: .abbreviated, time: .shortened)
+        if savingToPC == item.id { s += " \u{00B7} saving to PC\u{2026}" }
+        return s
+    }
+
+    private func senderPrefix(_ item: DropItem) -> String {
+        switch item.sender {
+        case .phone: return ""
+        case .box: return "box \u{00B7} "
+        case .pc: return "PC \u{00B7} "
+        }
+    }
+
+    /// POST /pc/send {drop_id}: the box pushes the Drop file to the PC's Downloads/Helm.
+    private func saveToPC(_ item: DropItem) async {
+        guard savingToPC == nil else { return }
+        savingToPC = item.id
+        defer { savingToPC = nil }
+        do {
+            let p = try await store.api.pcSendDrop(item.id)
+            Haptics.send()
+            pcResult = "\(item.name) is on the PC at\n\(p)"
+        } catch {
+            Haptics.warning()
+            pcResult = error.isPCOffline ? "The PC is offline. Try again when it's back."
+                                         : "Couldn't save \(item.name): \(APIClient.describe(error))"
+        }
+    }
+
     @ViewBuilder private func menu(_ item: DropItem) -> some View {
         if item.kind == .file {
             if let u = drop.localURL(item) {
@@ -262,6 +299,12 @@ struct DropView: View {
                 ShareLink(item: u) { Label("Share / Save", systemImage: "square.and.arrow.up") }
             } else if item.exists {
                 Button { drop.download(item) } label: { Label("Download", systemImage: "arrow.down.circle") }
+            }
+            if item.exists {
+                Button { Task { await saveToPC(item) } } label: {
+                    Label(savingToPC == item.id ? "Saving to PC\u{2026}" : "Save to PC", systemImage: "desktopcomputer")
+                }
+                .disabled(savingToPC != nil)
             }
             if let p = item.path {
                 Button { UIPasteboard.general.string = p } label: { Label("Copy box path", systemImage: "doc.on.doc") }

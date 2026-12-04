@@ -1,6 +1,7 @@
 // Helm for Windows 2.0: the Files view. Browse the box filesystem, upload
 // files and whole folders (dialog or drag-drop), download (folders as .zip),
-// rename, delete to the box trash, and keyboard navigation.
+// send to the Windows PC (2.1), rename, delete to the box trash, and
+// keyboard navigation.
 
 import {
   T, invoke, $, U, api, enc, h, icon, ago, bytes, cid, tilde, app, settings,
@@ -53,7 +54,7 @@ function mount(el) {
       const t = e.payload.type;
       if (t === "enter" || t === "over") ui.drop.classList.remove("hidden");
       else ui.drop.classList.add("hidden");
-      if (t === "drop" && e.payload.paths && e.payload.paths.length) uploadToFolder(e.payload.paths);
+      // The upload itself is routed by main.js; acting here too uploaded every dropped file twice.
     });
   } catch { /* no drag-drop API: buttons still work */ }
 }
@@ -116,6 +117,7 @@ function render() {
     h("td", { class: "r small muted" }, e.mtime ? ago(e.mtime) : ""),
     h("td", { class: "r fx-acts", onclick: (ev) => ev.stopPropagation(), ondblclick: (ev) => ev.stopPropagation() },
       h("button", { class: "icon-btn", title: e.is_dir ? "Download as .zip" : "Download", onclick: () => download(e) }, icon("arrowdown")),
+      h("button", { class: "icon-btn", title: "Send to PC (Downloads/Helm)", onclick: (ev) => sendToPc(e, ev.currentTarget) }, icon("send")),
       h("button", { class: "icon-btn", title: "Rename (F2)", onclick: () => rename(e) }, icon("pencil")),
       h("button", { class: "icon-btn fx-del", title: "Delete (Del)", onclick: () => del(e) }, icon("trash"))));
   }));
@@ -166,6 +168,19 @@ async function download(e) {
   if (!dest) return;
   try { const n = await runTransfer("down", name, "download", { remotePath: join(cwd, e.name), dest }); toast(`Saved ${name} (${bytes(n)})`, "good"); }
   catch (er) { if (!isCancel(er)) fail(er); }
+}
+
+// Box -> PC: helmd copies the file or folder over the tunnel into
+// C:/Users/<you>/Downloads/Helm. ~11 s fixed overhead, so show it as busy.
+async function sendToPc(e, btn) {
+  const src = join(cwd, e.name);
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span", { class: "spinner" })); }
+  toast(`Sending ${e.name} to the PC…`);
+  try {
+    const r = await api("POST", "/pc/send", { src }, 3600);
+    toast(`On the PC: ${r.path}${r.files ? ` (${r.files} files)` : r.size != null ? ` (${bytes(r.size)})` : ""}`, "good");
+  } catch (er) { fail(/HTTP 503/.test(String(er)) ? "The PC is offline, so it can't receive files right now" : er); }
+  if (btn && btn.isConnected) { btn.disabled = false; btn.replaceChildren(icon("send")); }
 }
 
 // ---------- uploads ----------

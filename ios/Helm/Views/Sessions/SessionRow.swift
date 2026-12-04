@@ -26,6 +26,9 @@ struct SessionRow: View {
                     Text(style.shortName)
                         .font(.system(.caption, weight: .semibold))
                         .foregroundStyle(style.color.opacity(exited ? 0.6 : 1))
+                    if session.isPC {
+                        MonoTag(text: "PC", systemImage: "desktopcomputer", tint: HelmColor.lime)
+                    }
                     if let p = session.profile, !p.isEmpty {
                         MonoTag(text: p)
                     }

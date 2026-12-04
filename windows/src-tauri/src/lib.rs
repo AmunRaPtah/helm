@@ -327,11 +327,15 @@ fn walk_folder(root: &std::path::Path) -> Result<(Vec<(String, std::path::PathBu
 /// Creates `<remote_dir>/<name>` (made unique, so two uploads never merge),
 /// then one /box/upload per file with `rel`. Progress arrives as
 /// `folder-upload` events `{job, done, total, rel, error?}`.
+/// With `host` "pc" the target is the Windows PC instead: /pc/fs/mkdir (no
+/// unique option there, so an existing folder is merged into; clashing files
+/// are renamed name-1.ext by helmd) and /pc/upload.
 #[tauri::command]
 async fn upload_folder(
     job: String,
     local_dir: String,
     remote_dir: String,
+    host: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
@@ -345,12 +349,16 @@ async fn upload_folder(
     let (files, dirs) = tokio::task::spawn_blocking(move || walk_folder(&walk_root))
         .await
         .map_err(|e| e.to_string())??;
+    let pc = host.as_deref() == Some("pc");
+    let mkdir_path = if pc { "/pc/fs/mkdir" } else { "/box/fs/mkdir" };
+    let top = format!("{}/{}", remote_dir.trim_end_matches('/'), name);
+    let body = if pc { json!({"path": top}) } else { json!({"path": top, "unique": true}) };
     let mkdir = c
         .http
-        .post(url(&c, "/box/fs/mkdir")?)
+        .post(url(&c, mkdir_path)?)
         .bearer_auth(&c.token)
-        .timeout(Duration::from_secs(60))
-        .json(&json!({"path": format!("{}/{}", remote_dir.trim_end_matches('/'), name), "unique": true}))
+        .timeout(Duration::from_secs(if pc { 120 } else { 60 }))
+        .json(&body)
         .send()
         .await
         .map_err(|e| format!("Network: {e}"))?;
@@ -360,7 +368,7 @@ async fn upload_folder(
         .and_then(|p| p.as_str())
         .ok_or("mkdir returned no path")?
         .to_string();
-    let target = url(&c, "/box/upload")?;
+    let target = url(&c, if pc { "/pc/upload" } else { "/box/upload" })?;
     let total = files.len();
     let mut failed = Vec::new();
     let mut uploaded = 0usize;
@@ -395,9 +403,9 @@ async fn upload_folder(
         }
         let ok = match c
             .http
-            .post(url(&c, "/box/fs/mkdir")?)
+            .post(url(&c, mkdir_path)?)
             .bearer_auth(&c.token)
-            .timeout(Duration::from_secs(60))
+            .timeout(Duration::from_secs(if pc { 120 } else { 60 }))
             .json(&json!({"path": format!("{dest}/{d}")}))
             .send()
             .await
@@ -412,16 +420,23 @@ async fn upload_folder(
     Ok(json!({"path": dest, "total": total, "uploaded": uploaded, "bytes": bytes, "failed": failed}))
 }
 
-/// Stream a box file (or zipped folder) to a local path.
+/// Stream a box file (or zipped folder) to a local path. `endpoint` picks
+/// the source: /box/fs/download (default) or /pc/fs/download.
 #[tauri::command]
 async fn download(
     remote_path: String,
     dest: String,
     transfer: Option<String>,
+    endpoint: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<u64, String> {
-    let r = download_inner(remote_path, dest, transfer.clone().map(|id| (app, id)), &state).await;
+    let endpoint = match endpoint.as_deref() {
+        None | Some("/box/fs/download") => "/box/fs/download",
+        Some("/pc/fs/download") => "/pc/fs/download",
+        Some(other) => return Err(format!("unsupported download endpoint {other}")),
+    };
+    let r = download_inner(remote_path, dest, endpoint, transfer.clone().map(|id| (app, id)), &state).await;
     cancelled_message(&state, transfer, r)
 }
 
@@ -446,6 +461,7 @@ fn cancel_transfer(id: String, state: State<'_, AppState>) {
 async fn download_inner(
     remote_path: String,
     dest: String,
+    endpoint: &str,
     progress: Option<(AppHandle, String)>,
     state: &State<'_, AppState>,
 ) -> Result<u64, String> {
@@ -453,7 +469,7 @@ async fn download_inner(
     let c = conn(&state).await?;
     let resp = c
         .http
-        .get(url(&c, "/box/fs/download")?)
+        .get(url(&c, endpoint)?)
         .query(&[("path", remote_path.as_str())])
         .bearer_auth(&c.token)
         .timeout(Duration::from_secs(6 * 3600))

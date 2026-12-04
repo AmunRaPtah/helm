@@ -1,12 +1,14 @@
 // Drop: a single thread shared with the phone and `helm-send` on the box.
 // Send files (picker or drag onto the thread) and notes; items helm-send
-// puts in arrive as from:"box". Unread = box items newer than dropSeen.
+// puts in arrive as from:"box". This app sends as sender "pc" (2.1); phone
+// and box items are "theirs". Unread = their items newer than dropSeen.
 import { api, h, icon, T, toast, fail, on, emit, settings, app, ago, bytes, enc, loop, registerView, provideCommands, runTransfer, isCancel, fileGlyph, imageMime, imageURL, confirmBox, modal } from "./core.js";
 
+const WHO = { box: "Box", phone: "Phone", pc: "PC" };
 const st = { items: [], lastId: 0, loaded: false, err: "", visible: false, stop: null };
 let ui = null;
 
-export const unreadCount = () => st.items.filter((i) => i.from === "box" && i.id > (settings.get("dropSeen") || 0)).length;
+export const unreadCount = () => st.items.filter((i) => i.from !== "pc" && i.id > (settings.get("dropSeen") || 0)).length;
 
 function markRead() {
   const max = st.items.reduce((m, i) => Math.max(m, i.id), 0);
@@ -77,9 +79,9 @@ function render(scroll = false) {
 }
 
 function item(it) {
-  const mine = it.from === "phone";
-  const who = it.from === "box" ? "Box" : "You";
-  const meta = h("div", { class: "dr-meta small muted" }, `${who} · ${ago(it.ts)}`,
+  const mine = it.from === "pc";
+  const who = WHO[it.from] || it.from || "Phone";
+  const meta = h("div", { class: "dr-meta small muted" }, mine ? h("span", { class: "pc-badge" }, "PC") : `${who}`, ` · ${ago(it.ts)}`,
     h("button", { class: "linkbtn small dr-del", title: "Remove from thread", onclick: () => del(it) }, "Remove"));
   let body;
   if (it.kind === "note") body = h("div", { class: "dr-text" }, it.text);
@@ -93,6 +95,7 @@ function item(it) {
         h("span", { class: "dr-glyph" }, it.is_dir ? "▰" : fileGlyph(it.name)),
         h("div", { class: "dr-ftext" }, h("div", { class: "dr-fname", title: it.path }, it.name), h("div", { class: "small muted" }, it.exists === false ? "Deleted on the box" : it.is_dir ? "Folder" : bytes(it.size || 0))),
         it.exists !== false && !it.is_dir ? h("button", { class: "btn small", onclick: () => download(it) }, icon("arrowdown"), "Save") : null,
+        it.exists !== false ? h("button", { class: "btn small ghost", title: "Copy to the Windows PC (Downloads/Helm)", onclick: (e) => saveToPc(it, e.currentTarget) }, icon("send"), "Save to PC") : null,
         it.exists !== false ? h("button", { class: "icon-btn small", title: "Show in Files", onclick: () => showInFiles(it) }, icon("folder")) : null),
       it.text ? h("div", { class: "dr-text" }, it.text) : null);
   }
@@ -103,7 +106,7 @@ async function sendNote() {
   const text = ui.note.value.trim();
   if (!text) return;
   ui.note.value = ""; ui.note.style.height = "auto";
-  try { await api("POST", "/drop/note", { text }); await poll(); render(true); } catch (e) { ui.note.value = text; fail(e); }
+  try { await api("POST", "/drop/note", { text, sender: "pc" }); await poll(); render(true); } catch (e) { ui.note.value = text; fail(e); }
 }
 async function pickFiles() {
   const picked = await T.dialog.open({ multiple: true, directory: false, title: "Send to Drop" });
@@ -115,7 +118,7 @@ export async function sendFiles(paths) {
   for (const p of paths) {
     const name = p.split(/[\\/]/).pop();
     try {
-      await runTransfer("up", name, "upload", { endpoint: "/drop/upload", localPath: p, fields: caption && n === 0 ? { caption } : {} });
+      await runTransfer("up", name, "upload", { endpoint: "/drop/upload", localPath: p, fields: caption && n === 0 ? { caption, sender: "pc" } : { sender: "pc" } });
       n++;
     } catch (e) { if (!isCancel(e)) fail(e); }
   }
@@ -126,6 +129,16 @@ async function download(it) {
   const dest = await T.dialog.save({ defaultPath: it.name, title: "Save as" });
   if (!dest) return;
   try { const n = await runTransfer("down", it.name, "download", { remotePath: it.path, dest }); toast(`Saved ${it.name} (${bytes(n)})`, "good"); } catch (e) { if (!isCancel(e)) fail(e); }
+}
+// Box -> PC: helmd pushes the Drop file over the tunnel into Downloads/Helm
+// (~11 s fixed overhead plus transfer time), so keep the button busy.
+async function saveToPc(it, btn) {
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span", { class: "spinner" }), "Sending…"); }
+  try {
+    const r = await api("POST", "/pc/send", { drop_id: Number(it.id) }, 1800);
+    toast(`Saved to PC: ${r.path}${r.files ? ` (${r.files} files)` : r.size != null ? ` (${bytes(r.size)})` : ""}`, "good");
+  } catch (e) { fail(/HTTP 503/.test(String(e)) ? "The PC is offline, so it can't receive files right now" : e); }
+  if (btn && btn.isConnected) { btn.disabled = false; btn.replaceChildren(icon("send"), "Save to PC"); }
 }
 async function showInFiles(it) {
   window.helmShowView("files");

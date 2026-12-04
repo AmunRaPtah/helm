@@ -10,6 +10,12 @@ struct Harness: Codable, Identifiable, Hashable {
     var models: [String]
     var defaultModel: String?
     var note: String?
+    /// "box" or "pc" (where the agent runs). Older servers omit it.
+    var host: String?
+    /// Suggested working folder, e.g. "C:/Users/ennyo" for the PC harness.
+    var defaultCwd: String?
+
+    var isPC: Bool { host == "pc" || id == "pc" }
 
     init?(json: JSONValue) {
         guard let id = json["id"]?.string, !id.isEmpty else { return nil }
@@ -22,6 +28,8 @@ struct Harness: Codable, Identifiable, Hashable {
         models = json["models"]?.stringArray ?? []
         defaultModel = json["default_model"]?.string
         note = json["note"]?.string
+        host = json["host"]?.string
+        defaultCwd = json["default_cwd"]?.string
     }
 
     init(from decoder: Decoder) throws {
@@ -33,7 +41,8 @@ struct Harness: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, command, profiles, available, models, note
+        case id, name, command, profiles, available, models, note, host
+        case defaultCwd = "default_cwd"
         case supportsProfiles = "supports_profiles"
         case defaultModel = "default_model"
     }
@@ -49,5 +58,7 @@ struct Harness: Codable, Identifiable, Hashable {
         try c.encode(models, forKey: .models)
         try c.encodeIfPresent(defaultModel, forKey: .defaultModel)
         try c.encodeIfPresent(note, forKey: .note)
+        try c.encodeIfPresent(host, forKey: .host)
+        try c.encodeIfPresent(defaultCwd, forKey: .defaultCwd)
     }
 }

@@ -144,11 +144,11 @@ class Shim:
             await self.emit("transfer", {"id": transfer, "done": total, "total": total})
         return v
 
-    async def c_download(self, remotePath, dest, transfer=None):
+    async def c_download(self, remotePath, dest, transfer=None, endpoint=None):
         self._path = "/"
         self.need()
         n = 0
-        async with self.http.get(self.base + "/box/fs/download", params={"path": remotePath}, headers=self.hdr()) as r:
+        async with self.http.get(self.base + (endpoint if endpoint == "/pc/fs/download" else "/box/fs/download"), params={"path": remotePath}, headers=self.hdr()) as r:
             if r.status >= 400:
                 await self.into_json(r)
             total = r.content_length or 0

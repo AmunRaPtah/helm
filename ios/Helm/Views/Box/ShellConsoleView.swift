@@ -1,11 +1,18 @@
 import SwiftUI
 
-/// Arbitrary `bash -lc` on the box. Output bounded server-side (~20 KB).
+/// Arbitrary `bash -lc` on the box, or PowerShell on the Windows PC (pc: true).
+/// Output bounded server-side (~20 KB).
 struct ShellConsoleView: View {
     @Environment(AppStore.self) private var store
 
+    private let pc: Bool
     @State private var cmd = ""
-    @State private var cwd = "/root"
+    @State private var cwd: String
+
+    init(pc: Bool = false, home: String? = nil) {
+        self.pc = pc
+        _cwd = State(initialValue: home ?? (pc ? PCPath.defaultHome : "/root"))
+    }
     @State private var output = ""
     @State private var follower = BottomFollower()
     @State private var exitCode: Int?
@@ -24,7 +31,7 @@ struct ShellConsoleView: View {
         }
         .background(HelmBackground())
         .helmAnimation(HelmMotion.snappy, value: exitCode)
-        .navigationTitle("Shell")
+        .navigationTitle(pc ? "PowerShell" : "Shell")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -104,7 +111,7 @@ struct ShellConsoleView: View {
             .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
             HStack(alignment: .bottom, spacing: HelmSpace.sm) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("$")
+                    Text(pc ? "PS>" : "$")
                         .font(HelmFont.mono(.body, weight: .bold))
                         .foregroundStyle(HelmColor.lime)
                     TextField("command…", text: $cmd, axis: .vertical)
@@ -147,7 +154,12 @@ struct ShellConsoleView: View {
         Task {
             defer { running = false }
             do {
-                let r = try await store.api.boxShell(c, cwd: cwd, timeout: 120)
+                let r: ShellResult
+                if pc {
+                    r = try await store.api.pcShell(c, cwd: cwd, timeout: 120)
+                } else {
+                    r = try await store.api.boxShell(c, cwd: cwd, timeout: 120)
+                }
                 output = r.output.isEmpty ? "(no output)" : r.output
                 exitCode = r.exit
             } catch {

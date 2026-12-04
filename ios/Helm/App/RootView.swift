@@ -22,6 +22,9 @@ struct RootView: View {
                 BoxView()
                     .tabItem { Label("Box", systemImage: "server.rack") }
                     .tag(1)
+                PCView()
+                    .tabItem { Label("PC", systemImage: "desktopcomputer") }
+                    .tag(4)
                 FilesHomeView()
                     .tabItem { Label("Files", systemImage: "folder") }
                     .tag(2)
