@@ -2,7 +2,7 @@
 // activity scenes), usage meter, plan card and the composer.
 import {
   T, invoke, api, h, icon, md, U, enc, toast, fail, modal, ask, kfmt, cid, tilde, hstyle,
-  app, on, emit, settings, registerView, provideCommands, runTransfer, transferPct, isCancel, fileGlyph, isPcSession,
+  app, on, emit, settings, registerView, provideCommands, runTransfer, transferPct, isCancel, fileGlyph, isPcSession, uploadBytes,
 } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, setConn, markSeen } from "./sessions.js";
 import { toolKind, oneLine, caption, scene, trail, stepSummary, toolBlock, todoPlan, editsOf, planList, KIND_ICON } from "./tools.js";
@@ -708,7 +708,9 @@ async function uploadOne(c, u) {
   c.uploading++;
   renderChips();
   try {
-    const r = await runTransfer("up", u.name, "upload", { endpoint: "/upload", localPath: u.path, fields: { session_id: c.id } }, (t) => {
+    const fields = { session_id: c.id };
+    const run = u.file ? (tid) => uploadBytes(u.file, "/upload", fields, tid) : (tid) => invoke("upload", { endpoint: "/upload", localPath: u.path, fields, transfer: tid });
+    const r = await runTransfer("up", u.name, run, null, (t) => {
       u.tid = t.id; u.pct = transferPct(t);
       if (chat === c) renderChips();
     });
@@ -725,6 +727,14 @@ export async function attachPaths(paths) {
   const c = chat;
   if (!c || !paths || !paths.length) return;
   const ups = paths.map((path) => ({ path, name: path.split(/[\\/]/).pop(), state: "busy", pct: 0 }));
+  c.uploads.push(...ups);
+  await Promise.all(ups.map((u) => uploadOne(c, u)));
+}
+/** Pasted files (contents, no path): upload their bytes as attachments. */
+export async function attachFiles(files) {
+  const c = chat;
+  if (!c || !files || !files.length) return;
+  const ups = files.map((file) => ({ file, name: file.name, state: "busy", pct: 0 }));
   c.uploads.push(...ups);
   await Promise.all(ups.map((u) => uploadOne(c, u)));
 }

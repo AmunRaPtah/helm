@@ -1,6 +1,6 @@
 // Project sidebar: sessions grouped by working folder, status dots, search,
 // and the composer-first "New session" flow.
-import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath, contextMenu, copyText } from "./core.js";
+import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath, contextMenu, copyText, put } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, sessionStatus, STATUS_LABEL } from "./sessions.js";
 import { openChat, currentChat, modelPicker, rename, removeChat } from "./chat.js";
 
@@ -213,7 +213,7 @@ export async function newSession(pre = {}) {
       if (document.activeElement !== folder) folder.value = r.path;
       const up = pc ? r.parent : r.path.replace(/\/[^/]+\/?$/, "") || "/";
       const join = (name) => `${r.path.replace(/[\\/]$/, "")}/${name}`;
-      dirs.replaceChildren(
+      put(dirs, 
         up && r.path !== "/" ? h("li", { class: "dir up", onclick: () => { folder.value = up; browse(up); } }, "‥ up") : null,
         ...r.entries.filter((e) => e.is_dir && !e.hidden && !e.name.startsWith(".")).slice(0, 200)
           .map((e) => h("li", { class: "dir", onclick: () => { const p = join(e.name); folder.value = p; browse(p); } }, `${e.name}/`)));

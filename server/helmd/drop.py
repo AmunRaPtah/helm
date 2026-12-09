@@ -121,9 +121,11 @@ def _link_or_copy(src: str, dst: str):
         shutil.copy2(src, dst)
 
 
-def send_to_phone(path: str, caption: str = "", copy: bool = True) -> dict:
+def send_to_phone(path: str, caption: str = "", copy: bool = True, sender: str = "box") -> dict:
     """Puts a box file or folder in the thread. With copy (the default) a snapshot goes
     into to-phone/ so the bubble keeps working if the original moves or changes."""
+    if sender not in SENDERS:
+        raise DropError(400, "from must be phone, box or pc")
     src = Path(path).expanduser()
     if not src.is_absolute():
         src = Path.cwd() / src
@@ -139,7 +141,7 @@ def send_to_phone(path: str, caption: str = "", copy: bool = True) -> dict:
         else:
             _link_or_copy(str(src), str(dest))
     with _locked():
-        return _decorate(_append({"from": "box", "kind": "file", "name": dest.name,
+        return _decorate(_append({"from": sender, "kind": "file", "name": dest.name,
                                   "path": str(dest), "size": _size(dest),
                                   "text": (caption or "").strip()[:MAX_NOTE]}))
 

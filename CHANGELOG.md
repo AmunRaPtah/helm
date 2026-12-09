@@ -10,6 +10,21 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.3.0 (2026-12-09)
+- New: **paste files and screenshots** with Ctrl+V. They go to Drop, to the open Files folder, or to the open chat as attachments, depending on the view. Text pastes as before. Pasted screenshots are named `pasted-<time>.png`.
+- New: Drop has **Send files** and **Send folder** buttons in its header. Folders sent to Drop now work (they used to fail with "not a file") and show as from PC.
+- New: sends in Drop appear under **Sending** with a progress bar and Cancel. A failed send stays under **Not sent** with Retry and Dismiss. Failed uploads in the transfers tray have Retry too.
+- New: loading skeletons, empty states with upload buttons, and error states with Try again in Drop and Files. A slow folder keeps the old list dimmed until the new one arrives.
+- Change: the drag hint is a card that says where dropped files will go.
+- Change: Drop thumbnails load as they scroll into view and are shrunk once, so opening a Drop full of photos is much faster (30.6 s to 3.1 s in testing).
+- Fix: stray "nullnullnull" text in the Files folder-upload card, and the same bug in the PC, Box and sidebar views.
+- Fix: the Files table drew a heavy black focus frame; the selected row now shows a lime bar.
+- Fix: in the light theme, toasts drew dark text on a dark pill.
+- Fix: the transfers tray covered the send button in chat and Drop.
+
+## helmd (2026-12-09)
+- `POST /drop/send` takes an optional `sender` (`box` by default, or `pc`), so folders the Windows app sends to Drop are labelled PC.
+
 ## iOS 1.7.0 (2026-12-09)
 - Fix: **choosing files to upload works again.** Tapping Files in Drop, in a chat's attach menu, in Files (box and PC) or in Upload to box often did nothing. Helm attached a SwiftUI file importer in six views, and with several alive at once in the tab bar SwiftUI silently stopped presenting them. Every one now opens the same native Files picker, presented directly. Picked files arrive as copies, so iCloud files are downloaded first and nothing depends on the picker's access window. Folders are still picked in place.
 - Fix: importing a .p12 certificate in Settings uses the same picker.

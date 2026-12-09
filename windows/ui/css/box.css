@@ -299,8 +299,6 @@
 .fx-del:hover { color: var(--red); }
 .fx-empty { text-align: center; color: var(--text3); padding: 48px 10px; }
 .fx-empty td { text-align: center; color: var(--text3); padding: 48px 10px; border: 0; }
-.fx-drop { position: absolute; inset: 8px; display: grid; place-content: center; justify-items: center; gap: 8px; border: 2px dashed var(--lime-a30); border-radius: var(--r-lg); background: color-mix(in srgb, var(--obsidian) 85%, transparent); color: var(--lime); font: 600 14px var(--sans); pointer-events: none; z-index: 3; }
-.fx-drop svg { width: 26px; height: 26px; }
 .fx-status { padding: 6px 22px; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 8px; min-height: 18px; }
 .fx-status .spinner { width: 12px; height: 12px; }
 

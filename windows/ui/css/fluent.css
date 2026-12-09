@@ -336,3 +336,89 @@ details.tb > summary, .act-fold { border-radius: var(--r-sm); }
 .dr-pv-glyph svg { width: 24px; height: 24px; stroke-width: 1.4; }
 .dr-pv-glyph small { font: 700 9.5px var(--sans); letter-spacing: 0.04em; color: var(--text3); }
 .dr-glyph.note { color: var(--text2); }
+
+/* ---------- 2.3 refinements: loading, empty, upload and drag states ---------- */
+/* skeletons share the box shimmer */
+.skel-line, .skel-box, .dr-glyph.skel {
+  display: block; background: linear-gradient(90deg, var(--raised) 0%, var(--raised-high) 50%, var(--raised) 100%);
+  background-size: 200% 100%; animation: bx-shimmer 1.4s linear infinite; border-radius: var(--r-sm);
+}
+.skel-line { height: 10px; margin: 4px 0; }
+.skel-line.sm { height: 8px; display: inline-block; }
+.skel-box { width: 18px; height: 16px; flex: none; }
+.dr-glyph.skel { border: 0; }
+.dr-skel { pointer-events: none; }
+.fx-skel td { border-bottom-color: transparent; }
+.fx-skel:hover td { background: none !important; }
+
+/* empty and error blocks (Files, Drop) */
+.empty-block { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 56px 20px; text-align: center; color: var(--text2); }
+.empty-block b, .dr-empty b { font: 600 15px var(--sans); color: var(--text); }
+.empty-block p { margin: 0; max-width: 400px; font-size: 13px; line-height: 1.5; }
+.empty-acts, .dr-empty-acts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; justify-content: center; }
+.empty-ic.bad { color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--raised)); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
+.fx-table tr.fx-empty:hover td { background: none; }
+.fx-table tr.fx-empty td { padding: 0; border: 0; }
+
+/* Files: the table and the Drop list show focus on the selected row, not a frame */
+.fx-table:focus-visible, .dr-list:focus-visible { outline: none; box-shadow: none; }
+.fx-table:focus-visible tbody tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--lime); }
+.dr-list:focus-visible .dr-row.sel { box-shadow: inset 0 0 0 1px var(--lime-a30); }
+.fx-table tbody tr.sel { box-shadow: none; }
+.fx-table td:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.fx-table td:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.fx-wrap tbody { transition: opacity var(--t) var(--ease); }
+.fx-wrap.loading tbody { opacity: 0.45; }
+.fx-head .btn { white-space: nowrap; }
+
+/* Drop outbox: sends in flight or failed, at the top of the list */
+.dr-out { cursor: default; }
+.dr-out.busy .dr-glyph { color: var(--lime); }
+.dr-out.failed { background: color-mix(in srgb, var(--red) 7%, transparent); }
+.dr-out.failed .dr-glyph { color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
+.dr-out .dr-rmeta .err { overflow: hidden; text-overflow: ellipsis; }
+.dr-ring { --p: 0; width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--lime) calc(var(--p) * 1%), var(--raised-top) 0);
+  -webkit-mask: radial-gradient(circle, transparent 5.5px, #000 6px); mask: radial-gradient(circle, transparent 5.5px, #000 6px); }
+.dr-obar { height: 3px; margin: 5px 0 4px; border-radius: 2px; background: var(--raised-top); overflow: hidden; }
+.dr-obar i { display: block; height: 100%; width: 100%; background: var(--lime); border-radius: inherit; transform-origin: left; transition: transform var(--t) linear; }
+.dr-obar.indet i { width: 35%; transform: none !important; animation: indet 1.2s var(--ease) infinite; }
+.dr-out-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.dr-out .icon-btn { width: 28px; height: 28px; flex: none; }
+.dr-out .icon-btn svg { width: 14px; height: 14px; }
+.dr-empty { gap: 6px; }
+.dr-empty p { line-height: 1.5; }
+.send-btn:disabled { opacity: 0.5; cursor: default; }
+
+/* drag-and-drop hint: a quiet dashed frame with one card in the middle */
+.drag-hint { inset: 8px; border: 2px dashed color-mix(in srgb, var(--lime) 70%, transparent); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--obsidian) 80%, transparent); animation: fade var(--t-fast) var(--ease); }
+.dh-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 30px; max-width: 70vw; border-radius: var(--r-lg);
+  background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3); color: var(--text); text-align: center; }
+.dh-card b { font: 600 16px var(--display); }
+.dh-sub { font: 12.5px var(--mono); color: var(--text2); overflow-wrap: anywhere; }
+.dh-ic { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: 50%; background: var(--lime-a15); color: var(--lime); }
+.dh-ic svg { width: 22px; height: 22px; stroke-width: 1.8; animation: dh-bob 1.2s var(--ease) infinite alternate; }
+@keyframes dh-bob { to { transform: translateY(-3px); } }
+
+/* transfers tray: icon glyphs, retry */
+.xfer-icon svg { width: 15px; height: 15px; stroke-width: 1.9; }
+.xfer.done .xfer-icon { background: var(--lime-a15); }
+.xfer-x { display: grid; place-items: center; }
+.xfer-x svg { width: 13px; height: 13px; }
+.xfer-x:hover { background: var(--line-soft); }
+.xfer-retry { flex: none; }
+.xfer.failed .xfer-meta { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--red); }
+.xfer:hover { background: var(--line-soft); }
+
+/* toasts follow the theme (light used to draw dark text on a dark pill) */
+.toast { background: var(--acrylic); backdrop-filter: blur(30px) saturate(1.4); color: var(--text); border-color: var(--line-strong); box-shadow: var(--shadow-3); }
+.toast.bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+.toast.good { border-color: var(--lime-a30); }
+
+@media (prefers-reduced-motion: reduce) {
+  .skel-line, .skel-box, .dr-glyph.skel, .dh-ic svg, .drag-hint { animation: none; }
+  .fx-wrap tbody, .dr-obar i { transition: none; }
+}
+
+/* keep the tray clear of the chat and Drop compose bars (and their send buttons) */
+body[data-view="chats"] .transfers, body[data-view="drop"] .transfers { bottom: calc(var(--stb-h) + 104px); }

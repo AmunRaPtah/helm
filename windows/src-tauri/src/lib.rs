@@ -258,7 +258,19 @@ async fn upload_file(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "upload".into());
-    let mut form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(body_stream), len).file_name(name));
+    post_file(c, target, reqwest::Body::wrap_stream(body_stream), len, name, fields).await
+}
+
+/// POST one multipart `file` part (a body of known length) plus form fields.
+async fn post_file(
+    c: &Conn,
+    target: &str,
+    body: reqwest::Body,
+    len: u64,
+    name: String,
+    fields: Vec<(String, String)>,
+) -> Result<Value, String> {
+    let mut form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::stream_with_length(body, len).file_name(name));
     for (k, v) in fields {
         form = form.text(k, v);
     }
@@ -288,6 +300,72 @@ async fn upload(
     let target = url(&c, &endpoint)?;
     let r = upload_file(&c, &target, std::path::Path::new(&local_path), fields.into_iter().collect(), transfer.clone().map(|id| (app, id))).await;
     cancelled_message(&state, transfer, r)
+}
+
+#[derive(Deserialize)]
+struct BytesMeta {
+    endpoint: String,
+    name: String,
+    #[serde(default)]
+    fields: HashMap<String, String>,
+    transfer: Option<String>,
+}
+
+/// Decode a %XX-escaped string (what encodeURIComponent produces).
+fn percent_decode(s: &str) -> Result<String, String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3).ok_or("bad escape")?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|_| "bad escape")?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|e| e.to_string())
+}
+
+/// Multipart upload of bytes the webview holds: a pasted screenshot, or a
+/// file pasted from Explorer (the webview gets its contents but not a path).
+/// The raw invoke body is the file; the `x-helm-meta` header carries
+/// URI-encoded JSON {endpoint, name, fields, transfer?}, since header values
+/// must be ASCII. Same progress and cancel behaviour as `upload`.
+#[tauri::command]
+async fn upload_bytes(request: tauri::ipc::Request<'_>, app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("upload_bytes expects a raw body".into());
+    };
+    let data = data.clone();
+    let meta = request
+        .headers()
+        .get("x-helm-meta")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("missing x-helm-meta")?;
+    let meta: BytesMeta = serde_json::from_str(&percent_decode(meta)?).map_err(|e| format!("bad x-helm-meta: {e}"))?;
+    let c = conn(&state).await?;
+    let target = url(&c, &meta.endpoint)?;
+    let len = data.len() as u64;
+    let tracker = meta.transfer.clone().map(|id| Progress::new(app, id, len));
+    let body_stream = futures_util::stream::try_unfold((data, 0usize, tracker), |(data, off, mut t)| async move {
+        if off >= data.len() {
+            if let Some(t) = t {
+                t.finish();
+            }
+            return Ok::<_, std::io::Error>(None);
+        }
+        let end = (off + 256 * 1024).min(data.len());
+        let chunk = data[off..end].to_vec();
+        if let Some(t) = t.as_mut() {
+            t.tick(chunk.len()).map_err(std::io::Error::other)?;
+        }
+        Ok(Some((chunk, (data, end, t))))
+    });
+    let r = post_file(&c, &target, reqwest::Body::wrap_stream(body_stream), len, meta.name, meta.fields.into_iter().collect()).await;
+    cancelled_message(&state, meta.transfer, r)
 }
 
 /// Files and (empty-or-not) subfolders under `root`, as `/`-joined paths
@@ -666,7 +744,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_folder, download, cancel_transfer, fetch_file, ws_open, ws_send, ws_close])
+        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_bytes, upload_folder, download, cancel_transfer, fetch_file, ws_open, ws_send, ws_close])
         .run(tauri::generate_context!())
         .expect("error while running Helm");
 }

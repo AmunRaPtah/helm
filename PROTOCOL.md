@@ -160,7 +160,7 @@ bounded (shell/tmux/transcript capped at ~20 KB).
 | GET | `/drop?after=0` | | `{dir, last_id, items:[{id, ts, from:"phone"\|"box"\|"pc", kind:"file"\|"note", name?, path?, size?, text, exists?, is_dir?}]}` the Drop thread; ids only grow, never reused |
 | POST | `/drop/upload` | multipart `file`, form `caption?`, `sender?` (`phone` default, `box`, `pc`: the Windows app sends `pc`) | the new item; stored in `/root/drop` (`HELM_DROP_DIR`), clash gets `-1` |
 | POST | `/drop/note` | `{text, sender?: "phone"\|"box"\|"pc"}` | the new item |
-| POST | `/drop/send` | `{path, caption?, in_place?}` | puts a box file/folder in the thread as `from:"box"`; snapshot (hardlink or copy) into `/root/drop/to-phone/` unless `in_place`. Download with `/box/fs/download` |
+| POST | `/drop/send` | `{path, caption?, in_place?, sender?}` | puts a box file/folder in the thread as `from:sender` (`box` default; the Windows app sends `pc` for folders it uploaded); snapshot (hardlink or copy) into `/root/drop/to-phone/` unless `in_place`. Download with `/box/fs/download` |
 | DELETE | `/drop/{id}?delete_file=0` | | `{ok}`; `delete_file=1` also trashes the file, but only if it lives under `/root/drop` |
 | POST | `/box/fs/move` | `{src, dst}` | `{path}`; 409 if `dst` exists |
 | POST | `/box/fs/delete` | `{path}` | `{trashed}`; moved to `~/.helm/trash`, purged after 7 days; `/`, `$HOME` and top-level dirs refused |

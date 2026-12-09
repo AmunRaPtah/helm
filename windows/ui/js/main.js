@@ -1,15 +1,15 @@
 // Helm for Windows: shell wiring. Lock screen + 30 min idle lock, the
 // navigation pane and status bar, views, theme, settings, global shortcuts and drag-and-drop.
-import { T, invoke, $, h, icon, app, on, emit, settings, views, openModals, stopTimers, every, toast } from "./core.js";
+import { T, invoke, $, h, icon, app, on, emit, settings, views, openModals, stopTimers, every, toast, tilde, pastedFiles } from "./core.js";
 import { store, refreshSessions, loadHarnesses } from "./sessions.js";
 import { mountSidebar, focusSearch, stepSession, newSession } from "./sidebar.js";
-import { currentChat, closeChat, interrupt, attachPaths, chooseModel, focusComposer } from "./chat.js";
+import { currentChat, closeChat, interrupt, attachPaths, attachFiles, chooseModel, focusComposer } from "./chat.js";
 import { mountPanel, setTab } from "./panel.js";
 import { openPalette, showShortcuts } from "./palette.js";
-import { sendFiles, startDropPolling, unreadCount } from "./drop.js";
+import { sendFiles, sendBlobs, startDropPolling, unreadCount } from "./drop.js";
 import "./box.js";
 import { pcDropHint, pcDrop, pcWatch, startPcWatch } from "./pc.js";
-import { uploadToFolder } from "./files.js";
+import { uploadToFolder, uploadBlobs, currentFolder } from "./files.js";
 import { provideCommands } from "./core.js";
 
 on("palette", () => openPalette());
@@ -250,9 +250,18 @@ let dragDepth = 0;
 T.webview.getCurrentWebview().onDragDropEvent((e) => {
   const p = e.payload;
   if (!app.unlocked) return;
-  const target = app.view === "drop" ? "Drop it to send to your phone" : app.view === "files" ? "Drop to upload here" : app.view === "pc" ? pcDropHint() : app.view === "chats" && currentChat() ? "Drop to attach to this message" : null;
   if (p.type === "enter" || p.type === "over") {
-    if (target) { document.body.classList.add("dragging"); $("drag-hint").textContent = target; }
+    // "over" fires continuously; build the hint once per drag.
+    if (!document.body.classList.contains("dragging")) {
+      const target = app.view === "drop" ? ["Drop to send to your phone", "Files and folders land in the Drop thread"]
+        : app.view === "files" ? ["Drop to upload here", tilde(currentFolder())]
+        : app.view === "pc" ? [pcDropHint(), ""]
+        : app.view === "chats" && currentChat() ? ["Drop to attach", "Files go with your next message"] : null;
+      if (target) {
+        $("drag-hint").replaceChildren(h("div", { class: "dh-card" }, h("span", { class: "dh-ic" }, icon("arrowup")), h("b", {}, target[0]), target[1] ? h("span", { class: "dh-sub" }, target[1]) : null));
+        document.body.classList.add("dragging");
+      }
+    }
     dragDepth = 1;
     return;
   }
@@ -264,6 +273,19 @@ T.webview.getCurrentWebview().onDragDropEvent((e) => {
   else if (app.view === "pc") pcDrop(p.paths);
   else if (app.view === "chats" && currentChat()) attachPaths(p.paths);
   else toast("Open a session, Files, PC or Drop to drop files", "bad");
+});
+
+// ---------- paste ----------
+// Files or a screenshot on the clipboard: Ctrl+V sends them to Drop, uploads
+// them into the Files folder, or attaches them in a chat. Text pastes as usual.
+document.addEventListener("paste", (e) => {
+  if (!app.unlocked || openModals.size) return;
+  const to = app.view === "drop" ? sendBlobs : app.view === "files" ? uploadBlobs : app.view === "chats" && currentChat() ? attachFiles : null;
+  if (!to) return;
+  const files = pastedFiles(e);
+  if (!files.length) return;
+  e.preventDefault();
+  to(files);
 });
 
 $("lock-pw").focus();

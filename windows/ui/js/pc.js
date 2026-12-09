@@ -9,7 +9,7 @@
 import {
   T, invoke, api, h, icon, enc, toast, fail, modal, ask, confirmBox, loop, app, cid, U,
   registerView, provideCommands, bytes, ago, runTransfer, isCancel, fileKind, KIND_ICON,
-  contextMenu, copyText, sortable,
+  contextMenu, copyText, sortable, put,
 } from "./core.js";
 import { newSession } from "./sidebar.js";
 
@@ -479,7 +479,7 @@ function renderJob(j) {
   const pct = j.total ? (j.done / j.total) * 100 : 0;
   const finished = j.result || j.fatal;
   j.el.className = `fx-job${j.fatal || j.errors.length ? " bad" : finished ? " ok" : ""}`;
-  j.el.replaceChildren(
+  put(j.el, 
     h("div", { class: "fx-job-head" },
       finished ? icon(j.fatal || j.errors.length ? "warn" : "check", "fx-job-ic") : h("span", { class: "spinner" }),
       h("span", { class: "fx-job-text" }, j.result ? U.folderSummary(j.result) : U.folderProgressText(j.name, j.done, j.total, j.errors.length)),

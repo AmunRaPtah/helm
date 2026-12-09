@@ -4,9 +4,9 @@
 // keyboard navigation.
 
 import {
-  T, invoke, $, U, api, enc, h, icon, ago, bytes, cid, tilde, app, settings,
+  T, invoke, U, api, enc, h, icon, ago, bytes, cid, tilde, app, settings,
   toast, fail, ask, confirmBox, runTransfer, isCancel, fileKind, KIND_ICON,
-  registerView, provideCommands, contextMenu, copyText,
+  registerView, provideCommands, contextMenu, copyText, uploadBytes, put,
 } from "./core.js";
 
 let ui = null;
@@ -55,12 +55,12 @@ function mount(el) {
   const path = h("input", { class: "mono fx-path", spellcheck: "false", "aria-label": "Folder path" });
   path.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); list(path.value.trim() || "/"); } });
   const tools = h("div", { class: "fx-tools" },
-    h("button", { class: "icon-btn", title: "Up one folder (Backspace)", onclick: () => list(parentOf(cwd)) }, icon("arrowup")),
+    h("button", { class: "icon-btn", title: "Up one folder (Backspace)", "aria-label": "Up one folder", onclick: () => list(parentOf(cwd)) }, icon("arrowup")),
     path,
-    h("button", { class: "icon-btn", title: "Refresh", onclick: () => list(cwd) }, icon("refresh")),
+    h("button", { class: "icon-btn", title: "Refresh", "aria-label": "Refresh", onclick: () => list(cwd) }, icon("refresh")),
     h("button", { class: "btn ghost small", onclick: mkdir }, icon("plus"), "New folder"),
     h("button", { class: "btn ghost small", onclick: pickFolder }, icon("folder"), "Upload folder"),
-    h("button", { class: "btn primary small", onclick: pickFiles }, icon("arrowup"), "Upload"));
+    h("button", { class: "btn primary small", title: "Upload files here (or drop or paste them)", onclick: pickFiles }, icon("arrowup"), "Upload files"));
   const crumbs = h("nav", { class: "fx-crumbs", "aria-label": "Path" });
   const jobs = h("div", { class: "fx-jobs" });
   const tbody = h("tbody");
@@ -69,24 +69,21 @@ function mount(el) {
     tbody);
   table.addEventListener("keydown", onKey);
   const status = h("div", { class: "fx-status small muted" });
-  const drop = h("div", { class: "fx-drop hidden" }, icon("arrowdown"), h("span", {}, "Drop to upload here"));
-  const wrap = h("div", { class: "fx-wrap" }, table, drop);
+  const wrap = h("div", { class: "fx-wrap" }, table);
   el.classList.add("fx-view");
   el.replaceChildren(
     h("header", { class: "view-head fx-head" }, h("h2", {}, "Files"), tools),
     crumbs, jobs, wrap, status);
-  ui = { el, path, crumbs, jobs, tbody, table, status, drop, wrap };
-
-  // Drag-drop: the webview delivers OS paths. Only act while Files is on screen.
-  try {
-    T.webview.getCurrentWebview().onDragDropEvent((e) => {
-      if (app.view !== "files" || !app.unlocked) return;
-      const t = e.payload.type;
-      if (t === "enter" || t === "over") ui.drop.classList.remove("hidden");
-      else ui.drop.classList.add("hidden");
-      // The upload itself is routed by main.js; acting here too uploaded every dropped file twice.
-    });
-  } catch { /* no drag-drop API: buttons still work */ }
+  ui = { el, path, crumbs, jobs, tbody, table, status, wrap };
+  // Drag-drop (hint and upload) and paste are routed by main.js.
+  skeleton();
+}
+function skeleton() {
+  ui.tbody.replaceChildren(...[62, 44, 70, 38, 56, 48, 66].map((w) => h("tr", { class: "fx-skel", "aria-hidden": "true" },
+    h("td", {}, h("div", { class: "fx-name" }, h("span", { class: "skel-box" }), h("span", { class: "skel-line", style: { width: `${w}%` } }))),
+    h("td", { class: "r" }, h("span", { class: "skel-line sm", style: { width: "44px" } })),
+    h("td", { class: "r" }, h("span", { class: "skel-line sm", style: { width: "56px" } })),
+    h("td", {}))));
 }
 
 // ---------- listing ----------
@@ -105,8 +102,10 @@ async function list(p, keepSel = false) {
   if (!ui) { pending = p; return; }
   const gen = ++listGen;
   ui.status.replaceChildren(h("span", { class: "spinner" }), " Loading…");
+  // A slow folder dims the old listing instead of leaving it looking current.
+  const dim = setTimeout(() => gen === listGen && ui.wrap.classList.add("loading"), 180);
   try {
-    const r = await api("GET", `/box/fs/list?path=${enc(p)}`);
+    const r = await api("GET", `/box/fs/list?path=${enc(p)}`).finally(() => { clearTimeout(dim); if (gen === listGen) ui.wrap.classList.remove("loading"); });
     if (gen !== listGen) return; // a newer navigation won
     const prevName = keepSel && entries[sel] ? entries[sel].name : null;
     const changedDir = r.path !== cwd;
@@ -125,14 +124,22 @@ async function list(p, keepSel = false) {
   } catch (e) {
     if (gen !== listGen) return;
     ui.status.replaceChildren(h("span", { class: "err" }, String(e && e.message ? e.message : e)));
-    if (lastListed === null) { ui.path.value = p; renderCrumbs(p); ui.tbody.replaceChildren(); }
+    if (lastListed === null) {
+      ui.path.value = p; renderCrumbs(p);
+      ui.tbody.replaceChildren(h("tr", { class: "fx-empty" }, h("td", { colspan: 4 }, h("div", { class: "empty-block" },
+        h("span", { class: "empty-ic bad" }, icon("warn")), h("b", {}, "Couldn't open this folder"), h("p", { class: "muted small" }, String(e && e.message ? e.message : e)),
+        h("div", { class: "empty-acts" }, h("button", { class: "btn", onclick: () => list(p) }, icon("refresh"), "Try again"), h("button", { class: "btn ghost", onclick: () => list("/root") }, "Go to home folder"))))));
+    }
     fail(e);
   }
 }
 
 function render() {
   if (!entries.length) {
-    ui.tbody.replaceChildren(h("tr", { class: "fx-empty" }, h("td", { colspan: 4 }, "This folder is empty. Drop files here to upload them.")));
+    ui.tbody.replaceChildren(h("tr", { class: "fx-empty" }, h("td", { colspan: 4 }, h("div", { class: "empty-block" },
+      h("span", { class: "empty-ic" }, icon("folder")), h("b", {}, "This folder is empty"),
+      h("p", { class: "muted small" }, "Drop files or folders here, paste with Ctrl+V, or pick them."),
+      h("div", { class: "empty-acts" }, h("button", { class: "btn primary", onclick: pickFiles }, icon("arrowup"), "Upload files"), h("button", { class: "btn", onclick: pickFolder }, icon("folder"), "Upload folder"))))));
     return;
   }
   ui.tbody.replaceChildren(...entries.map((e, i) => {
@@ -244,23 +251,28 @@ export async function uploadToFolder(paths) {
   const dir = cwd;
   for (const p of paths || []) {
     const name = nameOf(p);
-    try { await runTransfer("up", name, "upload", { endpoint: "/box/upload", localPath: p, fields: { dir } }); }
-    catch (e) {
-      // A dropped folder: upload it recursively instead of failing.
-      if (/: not a file$/.test(String(e))) { dismissFailedTransfer(name); await uploadFolder(p, dir); }
-      else if (!isCancel(e)) fail(e);
-    }
+    if (await uploadOne(name, dir, (tid) => invoke("upload", { endpoint: "/box/upload", localPath: p, fields: { dir }, transfer: tid })) === "folder") await uploadFolder(p, dir);
   }
-  if (app.view === "files" && cwd === dir) list(dir, true);
 }
 
-// core owns the transfer list; dismiss the stale "failed" card via its own X.
-function dismissFailedTransfer(name) {
-  const box = $("transfers");
-  if (!box) return;
-  for (const x of box.querySelectorAll(".xfer.failed")) {
-    const n = x.querySelector(".xfer-name");
-    if (n && n.textContent === name) { const b = x.querySelector(".xfer-x"); if (b) b.click(); return; }
+/** Pasted files (contents, no path) into the folder on screen. */
+export async function uploadBlobs(files) {
+  const dir = cwd;
+  for (const f of files || []) await uploadOne(f.name, dir, (tid) => uploadBytes(f, "/box/upload", { dir }, tid));
+}
+
+// One file: a tray card with Retry on failure; the listing refreshes when it lands.
+async function uploadOne(name, dir, run) {
+  const notFile = (e) => /: not a file$/.test(String(e));
+  const again = () => uploadOne(name, dir, run);
+  try {
+    await runTransfer("up", name, run, null, null, { retry: again, silent: notFile });
+    if (app.view === "files" && cwd === dir) list(dir, true);
+    return "ok";
+  } catch (e) {
+    // A dropped folder: the caller uploads it recursively. Other failures
+    // stay in the tray with Retry, so no toast on top.
+    return notFile(e) ? "folder" : "failed";
   }
 }
 
@@ -280,7 +292,7 @@ function renderJob(j) {
   const pct = j.total ? (j.done / j.total) * 100 : 0;
   const finished = j.result || j.fatal;
   j.el.className = `fx-job${j.fatal || j.errors.length ? " bad" : finished ? " ok" : ""}`;
-  j.el.replaceChildren(
+  put(j.el, 
     h("div", { class: "fx-job-head" },
       finished ? icon(j.fatal || j.errors.length ? "warn" : "check", "fx-job-ic") : h("span", { class: "spinner" }),
       h("span", { class: "fx-job-text" }, j.result ? U.folderSummary(j.result) : U.folderProgressText(j.name, j.done, j.total, j.errors.length)),
@@ -307,6 +319,8 @@ async function uploadFolder(localDir, remoteDir) {
 }
 
 // ---------- public ----------
+/** The box folder Files is showing (or will show). */
+export const currentFolder = () => cwd;
 /** Navigate Files to a box folder (call after helmShowView("files")). */
 export function openFolder(path) {
   if (!path) return;
@@ -322,10 +336,13 @@ registerView("files", {
     list(p, true);
     setTimeout(() => ui && document.activeElement === document.body && ui.table.focus(), 30);
   },
-  hide() { if (ui) ui.drop.classList.add("hidden"); },
+  hide() {},
 });
 
-provideCommands(() => [{
+provideCommands(() => [
+  { group: "Files", title: "Files: upload files…", run: () => { window.helmShowView("files"); pickFiles(); } },
+  { group: "Files", title: "Files: upload a folder…", run: () => { window.helmShowView("files"); pickFolder(); } },
+  {
   group: "Files", title: "Files: Go to folder…",
   hint: tilde(cwd),
   run: async () => {

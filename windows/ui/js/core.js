@@ -26,6 +26,9 @@ export const hstyle = (id) => HARNESS[(id || "").toLowerCase()] || ["#8A93A0", i
 export const isPcSession = (s) => !!s && (s.host === "pc" || s.harness === "pc" || !!(s.meta && s.meta.host === "pc"));
 export const isWinPath = (p) => /^[A-Za-z]:([\\/]|$)/.test(p || "");
 
+/** replaceChildren that skips null/false kids (the DOM call prints them as "null"). */
+export function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false)); return el; }
+
 export function h(tag, attrs = {}, ...kids) {
   const e = tag === "svg" || tag === "path" ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -276,15 +279,18 @@ function renderTransfer(t) {
     ? [t.total ? `${bytes(t.done)} of ${bytes(t.total)}` : bytes(t.done), r ? `${bytes(r)}/s` : null, eta != null ? (eta >= 60 ? `${Math.ceil(eta / 60)} min left` : `${eta}s left`) : null].filter(Boolean).join(" · ")
     : t.state === "done" ? `Done · ${bytes(t.total || t.done)}` : t.state === "cancelled" ? "Cancelled" : t.error;
   t.el.className = `xfer ${t.state}`;
-  t.el.replaceChildren(
-    h("span", { class: "xfer-icon" }, t.kind === "down" ? "↓" : "↑"),
+  put(t.el, 
+    h("span", { class: "xfer-icon" }, icon(t.state === "failed" ? "warn" : t.state === "done" ? "check" : t.kind === "down" ? "arrowdown" : "arrowup")),
     h("div", { class: "xfer-main" },
       h("div", { class: "xfer-name", title: t.name }, t.name),
       h("div", { class: "xfer-bar" + (t.state === "active" && !t.total ? " indet" : "") }, h("i", { style: { transform: `scaleX(${(t.state === "done" ? 100 : transferPct(t)) / 100})` } })),
       h("div", { class: "xfer-meta" }, status)),
+    t.state === "failed" && t.retry
+      ? h("button", { class: "btn ghost small xfer-retry", title: "Try again", onclick: () => { dropTransfer(t); try { const r = t.retry(); if (r && r.catch) r.catch(() => {}); } catch { /* the retry reports its own error */ } } }, icon("refresh"), "Retry")
+      : null,
     t.state === "active"
-      ? h("button", { class: "xfer-x", title: "Cancel", onclick: () => invoke("cancel_transfer", { id: t.id }).catch(fail) }, "×")
-      : h("button", { class: "xfer-x", title: "Dismiss", onclick: () => dropTransfer(t) }, "×"));
+      ? h("button", { class: "xfer-x", title: "Cancel", "aria-label": `Cancel ${t.name}`, onclick: () => invoke("cancel_transfer", { id: t.id }).catch(fail) }, icon("x"))
+      : h("button", { class: "xfer-x", title: "Dismiss", "aria-label": "Dismiss", onclick: () => dropTransfer(t) }, icon("x")));
   $("transfers").classList.toggle("hidden", !transfers.size);
   emitTransfers();
 }
@@ -295,24 +301,65 @@ function emitTransfers() {
   const total = act.reduce((a, x) => a + (x.total || 0), 0), done = act.reduce((a, x) => a + (x.done || 0), 0);
   emit("transfers", { active: act.length, all: transfers.size, pct: total ? Math.min(100, (done / total) * 100) : null });
 }
-export async function runTransfer(kind, name, cmd, args, onProgress) {
-  const t = { id: cid(), kind, name, done: 0, total: 0, started: Date.now(), state: "active", error: "", onProgress, el: h("div") };
+/**
+ * Run one upload/download with a card in the transfers tray. cmd is a Tauri
+ * command name (invoked with args plus the transfer id) or a function
+ * (transferId) => Promise. opts.retry, when given, puts a Retry button on the
+ * card if the transfer fails; opts.silent(error) true drops the card at once
+ * (an expected failure the caller handles, like a folder given to upload).
+ */
+export async function runTransfer(kind, name, cmd, args, onProgress, opts = {}) {
+  const t = { id: cid(), kind, name, done: 0, total: 0, started: Date.now(), state: "active", error: "", onProgress, retry: opts.retry || null, el: h("div") };
   transfers.set(t.id, t);
   $("transfers").append(t.el);
   renderTransfer(t);
   if (onProgress) onProgress(t);
   try {
-    const r = await invoke(cmd, { ...args, transfer: t.id });
+    const r = typeof cmd === "function" ? await cmd(t.id) : await invoke(cmd, { ...args, transfer: t.id });
     t.state = "done";
     return r;
   } catch (e) {
     t.state = isCancel(e) ? "cancelled" : "failed";
     t.error = String(e);
+    if (opts.silent && opts.silent(e)) t.silent = true;
     throw e;
   } finally {
-    renderTransfer(t);
-    setTimeout(() => transfers.get(t.id) === t && dropTransfer(t), t.state === "done" ? 3000 : t.state === "cancelled" ? 2500 : 15000);
+    if (t.silent) dropTransfer(t);
+    else {
+      renderTransfer(t);
+      // A failure with Retry stays until dismissed; others clear themselves.
+      if (!(t.state === "failed" && t.retry)) setTimeout(() => transfers.get(t.id) === t && dropTransfer(t), t.state === "done" ? 3000 : t.state === "cancelled" ? 2500 : 15000);
+    }
   }
+}
+
+// ---------- pasted files ----------
+// A pasted screenshot or a file copied in Explorer reaches the webview as a
+// File with contents but no path, so it goes up as bytes (upload_bytes)
+// instead of through the path-based upload command.
+export const PASTE_MAX = 200 * 1024 * 1024;
+/** Files on a paste event's clipboard (empty when it holds only text). */
+export function pastedFiles(e) {
+  const dt = e && e.clipboardData;
+  if (!dt) return [];
+  let files = [...(dt.files || [])];
+  if (!files.length) files = [...(dt.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return files.map((f, i) => {
+    // Screenshots arrive as "image.png"; give them a name that won't clash.
+    if (f.name && !/^image\.(png|jpe?g|gif|bmp|webp)$/i.test(f.name)) return f;
+    const ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/[^a-z0-9]/gi, "");
+    return new File([f], `pasted-${stamp}${files.length > 1 ? `-${i + 1}` : ""}.${ext}`, { type: f.type });
+  });
+}
+/** Upload a File's bytes to a multipart endpoint (the Rust upload_bytes). */
+export async function uploadBytes(file, endpoint, fields, transfer) {
+  if (file.size > PASTE_MAX) throw `${file.name} is ${bytes(file.size)}; paste is limited to ${bytes(PASTE_MAX)}. Drag it in or use the file picker instead.`;
+  let buf;
+  try { buf = new Uint8Array(await file.arrayBuffer()); } catch { throw `${file.name}: can't read it from the clipboard (folders can't be pasted; drag them in instead)`; }
+  const meta = encodeURIComponent(JSON.stringify({ endpoint, name: file.name, fields: fields || {}, transfer: transfer || null }));
+  return invoke("upload_bytes", buf, { headers: { "x-helm-meta": meta } });
 }
 
 // ---------- file kinds ----------

@@ -3,7 +3,7 @@
 // Send files (picker or drag onto the thread) and notes; items helm-send
 // puts in arrive as from:"box". This app sends as sender "pc" (2.1); phone
 // and box items are "theirs". Unread = their items newer than dropSeen.
-import { api, h, icon, T, toast, fail, on, emit, settings, app, ago, bytes, enc, loop, registerView, provideCommands, runTransfer, isCancel, fileKind, KIND_ICON, imageMime, imageURL, confirmBox, modal, contextMenu, copyText } from "./core.js";
+import { api, invoke, h, icon, T, toast, fail, on, emit, settings, app, ago, bytes, enc, cid, loop, registerView, provideCommands, runTransfer, transferPct, isCancel, fileKind, KIND_ICON, imageMime, imageURL, confirmBox, modal, contextMenu, copyText, uploadBytes } from "./core.js";
 
 const kindIc = (name) => icon(KIND_ICON[fileKind(name, false)] || "file");
 const extOf = (name) => { const m = /\.([a-z0-9]{1,5})$/i.exec(name || ""); return m ? m[1].toUpperCase() : ""; };
@@ -49,13 +49,42 @@ on("lock", () => { if (st.stop) { st.stop(); st.stop = null; } });
 const thumbs = new Map(); // id -> Promise<dataURL|null>, so re-renders don't refetch
 const isImg = (it) => it.kind !== "note" && !it.is_dir && imageMime(it.name) && it.exists !== false && (it.size || 0) < 6 * 1024 * 1024;
 const thumbOf = (it) => { if (!thumbs.has(it.id)) thumbs.set(it.id, imageURL(it.path, it.name).catch(() => null)); return thumbs.get(it.id); };
+// Row thumbnails load as rows scroll into view: each one is a whole image
+// fetched over helmd, and fetching every image in a long thread at once
+// stalled the view for seconds.
+// The row tile is 34px, so the image is scaled down once (a phone photo is
+// 12 MP) and the small copy is what every re-render draws.
+const smalls = new Map(); // id -> Promise<dataURL|null>
+async function shrink(url, px = 96) {
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = px / Math.min(img.naturalWidth, img.naturalHeight);
+    if (!(k < 1)) return url; // small already, or an SVG with no intrinsic size
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/webp", 0.85);
+  } catch { return url; }
+}
+const smallOf = (it) => { if (!smalls.has(it.id)) smalls.set(it.id, thumbOf(it).then((u) => (u ? shrink(u) : null))); return smalls.get(it.id); };
+let thumbIO = null;
+function lazyThumb(glyph, it) {
+  const load = () => smallOf(it).then((u) => { if (u) { glyph.replaceChildren(h("img", { src: u, alt: "" })); glyph.classList.add("img"); } });
+  if (smalls.has(it.id) || !ui || !("IntersectionObserver" in window)) { load(); return; }
+  if (!thumbIO) thumbIO = new IntersectionObserver((ents) => ents.forEach((e) => { if (e.isIntersecting) { thumbIO.unobserve(e.target); e.target.helmLoad(); } }), { root: ui.list, rootMargin: "240px 0px" });
+  glyph.helmLoad = load;
+  thumbIO.observe(glyph);
+}
 const titleOf = (it) => (it.kind === "note" ? (it.text || "").split("\n")[0].trim() || "Note" : it.name);
 const dayLabel = (ts) => { const d = new Date(ts * 1000), t = new Date(); const y = new Date(t); y.setDate(t.getDate() - 1);
   return d.toDateString() === t.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === t.getFullYear() ? undefined : "numeric" }); };
 const kindText = (it) => (it.kind === "note" ? "Note" : it.exists === false ? "Deleted on the box" : it.is_dir ? "Folder" : bytes(it.size || 0));
 
 function mount(el) {
-  const note = h("textarea", { class: "dr-note", rows: 1, placeholder: "Write a note, or drop files onto the window…", spellcheck: "true", "aria-label": "Note" });
+  const note = h("textarea", { class: "dr-note", rows: 1, placeholder: "Write a note, or paste or drop files…", spellcheck: "true", "aria-label": "Note" });
   const sendBtn = h("button", { class: "send-btn", title: "Send note (Enter)", "aria-label": "Send note", onclick: () => sendNote() }, icon("send"));
   note.addEventListener("input", () => { note.style.height = "auto"; note.style.height = `${Math.min(note.scrollHeight, 160)}px`; });
   note.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendNote(); } });
@@ -67,8 +96,10 @@ function mount(el) {
     head: h("header", { class: "view-head" },
       h("div", { class: "vh-title" }, h("h2", {}, "Drop")),
       h("div", { class: "vh-right" },
-        h("button", { class: "btn", onclick: pickFiles }, icon("arrowup"), "Send files"),
-        h("button", { class: "btn ghost", title: "Reload the thread", onclick: () => reload() }, icon("refresh"), "Refresh"))),
+        h("button", { class: "btn ghost", title: "Reload the thread", "aria-label": "Refresh", onclick: () => reload() }, icon("refresh")),
+        h("button", { class: "btn", title: "Send a whole folder", onclick: pickFolder }, icon("folder"), "Send folder"),
+        h("button", { class: "btn primary", title: "Pick files to send", onclick: pickFiles }, icon("arrowup"), "Send files"))),
+    sendBtn,
   };
   ui.head.querySelector(".vh-title").append(ui.count);
   ui.list.addEventListener("keydown", (e) => {
@@ -84,7 +115,7 @@ function mount(el) {
     h("footer", { class: "dr-compose" },
       h("div", { class: "composer" }, h("div", { class: "comp-row" },
         h("button", { class: "icon-btn", title: "Send files", "aria-label": "Send files", onclick: pickFiles }, icon("attach")), note, sendBtn)),
-      h("div", { class: "kbd-hint small muted" }, "Enter sends, Shift+Enter adds a line. Files you send reach your phone and the box."))));
+      h("div", { class: "kbd-hint small muted" }, "Enter sends · Shift+Enter adds a line · Ctrl+V pastes files and screenshots. Anything you send reaches your phone."))));
 }
 
 const sorted = () => st.items.slice().sort((a, b) => b.id - a.id);
@@ -100,23 +131,30 @@ function render(fresh = false) {
   if (!ui) return;
   ui.count.textContent = st.loaded && st.items.length ? `${st.items.length} item${st.items.length === 1 ? "" : "s"}` : "";
   if (!st.loaded) {
-    ui.list.replaceChildren(st.err ? h("div", { class: "dr-empty err" }, st.err) : h("div", { class: "dr-empty muted" }, h("span", { class: "spinner" }), " Loading…"));
+    ui.list.replaceChildren(...(st.err
+      ? [h("div", { class: "dr-empty" }, h("span", { class: "empty-ic bad" }, icon("warn")), h("b", {}, "Couldn't load Drop"), h("p", { class: "muted small" }, st.err),
+        h("button", { class: "btn", onclick: () => reload() }, icon("refresh"), "Try again"))]
+      : [h("div", { class: "dr-day" }, h("span", { class: "skel-line", style: { width: "64px" } })), ...[0, 1, 2, 3, 4, 5].map((i) => h("div", { class: "dr-row dr-skel", "aria-hidden": "true" },
+        h("span", { class: "dr-glyph skel" }), h("div", { class: "dr-rtext" }, h("span", { class: "skel-line", style: { width: `${[70, 52, 84, 60, 76, 46][i]}%` } }), h("span", { class: "skel-line sm", style: { width: "34%" } }))))]));
     ui.detail.replaceChildren();
     return;
   }
-  if (!st.items.length) {
+  if (!st.items.length && !outbox.length) {
     ui.list.replaceChildren(h("div", { class: "dr-empty" }, h("span", { class: "empty-ic" }, icon("inbox")), h("b", {}, "Nothing here yet"),
-      h("p", { class: "muted small" }, "Send a file or a note and it shows up on your phone. On the box, helm-send FILE puts files here.")));
+      h("p", { class: "muted small" }, "Send a file or a note and it shows up on your phone. Drop files onto the window or paste them with Ctrl+V. On the box, helm-send FILE puts files here."),
+      h("div", { class: "dr-empty-acts" }, h("button", { class: "btn primary", onclick: pickFiles }, icon("arrowup"), "Send files"), h("button", { class: "btn", onclick: pickFolder }, icon("folder"), "Send folder"))));
     st.sel = null;
     renderDetail();
     return;
   }
   const items = sorted();
   // Follow new arrivals only when the newest item was the one selected.
-  if (!items.some((x) => x.id === st.sel) || (fresh && st.sel === st.top)) st.sel = items[0].id;
-  st.top = items[0].id;
+  if (items.length && (!items.some((x) => x.id === st.sel) || (fresh && st.sel === st.top))) st.sel = items[0].id;
+  st.top = items.length ? items[0].id : null;
+  if (thumbIO) thumbIO.disconnect(); // the old rows are about to go
   let lastDay = "";
   const rows = [];
+  if (outbox.length) rows.push(h("div", { class: "dr-day", role: "presentation" }, outbox.some((o) => o.state === "busy") ? "Sending" : "Not sent"), ...outbox.map(outRow));
   for (const it of items) {
     const day = dayLabel(it.ts);
     if (day !== lastDay) { rows.push(h("div", { class: "dr-day", role: "presentation" }, day)); lastDay = day; }
@@ -133,7 +171,7 @@ function row(it) {
   const mine = it.from === "pc";
   const who = WHO[it.from] || it.from || "Phone";
   const glyph = h("span", { class: `dr-glyph${it.kind === "note" ? " note" : ""}` }, it.kind === "note" ? icon("chat") : it.is_dir ? icon("folder") : kindIc(it.name));
-  if (isImg(it)) thumbOf(it).then((u) => { if (u) glyph.replaceChildren(h("img", { src: u, alt: "" })), glyph.classList.add("img"); });
+  if (isImg(it)) lazyThumb(glyph, it);
   const r = h("div", { class: `dr-row from-${it.from}${it.exists === false ? " gone" : ""}${it.id === st.sel ? " sel" : ""}`, role: "option", "aria-selected": String(it.id === st.sel), "data-id": String(it.id),
     onclick: () => { select(it.id); ui.list.focus({ preventScroll: true }); } },
   glyph,
@@ -205,26 +243,146 @@ const sig = (it) => `${it.exists}|${it.size}|${it.text || ""}`;
 
 async function sendNote() {
   const text = ui.note.value.trim();
-  if (!text) return;
+  if (!text || ui.sendBtn.disabled) return;
   ui.note.value = ""; ui.note.style.height = "auto";
+  ui.sendBtn.disabled = true;
   try { await api("POST", "/drop/note", { text, sender: "pc" }); await poll(); render(true); } catch (e) { ui.note.value = text; fail(e); }
+  ui.sendBtn.disabled = false;
 }
 async function pickFiles() {
   const picked = await T.dialog.open({ multiple: true, directory: false, title: "Send to Drop" });
   if (picked) sendFiles(Array.isArray(picked) ? picked : [picked]);
 }
-export async function sendFiles(paths) {
-  const caption = ui && ui.note.value.trim();
-  let n = 0;
-  for (const p of paths) {
-    const name = p.split(/[\\/]/).pop();
-    try {
-      await runTransfer("up", name, "upload", { endpoint: "/drop/upload", localPath: p, fields: caption && n === 0 ? { caption, sender: "pc" } : { sender: "pc" } });
-      n++;
-    } catch (e) { if (!isCancel(e)) fail(e); }
+async function pickFolder() {
+  const picked = await T.dialog.open({ directory: true, multiple: false, title: "Send a folder to Drop" });
+  if (picked) sendFiles([Array.isArray(picked) ? picked[0] : picked]);
+}
+
+const isNotFile = (e) => /: not a file$/.test(String(e));
+// Failures stay in the outbox with Retry, so the tray doesn't repeat them.
+const QUIET = { silent: () => true };
+
+// ---------- outbox ----------
+// Every send shows as a row under "Sending" at the top of the list, with its
+// progress, until helmd has it; a failed one stays there with Retry. The
+// caption in the compose box goes with the first file of a batch.
+const outbox = []; // {key, name, folder, state: "busy"|"failed", pct, done, total, error, tid, start(onProgress), el}
+function takeCaption() {
+  const caption = ui ? ui.note.value.trim() : "";
+  if (caption) { ui.note.value = ""; ui.note.style.height = "auto"; }
+  return caption;
+}
+function outRow(o) {
+  const busy = o.state === "busy";
+  const pct = Math.round(o.pct || 0);
+  o.el = h("div", { class: `dr-row dr-out ${o.state}`, "data-key": o.key },
+    h("span", { class: "dr-glyph" }, busy ? h("span", { class: "dr-ring", style: { "--p": `${pct}` } }) : icon("warn")),
+    h("div", { class: "dr-rtext" },
+      h("div", { class: "dr-rtitle", title: o.name }, o.name),
+      busy ? h("div", { class: `dr-obar${o.total || o.pct ? "" : " indet"}` }, h("i", { style: { transform: `scaleX(${pct / 100})` } })) : null,
+      h("div", { class: "dr-rmeta" }, h("span", { class: busy ? "" : "err", title: o.error || "" }, busy ? outStatus(o) : o.error || "Failed"))),
+    busy
+      ? h("button", { class: "icon-btn", title: "Cancel", "aria-label": `Cancel ${o.name}`, disabled: o.folder || !o.tid, onclick: () => invoke("cancel_transfer", { id: o.tid }).catch(fail) }, icon("x"))
+      : h("div", { class: "dr-out-acts" },
+        h("button", { class: "btn small", onclick: () => runOut(o) }, icon("refresh"), "Retry"),
+        h("button", { class: "icon-btn", title: "Dismiss", "aria-label": `Dismiss ${o.name}`, onclick: () => { dropOut(o); render(); } }, icon("x"))));
+  return o.el;
+}
+const outStatus = (o) => (o.folder
+  ? (o.total ? `${o.done} of ${o.total} files` : "Preparing folder…")
+  : o.total ? `${bytes(o.done)} of ${bytes(o.total)}` : "Starting…");
+function paintOut(o) {
+  if (!o.el || !o.el.isConnected) return;
+  const i = o.el.querySelector(".dr-obar i"), ring = o.el.querySelector(".dr-ring"), meta = o.el.querySelector(".dr-rmeta span");
+  const pct = Math.round(o.pct || 0);
+  if (i) { i.style.transform = `scaleX(${pct / 100})`; i.parentElement.classList.toggle("indet", !o.total && !o.pct); }
+  if (ring) ring.style.setProperty("--p", `${pct}`);
+  if (meta) meta.textContent = outStatus(o);
+  const x = o.el.querySelector(".icon-btn");
+  if (x && !o.folder) x.disabled = !o.tid;
+}
+function dropOut(o) { const i = outbox.indexOf(o); if (i >= 0) outbox.splice(i, 1); }
+async function runOut(o) {
+  if (!outbox.includes(o)) outbox.push(o);
+  Object.assign(o, { state: "busy", pct: 0, done: 0, total: 0, error: "", tid: null });
+  render();
+  try {
+    await o.start((t) => { o.tid = t.id; o.done = t.done; o.total = t.total; o.pct = transferPct(t); paintOut(o); }, o);
+    dropOut(o);
+    return true;
+  } catch (e) {
+    if (isCancel(e)) dropOut(o);
+    else { o.state = "failed"; o.error = String(e && e.message ? e.message : e); }
+    return false;
+  } finally {
+    await poll().catch(() => {});
+    render(true);
   }
-  if (n && caption) ui.note.value = "";
-  if (n) { toast(`Sent ${n} file${n > 1 ? "s" : ""} to Drop`, "good"); await poll(); render(true); }
+}
+function queue(name, start, folder = false) {
+  return runOut({ key: cid(), name, folder, start });
+}
+
+/** Send local paths (files or folders) to Drop. */
+export async function sendFiles(paths) {
+  const caption = takeCaption();
+  let n = 0, first = true;
+  for (const p of paths) {
+    const name = p.split(/[\\/]/).filter(Boolean).pop() || p;
+    const fields = caption && first ? { caption, sender: "pc" } : { sender: "pc" };
+    const capFolder = caption && first ? caption : "";
+    first = false;
+    let isDir = false;
+    const ok = await queue(name, async (onProgress, o) => {
+      try {
+        return await runTransfer("up", name, "upload", { endpoint: "/drop/upload", localPath: p, fields }, onProgress, QUIET);
+      } catch (e) {
+        if (!isNotFile(e)) throw e;
+        isDir = true;
+        return null;
+      }
+    });
+    if (isDir) { if (await sendFolder(p, capFolder)) n++; } else if (ok) n++;
+  }
+  if (n) toast(`Sent ${n} item${n > 1 ? "s" : ""} to Drop`, "good");
+  else restoreCaption(caption);
+}
+function restoreCaption(caption) { if (caption && ui && !ui.note.value) ui.note.value = caption; }
+
+// A folder goes up into the Drop folder on the box (upload_folder, which
+// makes the name unique), then /drop/send puts it in the thread as from "pc".
+const folderJobs = new Map();
+T.event.listen("folder-upload", (e) => {
+  const o = folderJobs.get(e.payload.job);
+  if (!o) return;
+  o.done = e.payload.done; o.total = e.payload.total; o.pct = o.total ? (o.done / o.total) * 100 : 0;
+  paintOut(o);
+});
+function sendFolder(localDir, caption) {
+  const name = localDir.split(/[\\/]/).filter(Boolean).pop() || localDir;
+  return queue(name, async (_onProgress, o) => {
+    const job = cid();
+    folderJobs.set(job, o);
+    try {
+      const r = await invoke("upload_folder", { job, localDir, remoteDir: st.dir || "/root/drop" });
+      if (r.failed && r.failed.length) {
+        throw `${r.failed.length} of ${r.total} files failed (${r.failed[0].rel}: ${r.failed[0].error}); the rest are in ${r.path}`;
+      }
+      return await api("POST", "/drop/send", { path: r.path, caption, sender: "pc" });
+    } finally { folderJobs.delete(job); }
+  }, true);
+}
+
+/** Pasted files (no paths): upload their bytes. */
+export async function sendBlobs(files) {
+  const caption = takeCaption();
+  let n = 0;
+  for (const [i, f] of files.entries()) {
+    const fields = caption && i === 0 ? { caption, sender: "pc" } : { sender: "pc" };
+    if (await queue(f.name, (onProgress) => runTransfer("up", f.name, (tid) => uploadBytes(f, "/drop/upload", fields, tid), null, onProgress, QUIET))) n++;
+  }
+  if (n) toast(`Sent ${n} pasted file${n > 1 ? "s" : ""} to Drop`, "good");
+  else restoreCaption(caption);
 }
 async function download(it) {
   const dest = await T.dialog.save({ defaultPath: it.name, title: "Save as" });
@@ -265,4 +423,5 @@ registerView("drop", {
 provideCommands(() => [
   { group: "Drop", title: "Drop: open thread", hint: "Ctrl+4", run: () => window.helmShowView("drop") },
   { group: "Drop", title: "Drop: send files…", run: () => { window.helmShowView("drop"); pickFiles(); } },
+  { group: "Drop", title: "Drop: send a folder…", run: () => { window.helmShowView("drop"); pickFolder(); } },
 ]);

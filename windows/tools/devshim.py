@@ -11,7 +11,9 @@ held in memory; it is never written to disk or sent to the browser.
 
 Binds 127.0.0.1 only. Any password unlocks (there is no seal here). File
 pickers return $HELM_SHIM_PICK (a ':'-separated list of local paths) or null;
-save dialogs write under /tmp/helm-shim-downloads/.
+save dialogs write under /tmp/helm-shim-downloads/. For drag-drop tests,
+window.__helmShimDrag(type, paths) fires the webview drag-drop listeners
+("enter" | "over" | "leave" | "drop").
 """
 import argparse
 import asyncio
@@ -32,8 +34,14 @@ SHIM_JS = r"""
   let evq = [];
   const es = new WebSocket(`ws://${location.host}/__events`);
   es.onmessage = (m) => { const { event, payload } = JSON.parse(m.data); (listeners.get(event) || []).forEach((f) => f({ event, payload })); };
-  async function invoke(cmd, args = {}) {
-    const r = await fetch("/__invoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) });
+  const dragFns = [];
+  window.__helmShimDrag = (type, paths = []) => dragFns.forEach((f) => f({ payload: { type, paths, position: { x: 0, y: 0 } } }));
+  async function invoke(cmd, args = {}, opts = {}) {
+    // Raw bodies (Uint8Array/ArrayBuffer) go as-is with their headers, like Tauri's ipc protocol.
+    const raw = args instanceof ArrayBuffer || ArrayBuffer.isView(args);
+    const r = raw
+      ? await fetch("/__invoke_raw", { method: "POST", headers: { ...(opts.headers || {}), "x-shim-cmd": cmd, "content-type": "application/octet-stream" }, body: args })
+      : await fetch("/__invoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, args }) });
     const j = await r.json();
     if (!j.ok) throw j.error;
     return j.value;
@@ -43,7 +51,7 @@ SHIM_JS = r"""
     event: { listen: async (name, fn) => { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); return () => listeners.set(name, listeners.get(name).filter((x) => x !== fn)); } },
     app: { getVersion: () => invoke("__version") },
     dialog: { open: (o) => invoke("__pick", o || {}), save: (o) => invoke("__save", o || {}) },
-    webview: { getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) },
+    webview: { getCurrentWebview: () => ({ onDragDropEvent: async (fn) => { dragFns.push(fn); return () => dragFns.splice(dragFns.indexOf(fn), 1); } }) },
   };
   window.__HELM_SHIM__ = true;
 })();
@@ -114,7 +122,12 @@ class Shim:
             if r.status >= 400:
                 return await self.into_json(r)
             size = r.content_length or 0
-            buf = await r.content.read(cap + 1)
+            buf = b""
+            while len(buf) <= cap:  # read(n) returns what is buffered, not n bytes
+                chunk = await r.content.read(cap + 1 - len(buf))
+                if not chunk:
+                    break
+                buf += chunk
         truncated = len(buf) > cap
         buf = buf[:cap]
         size = size or len(buf)
@@ -131,6 +144,8 @@ class Shim:
         self._path = endpoint
         self.need()
         p = pathlib.Path(localPath)
+        if p.is_dir():
+            raise RuntimeError(f"{localPath}: not a file")  # as the Rust side says
         total = p.stat().st_size
         form = aiohttp.FormData()
         for k, v in (fields or {}).items():
@@ -160,8 +175,71 @@ class Shim:
                         await self.emit("transfer", {"id": transfer, "done": n, "total": total or n})
         return n
 
-    async def c_upload_folder(self, **kw):
-        raise RuntimeError("folder upload is not available in the dev shim")
+    async def c_upload_bytes(self, data: bytes, meta: dict):
+        self._path = meta.get("endpoint", "")
+        self.need()
+        form = aiohttp.FormData()
+        for k, v in (meta.get("fields") or {}).items():
+            form.add_field(k, str(v))
+        form.add_field("file", data, filename=meta.get("name") or "upload")
+        t = meta.get("transfer")
+        if t:
+            await self.emit("transfer", {"id": t, "done": 0, "total": len(data)})
+        async with self.http.post(self.base + self._path, data=form, headers=self.hdr(), timeout=aiohttp.ClientTimeout(total=3600)) as r:
+            v = await self.into_json(r)
+        if t:
+            await self.emit("transfer", {"id": t, "done": len(data), "total": len(data)})
+        return v
+
+    async def c_upload_folder(self, job, localDir, remoteDir, host=None):
+        """Mirror of the Rust upload_folder: mkdir (unique on the box), one
+        upload per file with rel, folder-upload progress events."""
+        self._path = "/"
+        self.need()
+        pc = host == "pc"
+        root = pathlib.Path(localDir)
+        if not root.is_dir():
+            raise RuntimeError(f"{localDir}: not a folder")
+        files, dirs = [], []
+        for d, dn, fn in os.walk(root):
+            dn.sort()
+            rel = pathlib.Path(d).relative_to(root)
+            for n in dn:
+                dirs.append(str(rel / n) if str(rel) != "." else n)
+            for n in sorted(fn):
+                files.append((str(rel / n) if str(rel) != "." else n, pathlib.Path(d) / n))
+        files.sort()
+        mk = "/pc/fs/mkdir" if pc else "/box/fs/mkdir"
+        top = f"{remoteDir.rstrip('/')}/{root.name}"
+        async with self.http.post(self.base + mk, json={"path": top} if pc else {"path": top, "unique": True}, headers=self.hdr()) as r:
+            dest = (await self.into_json(r))["path"]
+        up = "/pc/upload" if pc else "/box/upload"
+        failed, uploaded, nbytes = [], 0, 0
+        await self.emit("folder-upload", {"job": job, "done": 0, "total": len(files)})
+        for i, (rel, path) in enumerate(files):
+            err = None
+            try:
+                form = aiohttp.FormData()
+                form.add_field("dir", dest)
+                form.add_field("rel", rel)
+                form.add_field("file", path.open("rb"), filename=path.name)
+                async with self.http.post(self.base + up, data=form, headers=self.hdr()) as r:
+                    v = await self.into_json(r)
+                uploaded += 1
+                nbytes += v.get("size", 0)
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+                failed.append({"rel": rel, "error": err})
+            await self.emit("folder-upload", {"job": job, "done": i + 1, "total": len(files), "rel": rel, "error": err})
+        for d in dirs:
+            if any(r.startswith(d + "/") for r, _ in files):
+                continue
+            try:
+                async with self.http.post(self.base + mk, json={"path": f"{dest}/{d}"}, headers=self.hdr()) as r:
+                    await self.into_json(r)
+            except Exception:  # noqa: BLE001
+                failed.append({"rel": f"{d}/", "error": "could not create folder"})
+        return {"path": dest, "total": len(files), "uploaded": uploaded, "bytes": nbytes, "failed": failed}
 
     async def c_cancel_transfer(self, id=None):
         return None
@@ -248,6 +326,16 @@ def make_app(shim: Shim) -> web.Application:
         except Exception as e:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(e) if isinstance(e, RuntimeError) else f"Network: {e}"})
 
+    async def invoke_raw(req):
+        from urllib.parse import unquote
+        try:
+            if req.headers.get("x-shim-cmd") != "upload_bytes":
+                raise RuntimeError(f"unknown raw command {req.headers.get('x-shim-cmd')}")
+            meta = json.loads(unquote(req.headers.get("x-helm-meta", "")))
+            return web.json_response({"ok": True, "value": await shim.c_upload_bytes(await req.read(), meta)})
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(e) if isinstance(e, RuntimeError) else f"Network: {e}"})
+
     async def events(req):
         ws = web.WebSocketResponse(heartbeat=30)
         await ws.prepare(req)
@@ -263,6 +351,7 @@ def make_app(shim: Shim) -> web.Application:
     app.router.add_get("/index.html", index)
     app.router.add_get("/__shim.js", shim_js)
     app.router.add_post("/__invoke", invoke)
+    app.router.add_post("/__invoke_raw", invoke_raw)
     app.router.add_get("/__events", events)
     app.router.add_static("/", UI)
     return app

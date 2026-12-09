@@ -656,6 +656,7 @@ class DropSend(BaseModel):
     path: str
     caption: str = ""
     in_place: bool = False  # point at the original instead of snapshotting into to-phone/
+    sender: str = "box"     # who sent it: box, or pc when the Windows app sends a folder it uploaded
 
 
 @app.get("/drop")
@@ -689,7 +690,7 @@ def drop_note(body: DropNote, authorization: Optional[str] = Header(None)):
 @app.post("/drop/send")
 def drop_send(body: DropSend, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    return _drop(drop.send_to_phone, body.path, body.caption, not body.in_place)
+    return _drop(drop.send_to_phone, body.path, body.caption, not body.in_place, body.sender)
 
 
 @app.delete("/drop/{item_id}")

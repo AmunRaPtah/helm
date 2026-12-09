@@ -6,7 +6,7 @@
 import {
   api, h, icon, enc, toast, fail, modal, confirmBox, textSheet, loop, app,
   registerView, provideCommands, bytes, rate, ago, U, hstyle, reducedMotion,
-  contextMenu, copyText, sortable,
+  contextMenu, copyText, sortable, put,
 } from "./core.js";
 
 const TABS = [
@@ -507,7 +507,7 @@ function buildContainers() {
     detail.classList.toggle("hidden", !c);
     if (!c) return;
     const running = c.state === "running";
-    detail.replaceChildren(
+    put(detail, 
       h("div", { class: "bx-detail-head" }, dotFor(c), h("h3", { class: "mono" }, c.name), h("button", { class: "icon-btn", title: "Close", onclick: () => { st.sel = null; render(); } }, icon("x"))),
       factRows([
         ["State", `${c.state}${c.health ? ` · ${c.health}` : ""}`, cTrouble(c) ? "bad" : ""], ["Status", c.status], ["Image", c.image, "mono"],
@@ -524,7 +524,7 @@ function buildContainers() {
   const render = () => {
     const warming = !st.hadData && (st.err || (st.list && !st.list.length && (st.meta.refreshing || st.meta.age_s == null)));
     if (st.list === null || warming) {
-      listEl.replaceChildren(
+      put(listEl, 
         st.list === null && !st.err ? h("div", {}, skeletonRows(6)) : null,
         warming || st.list === null ? h("div", { class: "bx-warming" }, h("span", { class: "spinner" }), h("span", {}, "Docker is warming up… this can take up to two minutes after helmd restarts."),
           st.err ? h("span", { class: "small muted" }, st.err) : null) : null);
@@ -610,7 +610,7 @@ function buildServices() {
     const u = st.sel && (st.units || []).find((x) => x.name === st.sel);
     detail.classList.toggle("hidden", !u);
     if (!u) return;
-    detail.replaceChildren(
+    put(detail, 
       h("div", { class: "bx-detail-head" }, dot(unitColor(u.active), u.active === "failed" || u.active === "activating"), h("h3", { class: "mono" }, u.name),
         h("button", { class: "icon-btn", title: "Close", onclick: () => { st.sel = null; render(); } }, icon("x"))),
       h("p", { class: "small", style: { color: unitColor(u.active) } }, `${u.active} · ${u.sub}`),
@@ -1071,7 +1071,7 @@ function buildReaper() {
       if (!(await confirmBox("Kill stale sessions?", `Kills ${cands.map((c) => c.name).join(", ")}. Killed chats can be resumed.`, "Kill"))) return;
       try { const r = await api("POST", "/box/reaper/run"); toast(`Killed ${(r.killed || []).length}`, "good"); st = r; render(); } catch (e) { fail(e); }
     } }, U.reaperRunLabel(st));
-    panel.replaceChildren(
+    put(panel, 
       h("h3", {}, "tmux reaper"),
       toggle("Auto-kill idle tmux sessions", !!cfg.enabled, (v) => save({ enabled: v })),
       h("label", { class: "bx-toggle" }, "After", hours, "hours idle"),
