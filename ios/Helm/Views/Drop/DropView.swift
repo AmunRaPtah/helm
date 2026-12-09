@@ -9,13 +9,13 @@ struct DropView: View {
     @Environment(AppStore.self) private var store
     @State private var drop = DropStore.shared
     @State private var draft = ""
-    @State private var showFiles = false
     @State private var showPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var previewURL: URL?
     @State private var confirmDelete: DropItem?
     @State private var savingToPC: Int?
     @State private var pcResult: String?
+    @State private var dropTargeted = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -29,7 +29,10 @@ struct DropView: View {
                                            systemImage: "paperplane") { EmptyView() }
                                 .padding(.top, 80)
                         }
-                        ForEach(drop.items) { item in
+                        ForEach(Array(drop.items.enumerated()), id: \.element.id) { i, item in
+                            if i == 0 || !Calendar.current.isDate(item.date, inSameDayAs: drop.items[i - 1].date) {
+                                dayChip(item.date)
+                            }
                             bubble(item).id("i\(item.id)")
                         }
                         ForEach(drop.pending) { p in
@@ -42,6 +45,27 @@ struct DropView: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
+                // Drag files or photos in from another app (iPad split view, or iPhone drag across apps).
+                .dropDestination(for: PhotoFile.self) { files, _ in
+                    sendFiles(files.map(\.url), owned: true)
+                    return !files.isEmpty
+                } isTargeted: { dropTargeted = $0 }
+                .overlay {
+                    if dropTargeted {
+                        RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
+                            .strokeBorder(HelmColor.lime, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                            .background(HelmColor.lime.opacity(0.06), in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
+                            .overlay {
+                                Label("Drop to send to the box", systemImage: "arrow.down.doc")
+                                    .font(.headline)
+                                    .foregroundStyle(HelmColor.lime)
+                            }
+                            .padding(HelmSpace.md)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(HelmMotion.animation(), value: dropTargeted)
                 .onChange(of: drop.items.count + drop.pending.count) { _, _ in
                     withAnimation(HelmMotion.animation()) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
@@ -49,12 +73,23 @@ struct DropView: View {
             .safeAreaInset(edge: .bottom) { composer }
             .safeAreaInset(edge: .top) {
                 if let e = drop.error {
-                    Label(e, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(HelmColor.red)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
+                    HStack(spacing: 8) {
+                        Label(e, systemImage: "exclamationmark.triangle")
+                            .lineLimit(3)
+                        Spacer(minLength: 0)
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HelmColor.textSecondary)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(HelmColor.red)
+                    .padding(.horizontal, HelmSpace.md)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
+                    .contentShape(Rectangle())
+                    .onTapGesture { drop.error = nil }
+                    .accessibilityHint("Tap to dismiss")
                 }
             }
             .background(HelmBackground())
@@ -84,9 +119,6 @@ struct DropView: View {
             }
             .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 50,
                           matching: .any(of: [.images, .videos]))
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result { sendFiles(urls, owned: false) }
-            }
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
                 photoItems = []
@@ -113,7 +145,8 @@ struct DropView: View {
         HStack(alignment: .bottom, spacing: HelmSpace.sm) {
             Menu {
                 Button { showPhotos = true } label: { Label("Photos & videos", systemImage: "photo.on.rectangle") }
-                Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
+                Button { DocumentPicker.pickFiles { sendFiles($0, owned: true) } } label: { Label("Files", systemImage: "folder") }
+                Button { paste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .semibold))
@@ -148,6 +181,32 @@ struct DropView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Clipboard into the thread: an image is sent as a file, text lands in the draft.
+    private func paste() {
+        let pb = UIPasteboard.general
+        if pb.hasImages, let image = pb.image, let data = image.jpegData(compressionQuality: 0.92) {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("in-\(UUID().uuidString)", isDirectory: true)
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyyMMdd-HHmmss"
+            let stamp = f.string(from: Date())
+            let url = dir.appendingPathComponent("Pasted-\(stamp).jpg")
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: url)
+                sendFiles([url], owned: true)
+            } catch {
+                drop.error = "Couldn't paste the image: \(error.localizedDescription)"
+            }
+        } else if pb.hasStrings, let text = pb.string, !text.isEmpty {
+            draft += draft.isEmpty ? text : "\n" + text
+            focused = true
+        } else {
+            drop.error = "Nothing to paste"
+            Haptics.warning()
+        }
     }
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -263,9 +322,28 @@ struct DropView: View {
     }
 
     private func footer(_ item: DropItem) -> String {
-        var s = senderPrefix(item) + item.date.formatted(date: .abbreviated, time: .shortened)
+        var s = senderPrefix(item) + item.date.formatted(date: .omitted, time: .shortened)
         if savingToPC == item.id { s += " \u{00B7} saving to PC\u{2026}" }
         return s
+    }
+
+    private func dayChip(_ date: Date) -> some View {
+        let cal = Calendar.current
+        let label = cal.isDateInToday(date) ? "Today"
+            : cal.isDateInYesterday(date) ? "Yesterday"
+            : cal.isDate(date, equalTo: .now, toGranularity: .year)
+                ? date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+                : date.formatted(.dateTime.day().month(.abbreviated).year())
+        return Text(label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(HelmColor.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(HelmColor.raised.opacity(0.9), in: Capsule())
+            .overlay(Capsule().strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, HelmSpace.xs)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func senderPrefix(_ item: DropItem) -> String {
@@ -316,6 +394,15 @@ struct DropView: View {
         Button(role: .destructive) { confirmDelete = item } label: { Label("Delete\u{2026}", systemImage: "trash") }
     }
 
+    private func progressText(_ p: DropStore.Pending) -> String {
+        guard p.file != nil, p.size > 0 else { return "Sending\u{2026}" }
+        let done = min(p.sent, p.size)
+        if done >= p.size { return "Finishing\u{2026}" }
+        let pct = Int((Double(done) / Double(p.size) * 100).rounded())
+        return "\(ByteCountFormatter.string(fromByteCount: done, countStyle: .file)) of "
+            + "\(ByteCountFormatter.string(fromByteCount: p.size, countStyle: .file)) \u{00B7} \(pct)%"
+    }
+
     private func pendingBubble(_ p: DropStore.Pending) -> some View {
         HStack {
             Spacer(minLength: 48)
@@ -349,7 +436,7 @@ struct DropView: View {
                     Button(role: .destructive) { drop.discard(p) } label: { Label("Discard", systemImage: "xmark") }
                 }
                 .onTapGesture { if p.error != nil { drop.retry(p) } }
-                Text(p.error.map { "Failed: \($0) \u{00B7} tap to retry" } ?? "Sending\u{2026}")
+                Text(p.error.map { "Failed: \($0) \u{00B7} tap to retry" } ?? progressText(p))
                     .font(HelmFont.mono(.caption2))
                     .foregroundStyle(p.error == nil ? HelmColor.textTertiary : HelmColor.red)
                     .lineLimit(2)

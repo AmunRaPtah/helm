@@ -13,7 +13,6 @@ struct SettingsView: View {
     @State private var test = ConnectionTest.State.idle
     @State private var loaded = false
     @State private var certName: String? = ClientIdentity.installedName
-    @State private var showImporter = false
     @State private var inbox = CertInbox.shared
     @State private var p12Password = ""
     @State private var certError: String?
@@ -108,7 +107,7 @@ struct SettingsView: View {
                 } else {
                     Button {
                         Haptics.tap()
-                        showImporter = true
+                        DocumentPicker.pickFiles(types: [.pkcs12, .data], multiple: false, importCert)
                     } label: {
                         Label("Import .p12 certificate", systemImage: "lock.shield")
                     }
@@ -218,28 +217,24 @@ struct SettingsView: View {
                 }
             }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.pkcs12, .data]) { result in
-            certError = nil
-            switch result {
-            case .success(let fileURL):
-                let scoped = fileURL.startAccessingSecurityScopedResource()
-                defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: fileURL) {
-                    p12Password = ""
-                    inbox.pending = data
-                } else {
-                    certError = "Could not read that file."
-                }
-            case .failure(let error):
-                certError = error.localizedDescription
-            }
-        }
         .onAppear {
             certName = ClientIdentity.installedName
             guard !loaded else { return }
             loaded = true
             url = store.config.urlString.isEmpty ? ServerConfig.defaultURL : store.config.urlString
             token = store.config.token
+        }
+    }
+
+    private func importCert(_ urls: [URL]) {
+        guard let fileURL = urls.first else { return }
+        certError = nil
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        if let data = try? Data(contentsOf: fileURL) {
+            p12Password = ""
+            inbox.pending = data
+        } else {
+            certError = "Could not read that file."
         }
     }
 

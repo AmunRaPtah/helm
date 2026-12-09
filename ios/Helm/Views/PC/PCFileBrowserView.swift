@@ -22,8 +22,6 @@ struct PCFileBrowserView: View {
     @State private var toast: String?
     @State private var filter = ""
 
-    @State private var importFolders = false
-    @State private var showImporter = false
     @State private var showPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
 
@@ -101,13 +99,6 @@ struct PCFileBrowserView: View {
             if path != nil { Task { await load() } }
         }
         .toolbar { toolbar }
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: importFolders ? [.folder] : [.item],
-                      allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            transfers.uploadToPC(urls, dir: path, api: store.api)
-            showTransfers = true
-        }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 50,
                       matching: .any(of: [.images, .videos]))
         .onChange(of: photoItems) { _, items in
@@ -264,10 +255,10 @@ struct PCFileBrowserView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Section(path == nil ? "Upload to Downloads \u{203A} Helm" : "Upload here") {
-                    Button { importFolders = false; showImporter = true } label: {
+                    Button { DocumentPicker.pickFiles { uploadPicked($0, owned: true) } } label: {
                         Label("Files", systemImage: "doc.badge.plus")
                     }
-                    Button { importFolders = true; showImporter = true } label: {
+                    Button { DocumentPicker.pickFolders { uploadPicked($0, owned: false) } } label: {
                         Label("Folder", systemImage: "folder.badge.plus")
                     }
                     Button { showPhotos = true } label: {
@@ -398,6 +389,12 @@ struct PCFileBrowserView: View {
             self.error = APIClient.describe(error)
             Haptics.warning()
         }
+    }
+
+    private func uploadPicked(_ urls: [URL], owned: Bool) {
+        guard !urls.isEmpty else { return }
+        transfers.uploadToPC(urls, dir: path, api: store.api, ownedTemp: owned)
+        showTransfers = true
     }
 
     private func uploadPhotos(_ items: [PhotosPickerItem]) async {

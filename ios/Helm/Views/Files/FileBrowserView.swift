@@ -16,8 +16,6 @@ struct FileBrowserView: View {
     @State private var error: String?
     @State private var filter = ""
 
-    @State private var importFolders = false
-    @State private var showImporter = false
     @State private var showPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
 
@@ -84,13 +82,6 @@ struct FileBrowserView: View {
         .task { await load() }
         .onChange(of: transfers.uploadsFinished) { _, _ in Task { await load() } }
         .toolbar { toolbar }
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: importFolders ? [.folder] : [.item],
-                      allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            transfers.upload(urls, to: path, api: store.api)
-            showTransfers = true
-        }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 50,
                       matching: .any(of: [.images, .videos]))
         .onChange(of: photoItems) { _, items in
@@ -234,10 +225,10 @@ struct FileBrowserView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Section("Upload here") {
-                    Button { importFolders = false; showImporter = true } label: {
+                    Button { DocumentPicker.pickFiles { uploadPicked($0, owned: true) } } label: {
                         Label("Files", systemImage: "doc.badge.plus")
                     }
-                    Button { importFolders = true; showImporter = true } label: {
+                    Button { DocumentPicker.pickFolders { uploadPicked($0, owned: false) } } label: {
                         Label("Folder", systemImage: "folder.badge.plus")
                     }
                     Button { showPhotos = true } label: {
@@ -355,6 +346,12 @@ struct FileBrowserView: View {
         } catch {
             self.error = APIClient.describe(error)
         }
+    }
+
+    private func uploadPicked(_ urls: [URL], owned: Bool) {
+        guard !urls.isEmpty else { return }
+        transfers.upload(urls, to: path, api: store.api, ownedTemp: owned)
+        showTransfers = true
     }
 
     private func uploadPhotos(_ items: [PhotosPickerItem]) async {

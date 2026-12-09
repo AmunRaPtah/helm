@@ -8,7 +8,6 @@ struct ComposerView: View {
 
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
-    @State private var showFiles = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -37,7 +36,7 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
-                    Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
+                    Button { DocumentPicker.pickFiles(attachFiles) } label: { Label("Files", systemImage: "folder") }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
@@ -66,17 +65,6 @@ struct ComposerView: View {
         .padding(.bottom, 8)
         .background(.bar)
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                for url in urls {
-                    guard let f = PickedFile.load(url) else { model.banner = "Couldn't read \(url.lastPathComponent)."; continue }
-                    Task { await model.upload(data: f.data, filename: f.filename, mimeType: f.mimeType) }
-                }
-            case .failure(let e):
-                model.banner = e.localizedDescription
-            }
-        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -169,6 +157,16 @@ struct ComposerView: View {
         }
         .disabled(!model.canSend)
         .accessibilityLabel(model.isRunning ? "Queue message" : "Send")
+    }
+
+    /// Picked files are Helm temp copies (DocumentPicker); read each, then drop the copy.
+    private func attachFiles(_ urls: [URL]) {
+        for url in urls {
+            let picked = PickedFile.load(url)
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            guard let f = picked else { model.banner = "Couldn't read \(url.lastPathComponent)."; continue }
+            Task { await model.upload(data: f.data, filename: f.filename, mimeType: f.mimeType) }
+        }
     }
 
     private func upload(_ item: PhotosPickerItem) async {

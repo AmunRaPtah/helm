@@ -10,8 +10,6 @@ struct BoxUploadView: View {
     @State private var inbox = FileInbox.shared
     @State private var transfers = Transfers.shared
     @State private var started: Set<UUID> = []
-    @State private var importFolders = false
-    @State private var showImporter = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var error: String?
 
@@ -34,11 +32,11 @@ struct BoxUploadView: View {
                 HelmSectionHeader(title: "Destination")
             }
             Section {
-                Button { Haptics.tap(); importFolders = false; showImporter = true } label: {
+                Button { Haptics.tap(); DocumentPicker.pickFiles { send($0, owned: true) } } label: {
                     pickerLabel("Choose files", systemImage: "doc.badge.plus")
                 }
                 .helmRow()
-                Button { Haptics.tap(); importFolders = true; showImporter = true } label: {
+                Button { Haptics.tap(); DocumentPicker.pickFolders { send($0, owned: false) } } label: {
                     pickerLabel("Choose a folder", systemImage: "folder.badge.plus")
                 }
                 .helmRow()
@@ -70,12 +68,6 @@ struct BoxUploadView: View {
         .helmScreen()
         .navigationTitle("Upload to box")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: importFolders ? [.folder] : [.item],
-                      allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            send(urls, owned: false)
-        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []

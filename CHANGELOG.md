@@ -10,6 +10,15 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.7.0 (2026-12-09)
+- Fix: **choosing files to upload works again.** Tapping Files in Drop, in a chat's attach menu, in Files (box and PC) or in Upload to box often did nothing. Helm attached a SwiftUI file importer in six views, and with several alive at once in the tab bar SwiftUI silently stopped presenting them. Every one now opens the same native Files picker, presented directly. Picked files arrive as copies, so iCloud files are downloaded first and nothing depends on the picker's access window. Folders are still picked in place.
+- Fix: importing a .p12 certificate in Settings uses the same picker.
+- New: **Paste** in Drop's + menu. An image on the clipboard is sent as a JPEG, and text goes into the note field.
+- New: **drag and drop into Drop.** Drag photos or files in from another app (iPad split view, or across apps on iPhone) and they are sent to the box. The thread shows a dashed target while you hover.
+- New: Drop shows **day separators** (Today, Yesterday, then the date), and each bubble shows just the time.
+- New: uploads in Drop show **bytes sent, total and percent** instead of just "Sending…".
+- Change: Drop's error banner wraps long messages and dismisses with a tap.
+
 ## Windows 2.2.0 (2026-12-04)
 - New: a **navigation pane** in the Windows 11 style, with icons and labels for every view. Ctrl+B or the menu button collapses it to icons, and Helm remembers the choice. Below 1100px wide it collapses on its own.
 - New: a **status bar** along the bottom showing the connection, whether the PC is online (with its latency), transfers in progress, the current view and the app version.
