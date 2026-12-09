@@ -20,78 +20,9 @@ struct DropView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: HelmSpace.sm) {
-                        if drop.loaded && drop.items.isEmpty && drop.pending.isEmpty {
-                            HelmEmptyState(title: "Nothing dropped yet",
-                                           message: "Send photos, files or notes to the box with +. On the box, run helm-send <file> to send something here.",
-                                           systemImage: "paperplane") { EmptyView() }
-                                .padding(.top, 80)
-                        }
-                        ForEach(Array(drop.items.enumerated()), id: \.element.id) { i, item in
-                            if i == 0 || !Calendar.current.isDate(item.date, inSameDayAs: drop.items[i - 1].date) {
-                                dayChip(item.date)
-                            }
-                            bubble(item).id("i\(item.id)")
-                        }
-                        ForEach(drop.pending) { p in
-                            pendingBubble(p).id(p.id)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(.horizontal, HelmSpace.md)
-                    .padding(.vertical, HelmSpace.sm)
-                }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                // Drag files or photos in from another app (iPad split view, or iPhone drag across apps).
-                .dropDestination(for: PhotoFile.self) { files, _ in
-                    sendFiles(files.map(\.url), owned: true)
-                    return !files.isEmpty
-                } isTargeted: { dropTargeted = $0 }
-                .overlay {
-                    if dropTargeted {
-                        RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-                            .strokeBorder(HelmColor.lime, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                            .background(HelmColor.lime.opacity(0.06), in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
-                            .overlay {
-                                Label("Drop to send to the box", systemImage: "arrow.down.doc")
-                                    .font(.headline)
-                                    .foregroundStyle(HelmColor.lime)
-                            }
-                            .padding(HelmSpace.md)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(HelmMotion.animation(), value: dropTargeted)
-                .onChange(of: drop.items.count + drop.pending.count) { _, _ in
-                    withAnimation(HelmMotion.animation()) { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
-            }
+            thread
             .safeAreaInset(edge: .bottom) { composer }
-            .safeAreaInset(edge: .top) {
-                if let e = drop.error {
-                    HStack(spacing: 8) {
-                        Label(e, systemImage: "exclamationmark.triangle")
-                            .lineLimit(3)
-                        Spacer(minLength: 0)
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HelmColor.textSecondary)
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(HelmColor.red)
-                    .padding(.horizontal, HelmSpace.md)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(.bar)
-                    .contentShape(Rectangle())
-                    .onTapGesture { drop.error = nil }
-                    .accessibilityHint("Tap to dismiss")
-                }
-            }
+            .safeAreaInset(edge: .top) { errorBanner }
             .background(HelmBackground())
             .navigationTitle("Drop")
             .navigationBarTitleDisplayMode(.inline)
@@ -136,6 +67,85 @@ struct DropView: View {
             .onAppear { drop.isVisible = true }
             .onDisappear { drop.isVisible = false }
             .refreshable { await drop.refresh() }
+        }
+    }
+
+    // MARK: Thread
+
+    private var thread: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: HelmSpace.sm) {
+                    if drop.loaded && drop.items.isEmpty && drop.pending.isEmpty {
+                        HelmEmptyState(title: "Nothing dropped yet",
+                                       message: "Send photos, files or notes to the box with +. On the box, run helm-send <file> to send something here.",
+                                       systemImage: "paperplane") { EmptyView() }
+                            .padding(.top, 80)
+                    }
+                    ForEach(Array(drop.items.enumerated()), id: \.element.id) { i, item in
+                        if i == 0 || !Calendar.current.isDate(item.date, inSameDayAs: drop.items[i - 1].date) {
+                            dayChip(item.date)
+                        }
+                        bubble(item).id("i\(item.id)")
+                    }
+                    ForEach(drop.pending) { p in
+                        pendingBubble(p).id(p.id)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.horizontal, HelmSpace.md)
+                .padding(.vertical, HelmSpace.sm)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            // Drag files or photos in from another app (iPad split view, or iPhone drag across apps).
+            .dropDestination(for: PhotoFile.self) { files, _ in
+                sendFiles(files.map(\.url), owned: true)
+                return !files.isEmpty
+            } isTargeted: { dropTargeted = $0 }
+            .overlay { dropOverlay }
+            .animation(HelmMotion.animation(), value: dropTargeted)
+            .onChange(of: drop.items.count + drop.pending.count) { _, _ in
+                withAnimation(HelmMotion.animation()) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+        }
+    }
+
+    @ViewBuilder private var dropOverlay: some View {
+        if dropTargeted {
+            RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
+                .strokeBorder(HelmColor.lime, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                .background(HelmColor.lime.opacity(0.06), in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
+                .overlay {
+                    Label("Drop to send to the box", systemImage: "arrow.down.doc")
+                        .font(.headline)
+                        .foregroundStyle(HelmColor.lime)
+                }
+                .padding(HelmSpace.md)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var errorBanner: some View {
+        if let e = drop.error {
+            HStack(spacing: 8) {
+                Label(e, systemImage: "exclamationmark.triangle")
+                    .lineLimit(3)
+                Spacer(minLength: 0)
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HelmColor.textSecondary)
+            }
+            .font(.footnote)
+            .foregroundStyle(HelmColor.red)
+            .padding(.horizontal, HelmSpace.md)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            .contentShape(Rectangle())
+            .onTapGesture { drop.error = nil }
+            .accessibilityHint("Tap to dismiss")
         }
     }
 
