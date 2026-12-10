@@ -42,16 +42,18 @@ def write_meta(sid: str, meta: dict) -> None:
     os.replace(tmp, p)
 
 
-def update_meta(sid: str, **fields) -> dict:
+def update_meta(sid: str, _touch: bool = True, **fields) -> dict:
     """Read-modify-write meta.json under a lock to avoid lost updates
-    between helmd and helm-runner."""
+    between helmd and helm-runner. `_touch=False` keeps `updated` (and so the
+    list order) unchanged, for background edits like auto-titles."""
     p = config.meta_path(sid)
     with open(p, "r+") as fh:
         _lock(fh)
         fh.seek(0)
         meta = json.load(fh)
         meta.update(fields)
-        meta["updated"] = time.time()
+        if _touch:
+            meta["updated"] = time.time()
         fh.seek(0)
         fh.truncate()
         json.dump(meta, fh)
@@ -176,3 +178,104 @@ def tail_events(sid: str, offset: int, after: int) -> tuple:
         if ev.get("seq", 0) > after:
             out.append(ev)
     return out, offset + end + 1
+
+
+def first_user_text(sid: str, max_lines: int = 400) -> str:
+    """Text of the first user message, read from the head of events.jsonl."""
+    p = config.events_path(sid)
+    try:
+        with open(p, "r") as fh:
+            for i, line in enumerate(fh):
+                if i >= max_lines:
+                    break
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") in ("user", "queued") and (ev.get("text") or "").strip():
+                    return ev["text"]
+    except OSError:
+        pass
+    return ""
+
+
+_TRIM = {"tool_result": ("output",), "tool_call": ("input",)}
+TRIM_AT = 6000
+TRIM_KEEP = 2000
+
+
+def compact_event(ev: dict) -> dict:
+    """Shrink big tool payloads for history loads. The client fetches the
+    whole event from GET /sessions/{sid}/events/{seq} when the user expands it."""
+    keys = _TRIM.get(ev.get("type"))
+    if not keys:
+        return ev
+    out = None
+    for k in keys:
+        v = ev.get(k)
+        if isinstance(v, (dict, list)):
+            v = json.dumps(v, indent=1)
+            if len(v) <= TRIM_AT:
+                continue
+        if isinstance(v, str) and len(v) > TRIM_AT:
+            out = out or dict(ev)
+            out[k] = v[:TRIM_KEEP] + "\n\n… %d characters trimmed …\n\n" % (len(v) - 2 * TRIM_KEEP) + v[-TRIM_KEEP:]
+            out["truncated"] = True
+            out["full_len"] = len(v)
+    return out or ev
+
+
+def read_events_tail(sid: str, tail: int, before: int = 0) -> list:
+    """Last `tail` events (optionally only those with seq < before), oldest first.
+    Streams the file once and keeps a bounded window, so memory stays flat."""
+    import collections
+    p = config.events_path(sid)
+    if not p.exists():
+        return []
+    win = collections.deque(maxlen=max(1, tail))
+    with open(p, "r") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if before and ev.get("seq", 0) >= before:
+                break
+            win.append(ev)
+    return list(win)
+
+
+def read_event(sid: str, seq: int):
+    p = config.events_path(sid)
+    if not p.exists():
+        return None
+    with open(p, "r") as fh:
+        for line in fh:
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("seq") == seq:
+                return ev
+    return None
+
+
+def coalesce_deltas(evs: list) -> list:
+    """Merge back-to-back assistant_delta events of one message into one event
+    (text joined, seq/ts of the last). Fewer frames and fewer client re-renders,
+    same resulting text."""
+    out = []
+    for ev in evs:
+        prev = out[-1] if out else None
+        if (prev is not None and ev.get("type") == "assistant_delta" and prev.get("type") == "assistant_delta"
+                and prev.get("msg_id") == ev.get("msg_id")):
+            merged = dict(prev)
+            merged["text"] = (prev.get("text") or "") + (ev.get("text") or "")
+            merged["seq"], merged["ts"] = ev.get("seq"), ev.get("ts")
+            out[-1] = merged
+        else:
+            out.append(ev)
+    return out

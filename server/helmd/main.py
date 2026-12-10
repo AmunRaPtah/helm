@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, config, control, drop, files, mission, pc, reaper, sessionio
+from . import adapters, box, config, control, drop, files, mission, pc, reaper, sessionio, titles
 from .harnesses import get_harnesses
 from .idgen import new_id
 
@@ -123,6 +123,13 @@ def on_startup():
             sessionio.update_meta(sid, state="exited")
             sessionio.append_event(sid, {"type": "status", "state": "exited",
                                           "detail": "helmd restart: runner/tmux not found"})
+    # Give older chats a real title and a category, newest first, in the background.
+    untitled = []
+    for d in config.SESSIONS_DIR.iterdir():
+        m = sessionio.read_meta(d.name) if d.is_dir() else None
+        if m and m.get("title_source") not in ("user", "auto"):
+            untitled.append((m.get("updated", 0), d.name))
+    titles.backfill([sid for _, sid in sorted(untitled, reverse=True)[:200]])
 
 
 # ---------- REST ----------
@@ -147,7 +154,13 @@ def list_sessions(authorization: Optional[str] = Header(None)):
         for d in config.SESSIONS_DIR.iterdir():
             meta = sessionio.read_meta(d.name)
             if meta:
-                out.append(_reconcile(meta, live, "runner is not running"))
+                m = _reconcile(meta, live, "runner is not running")
+                # The list is loaded often; per-chat slash-command lists made up ~90%
+                # of it. Clients get those from GET /sessions/{id}/commands.
+                m.pop("commands", None)
+                if not m.get("category"):
+                    m["category"] = titles.category_for_cwd(m.get("cwd") or "") or titles.GENERAL
+                out.append(m)
     out.sort(key=lambda m: m.get("updated", 0), reverse=True)
     return out
 
@@ -177,9 +190,10 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     sid = new_id()
     now = time.time()
     text = body.get("text")
-    title = (text or "").strip()[:60] or harness
+    title = titles.fallback_title(text or "") or harness
     meta = {
         "id": sid, "title": title, "harness": harness,
+        "category": titles.category_for_cwd(cwd) or titles.GENERAL,
         "profile": body.get("profile"), "model": body.get("model"),
         "cwd": cwd, "permission": permission, "state": "starting",
         "created": now, "updated": now, "last_seq": 0,
@@ -196,6 +210,8 @@ async def create_session(request: Request, authorization: Optional[str] = Header
         ok = await asyncio.get_event_loop().run_in_executor(
             None, sessionio.write_inbox, sid, {"op": "message", "text": text,
                                                 "attachments": body.get("attachments", [])})
+        if ok:
+            titles.schedule(sid, text, meta)
         if not ok:
             sessionio.append_event(sid, {"type": "error", "text": "runner did not come up to accept first message"})
     return sessionio.read_meta(sid)
@@ -223,7 +239,10 @@ async def patch_session(sid: str, request: Request, authorization: Optional[str]
     body = await request.json()
     fields = {}
     if "title" in body:
-        fields["title"] = body["title"]
+        fields["title"] = str(body["title"] or "").strip()[:120] or meta.get("title")
+        fields["title_source"] = "user"
+    if "category" in body:
+        fields["category"] = str(body["category"] or "").strip()[:60] or titles.GENERAL
     if "model" in body:
         return await _switch_model(sid, meta, body.get("model") or None, fields)
     return sessionio.update_meta(sid, **fields)
@@ -280,10 +299,30 @@ def delete_session(sid: str, purge: int = Query(0), authorization: Optional[str]
 
 
 @app.get("/sessions/{sid}/events")
-def get_events(sid: str, after: int = 0, limit: int = 500, authorization: Optional[str] = Header(None)):
+def get_events(sid: str, after: int = 0, limit: int = 500, tail: int = 0, before: int = 0,
+               compact: int = 0, authorization: Optional[str] = Header(None)):
+    """after/limit: page forward (as before). tail=N: the last N events (seq < before
+    if given), for opening a chat at the bottom and paging back. compact=1 trims big
+    tool payloads (marked truncated/full_len) and merges streaming deltas."""
     check_auth(authorization)
     _require_session(sid)
-    return sessionio.read_events(sid, after=after, limit=limit)
+    if tail > 0:
+        evs = sessionio.read_events_tail(sid, min(tail, 5000), before)
+    else:
+        evs = sessionio.read_events(sid, after=after, limit=limit)
+    if compact:
+        evs = [sessionio.compact_event(e) for e in sessionio.coalesce_deltas(evs)]
+    return evs
+
+
+@app.get("/sessions/{sid}/events/{seq}")
+def get_event(sid: str, seq: int, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    _require_session(sid)
+    ev = sessionio.read_event(sid, seq)
+    if ev is None:
+        raise HTTPException(404, "no such event")
+    return ev
 
 
 @app.post("/sessions/{sid}/messages")
@@ -304,6 +343,7 @@ async def post_message(sid: str, request: Request, authorization: Optional[str] 
         None, sessionio.write_inbox, sid, _message_op(body), 30.0 if revived else 12.0)
     if not ok:
         raise HTTPException(503, "runner not accepting input")
+    titles.schedule(sid, body.get("text") or "", meta)
     # Messages sent mid-turn are queued by the runner, not rejected.
     return {"ok": True, "queued": meta.get("state") == "running" or bool(meta.get("queue")),
             "revived": revived}
@@ -776,13 +816,13 @@ async def stream(ws: WebSocket, sid: str):
             # loop, so a multi-MB chat no longer stalls every other request.
             evs, offset = await loop.run_in_executor(
                 None, sessionio.tail_events, sid, offset, last_sent)
-            for ev in evs:
+            for ev in sessionio.coalesce_deltas(evs):
                 await ws.send_text(json.dumps(ev))
                 last_sent = ev["seq"]
             if time.time() - last_ping >= 20:
                 await ws.send_text(json.dumps({"type": "ping"}))
                 last_ping = time.time()
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.1 if evs else 0.15)
 
     async def receiver():
         try:
@@ -801,6 +841,8 @@ async def stream(ws: WebSocket, sid: str):
                         30.0 if revived else 12.0)
                     if not ok:
                         sessionio.append_event(sid, {"type": "error", "text": "message not delivered: runner not accepting input"})
+                    else:
+                        titles.schedule(sid, msg.get("text") or "", m)
                 elif msg.get("type") == "dequeue":
                     await asyncio.get_event_loop().run_in_executor(
                         None, sessionio.write_inbox, sid,

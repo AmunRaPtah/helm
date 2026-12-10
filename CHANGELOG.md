@@ -16,6 +16,10 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - New sources: campaign-500 applications (deduped as in `tools/count.py`) and its needs-you task list; failed systemd units in box health.
 - Faster: one git call per repo, run in parallel, cuts the project scan from 33 s to about 3 s. A full rebuild takes about 37 s, down from 62 s.
 - The old `mission-control.service` and its timer are disabled. The standalone HTML page is gone; the Helm apps render Mission natively.
+- New: **auto-titles and categories for chats.** After the first message, helmd writes a 3-6 word title (Groq gpt-oss-20b, about 1 s; a cleaned first line if that fails) and a category: the Mission theme of the project folder, or one the model picks. Older chats are backfilled at startup. A chat you rename keeps your title. `PATCH /sessions/{id}` also takes `category`.
+- Faster: `GET /sessions` drops the per-chat slash-command lists (310 KB to 46 KB for 126 chats).
+- Faster: `GET /sessions/{id}/events?tail=N&compact=1` opens a chat at the bottom with only recent events, merges streaming deltas and trims huge tool outputs (700 KB to 120 KB on a long chat). `GET /sessions/{id}/events/{seq}` fetches one full event on demand.
+- Smoother streaming: the WebSocket merges token deltas from the same poll window into one frame and polls every 0.1 s while output is flowing.
 
 ## Windows 2.3.0 (2026-12-09)
 - New: **paste files and screenshots** with Ctrl+V. They go to Drop, to the open Files folder, or to the open chat as attachments, depending on the view. Text pastes as before. Pasted screenshots are named `pasted-<time>.png`.

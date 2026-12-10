@@ -327,3 +327,34 @@ Client actions that tie Mission into the rest of Helm:
 - Project, paper or dossier → **Open folder**: the box Files view at `path`.
 - Opp with `folder` → Files at `/root/application-career/<folder>`. Opp with `url` → open in browser.
 - Box alert → the Box view (services and system).
+
+## Chat list and history loading (2026-12-10)
+
+Session object additions:
+- `category`: grouping label. It is the Mission theme of the chat's project folder
+  (`server/mission/tags.json`), e.g. "Research & science". Outside a project folder, the
+  auto-titler picks one of the same themes or "General". `PATCH /sessions/{id}`
+  `{"category": "..."}` overrides it.
+- `title_source`: `auto` (written by the model), `fallback` (cleaned first line; the model
+  call failed and will be retried), `user` (renamed by hand; never overwritten), or absent.
+  helmd titles every chat in the background after its first message (Groq gpt-oss-20b,
+  about 1 s), and backfills older chats at startup. Clients should refresh the list (or the
+  open chat's meta) a few seconds after sending the first message to pick the title up.
+- `created` is when the chat was made, and `updated` is when it last had activity. Show both:
+  group the list by `updated` (Today / Yesterday / Previous 7 days / Earlier this month /
+  by month), and show `created` with date and time in the chat header or info.
+- `GET /sessions` no longer includes `commands` (that was ~90% of the payload). Use
+  `GET /sessions/{id}/commands`.
+
+Event history:
+- `GET /sessions/{id}/events?tail=N&compact=1`: the last N raw events (seq order).
+  Open a chat with this (N≈150) instead of paging the whole file from `after=0`. Page
+  older history with `tail=N&before=<oldest seq you have>&compact=1`. Then stream from the
+  newest seq.
+- `compact=1` merges consecutive `assistant_delta` events of one message, and trims
+  `tool_result.output` / `tool_call.input` over 6000 chars to head + tail, with
+  `"truncated": true, "full_len": n`. `GET /sessions/{id}/events/{seq}` returns the full
+  event when the user expands it.
+- The WebSocket stream also merges consecutive deltas sent in the same poll window, so one
+  frame can carry several tokens. The `seq` is that of the last merged delta, and appending
+  `text` as before is still correct. Poll interval: 0.1 s while events are flowing.
