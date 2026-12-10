@@ -3,6 +3,8 @@ import SwiftUI
 struct NewSessionSheet: View {
     /// Preselects a harness (e.g. "pc" from the PC tab's shortcut).
     var initialHarness: String? = nil
+    /// Preselects a box folder (e.g. a project from Mission's "New chat here").
+    var initialCwd: String? = nil
     var onCreated: (Session) -> Void
 
     @Environment(AppStore.self) private var store
@@ -141,7 +143,13 @@ struct NewSessionSheet: View {
                     restoreHarness = harnessId
                     harnessId = initialHarness
                 }
+                if let initialCwd { cwd = initialCwd }
                 await store.refreshHarnesses()
+                // A box folder needs a box harness; don't let a remembered PC harness swap it out.
+                if initialCwd != nil, harness?.isPC == true,
+                   let box = store.harnesses.first(where: { !$0.isPC && $0.available }) {
+                    harnessId = box.id
+                }
                 // A shortcut's harness stays selected even when offline, so its note explains why.
                 if initialHarness == nil, harness == nil || harness?.available == false,
                    let first = store.harnesses.first(where: { $0.available }) {

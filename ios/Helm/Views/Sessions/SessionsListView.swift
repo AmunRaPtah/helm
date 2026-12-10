@@ -49,6 +49,13 @@ struct SessionsListView: View {
         } message: { _ in
             Text("Kills the tmux session on the server. Files on the box are kept.")
         }
+        // A chat created elsewhere (Mission > Project > New chat here) opens here.
+        .onChange(of: HelmRouter.shared.chatRequest, initial: true) { _, id in
+            guard let id else { return }
+            HelmRouter.shared.chatRequest = nil
+            showNew = false
+            path = [id]
+        }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await store.refreshHarnesses()

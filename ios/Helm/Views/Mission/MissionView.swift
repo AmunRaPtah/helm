@@ -1,0 +1,198 @@
+import SwiftUI
+
+/// The Mission tab: a box-wide dashboard of what needs you, box health, the
+/// application funnels, and the way into projects, opportunities and research.
+/// Built on the box every 15 minutes by helm-mission-build; pull to rebuild now.
+struct MissionView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var mission = MissionStore.shared
+    @State private var nav = MissionNav()
+    @State private var expanded: Set<MissionPriority> = [.high]
+
+    var body: some View {
+        NavigationStack(path: $nav.path) {
+            home
+                .navigationTitle("Mission")
+                .navigationDestination(for: MissionRoute.self) { route in
+                    MissionDestination(route: route)
+                }
+        }
+        .environment(nav)
+        .sheet(item: $nav.newChat) { target in
+            NewSessionSheet(initialCwd: target.path) { session in
+                nav.newChat = nil
+                // Let the sheet go before switching tabs, then land in the chat like the Chats list does.
+                Task {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    HelmRouter.shared.openChat(session.id)
+                }
+            }
+        }
+        .sheet(item: $nav.taskBody) { item in
+            MissionTaskSheet(title: item.title, detail: item.body ?? "", due: item.due, priority: item.priority)
+        }
+    }
+
+    private var home: some View {
+        List {
+            MissionHeaderSection(mission: mission)
+            attention
+            if let s = mission.summary {
+                MissionHealthSection(health: s.health)
+                MissionFunnelSection(funnels: s.funnels, goals: s.goals)
+                MissionBrowseSection(counts: s.counts)
+            } else if mission.error == nil {
+                MissionLoadingRows()
+            }
+        }
+        .helmScreen()
+        .refreshable {
+            // Show the newest finished build at once; the rebuild runs on and the header tracks it.
+            await mission.refreshSummary(store.api)
+            let api = store.api
+            Task { await mission.rebuild(api) }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await mission.refreshSummary(store.api)
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
+        .overlay(alignment: .bottom) { undoToast }
+        .helmAnimation(HelmMotion.spring, value: mission.summary?.attention.map(\.id) ?? [])
+        .helmAnimation(HelmMotion.snappy, value: mission.undo)
+    }
+
+    @ViewBuilder private var attention: some View {
+        if let s = mission.summary {
+            if s.attention.isEmpty {
+                Section {
+                    Label("Nothing needs you right now.", systemImage: "checkmark.seal.fill")
+                        .font(.footnote)
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .helmRow()
+                } header: {
+                    HelmSectionHeader(title: "Needs you", trailing: "all clear")
+                }
+            }
+            ForEach(MissionPriority.allCases) { p in
+                let rows = s.attention.filter { $0.priority == p }
+                if !rows.isEmpty {
+                    AttentionSection(priority: p, items: rows, isFirst: p == firstPriority(s),
+                                     expanded: expandedBinding(p))
+                }
+            }
+            if s.attentionHidden > 0 {
+                HiddenFooter(count: s.attentionHidden) {
+                    Task { await mission.restoreAll(api: store.api) }
+                }
+            }
+        }
+    }
+
+    private func firstPriority(_ s: MissionSummary) -> MissionPriority? {
+        MissionPriority.allCases.first { p in s.attention.contains { $0.priority == p } }
+    }
+
+    private func expandedBinding(_ p: MissionPriority) -> Binding<Bool> {
+        Binding(get: { expanded.contains(p) },
+                set: { on in if on { expanded.insert(p) } else { expanded.remove(p) } })
+    }
+
+    @ViewBuilder private var undoToast: some View {
+        if let u = mission.undo {
+            UndoToast(label: u.label, title: u.item.title) {
+                Task { await mission.undoLast(api: store.api) }
+            }
+            .padding(.horizontal, HelmSpace.lg)
+            .padding(.bottom, HelmSpace.md)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// Resolves a MissionRoute to its screen.
+private struct MissionDestination: View {
+    let route: MissionRoute
+
+    var body: some View {
+        switch route {
+        case .projects: MissionProjectsView()
+        case .project(let path): MissionProjectDetailView(path: path)
+        case .opportunities(let f): MissionOppsView(initial: f)
+        case .opp(let id): MissionOppDetailView(oppId: id)
+        case .research: MissionResearchView()
+        case .tasks: MissionTasksView()
+        case .folder(let path): FileBrowserView(path: path)
+        }
+    }
+}
+
+// MARK: - Header
+
+private struct MissionHeaderSection: View {
+    @Environment(AppStore.self) private var store
+    let mission: MissionStore
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
+                freshness
+                if let e = mission.error { MissionErrorBanner(message: e) }
+                ForEach(buildErrors, id: \.self) { e in
+                    Label(e, systemImage: "exclamationmark.triangle")
+                        .font(HelmFont.mono(.caption2))
+                        .foregroundStyle(HelmColor.amber)
+                        .lineLimit(2)
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        }
+    }
+
+    private var buildErrors: [String] {
+        guard let s = mission.summary else { return [] }
+        return s.errors.keys.sorted().map { "\($0): \(s.errors[$0] ?? "")" }
+    }
+
+    private var busy: Bool { mission.rebuilding || (mission.summary?.building ?? false) }
+
+    private var freshness: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            HStack(spacing: HelmSpace.sm) {
+                if busy {
+                    ProgressView().controlSize(.small).tint(HelmColor.lime)
+                } else {
+                    PulseDot(color: dotColor(ctx.date), size: 7, isActive: false)
+                }
+                Text(freshText(ctx.date))
+                    .font(HelmFont.mono(.caption))
+                    .foregroundStyle(isStale(ctx.date) ? HelmColor.amber : HelmColor.textSecondary)
+                Spacer()
+                if isStale(ctx.date) && !busy {
+                    StatusChip(text: "stale", tint: HelmColor.amber)
+                }
+            }
+        }
+    }
+
+    private func isStale(_ now: Date) -> Bool { mission.summary?.isStale(now: now) ?? false }
+
+    private func dotColor(_ now: Date) -> Color {
+        if mission.error != nil || isStale(now) { return HelmColor.amber }
+        return HelmColor.lime
+    }
+
+    private func freshText(_ now: Date) -> String {
+        if mission.rebuilding || (mission.summary?.building ?? false) { return "Rebuilding on the box\u{2026}" }
+        guard let d = mission.summary?.generatedDate else {
+            return mission.error == nil ? "Loading\u{2026}" : "No data yet"
+        }
+        let secs = max(0, Int(now.timeIntervalSince(d)))
+        if secs < 60 { return "Updated just now" }
+        return "Updated \(Fmt.duration(secs)) ago"
+    }
+}

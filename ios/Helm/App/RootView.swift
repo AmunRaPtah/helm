@@ -5,29 +5,35 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var inbox = FileInbox.shared
     @State private var drop = DropStore.shared
+    @State private var mission = MissionStore.shared
+    @State private var router = HelmRouter.shared
     @State private var askInbox = false
     @State private var showInbox = false
-    @State private var tab = 0
+    @State private var tab = HelmTab.chats
 
     var body: some View {
         if store.config.isConfigured {
             TabView(selection: $tab) {
                 SessionsListView()
                     .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
-                    .tag(0)
+                    .tag(HelmTab.chats)
+                MissionView()
+                    .tabItem { Label("Mission", systemImage: "scope") }
+                    .badge(mission.urgent)
+                    .tag(HelmTab.mission)
                 DropView()
                     .tabItem { Label("Drop", systemImage: "paperplane") }
                     .badge(drop.unread)
-                    .tag(3)
+                    .tag(HelmTab.drop)
                 BoxView()
                     .tabItem { Label("Box", systemImage: "server.rack") }
-                    .tag(1)
+                    .tag(HelmTab.box)
                 PCView()
                     .tabItem { Label("PC", systemImage: "desktopcomputer") }
-                    .tag(4)
+                    .tag(HelmTab.pc)
                 FilesHomeView()
                     .tabItem { Label("Files", systemImage: "folder") }
-                    .tag(2)
+                    .tag(HelmTab.files)
             }
             .tint(HelmColor.lime)
             .onChange(of: tab) { _, _ in Haptics.tap() }
@@ -36,6 +42,17 @@ struct RootView: View {
                 guard scenePhase == .active else { return }
                 await drop.run(api: store.api)
             }
+            // Mission summary for the tab badge (the Mission screen refreshes on its own too).
+            .task(id: "mission\(scenePhase == .active)\(store.config.normalizedURLString)") {
+                guard scenePhase == .active else { return }
+                await mission.run(api: store.api)
+            }
+            // Another screen asked for a tab (Mission -> Box, Mission -> a new chat).
+            .onChange(of: router.tabRequest) { _, t in
+                guard let t else { return }
+                tab = t
+                router.tabRequest = nil
+            }
             // Files shared into Helm from another app ("Open in Helm"): Drop or a box folder.
             .onChange(of: inbox.pending.count) { _, n in if n > 0 { askInbox = true } }
             .onAppear { if !inbox.pending.isEmpty { askInbox = true } }
@@ -43,7 +60,7 @@ struct RootView: View {
                 Button("Send to Drop") {
                     let urls = inbox.pending
                     inbox.pending = []
-                    tab = 3
+                    tab = HelmTab.drop
                     drop.send(urls, owned: true)
                 }
                 Button("Upload to a box folder\u{2026}") { showInbox = true }

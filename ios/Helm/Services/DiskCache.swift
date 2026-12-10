@@ -42,6 +42,12 @@ enum DiskCache {
     static func loadHarnesses() -> [Harness] { load([Harness].self, from: url("harnesses.json")) ?? [] }
     static func saveHarnesses(_ h: [Harness]) { save(h, to: url("harnesses.json")) }
 
+    static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
+    static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
+
+    static func loadMission() -> JSONValue? { load(JSONValue.self, from: url("mission.json")) }
+    static func saveMission(_ v: JSONValue) { save(v, to: url("mission.json")) }
+
     static func loadEvents(_ id: String) -> EventLog? { load(EventLog.self, from: eventsURL(id)) }
     static func saveEvents(_ id: String, _ log: EventLog) { save(log, to: eventsURL(id)) }
 
@@ -55,6 +61,8 @@ enum DiskCache {
         queue.async {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("events"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("sessions.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
             try? FileManager.default.createDirectory(at: r.appendingPathComponent("events"), withIntermediateDirectories: true)
         }
     }

@@ -10,6 +10,16 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.8.0 (2026-12-10)
+- New: **Mission** tab (second, after Chats). The box-wide dashboard now lives inside Helm, and the tab badge counts urgent items. With six tabs, PC and Files move under More.
+- New: **Needs you** queue grouped by urgency. Swipe to mark Done or Snooze (1 day / 1 week, more in the long-press menu), with Undo and "Restore all".
+- Tap through from any item: box alerts open the Box tab, tasks show their full instructions, and "waiting" counts open the matching opportunities.
+- Box health at a glance (disk, memory, load, failed services), plus grant, job and campaign funnels with progress toward the 500-application goal.
+- **Projects** grouped by theme, with search, live service/tmux/container markers and 30-day activity. **New chat here** starts a chat in the project folder, and **Open folder** opens it in the file browser.
+- **Opportunities** by stage and source, sorted by deadline with days-left colouring. Links open in Safari, and application folders open in the file browser.
+- **Research**: papers by stage and dossiers by category.
+- Opens instantly offline from the last download; pull down to rebuild the dashboard on the box.
+
 ## helmd (2026-12-10)
 - New: **Mission**, the box-wide dashboard that used to be the standalone mission-control page on :3390, now part of Helm. `server/mission/build.py` scans projects, grants, jobfinder, the 500-application job campaign, papers, dossiers and box health every 15 minutes (`helm-mission-build.timer`). helmd serves the result at `GET /mission/summary`, `GET /mission`, `GET /mission/graph` and `POST /mission/refresh`. See PROTOCOL.md.
 - New: a **Needs you** queue ranks box alerts, near or missed deadlines, interview and to-do tasks, and items waiting on you. Long tails collapse into one row each. `POST /mission/attention/{id}/dismiss|snooze|restore` keeps per-item dismissals and snoozes across rebuilds.
