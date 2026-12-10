@@ -10,6 +10,10 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.8.1 (2026-12-10)
+- Fix: **Back works again in Drop's folders.** The "Box folder" and "On this iPhone" links in Drop's folder menu were links inside a menu, which SwiftUI pushes unreliably. Those screens could open without a working Back button or swipe. They now open the standard way.
+- Fix: **no more More tab.** With Mission added there were six tabs, so iOS put PC and Files under More. That wrapped them in a second navigation layer and broke Back inside them. Box and PC now share one tab with a **Box | PC** switch (it remembers your choice), so the bar holds Chats, Mission, Drop, Box and Files.
+
 ## iOS 1.8.0 (2026-12-10)
 - New: **Mission** tab (second, after Chats). The box-wide dashboard now lives inside Helm, and the tab badge counts urgent items. With six tabs, PC and Files move under More.
 - New: **Needs you** queue grouped by urgency. Swipe to mark Done or Snooze (1 day / 1 week, more in the long-press menu), with Undo and "Restore all".

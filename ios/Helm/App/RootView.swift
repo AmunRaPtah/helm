@@ -25,12 +25,11 @@ struct RootView: View {
                     .tabItem { Label("Drop", systemImage: "paperplane") }
                     .badge(drop.unread)
                     .tag(HelmTab.drop)
-                BoxView()
+                // Box and PC share one tab (Box | PC switch) so the bar holds five tabs
+                // and nothing lands under More, which broke Back navigation.
+                MachinesView()
                     .tabItem { Label("Box", systemImage: "server.rack") }
                     .tag(HelmTab.box)
-                PCView()
-                    .tabItem { Label("PC", systemImage: "desktopcomputer") }
-                    .tag(HelmTab.pc)
                 FilesHomeView()
                     .tabItem { Label("Files", systemImage: "folder") }
                     .tag(HelmTab.files)
@@ -50,7 +49,12 @@ struct RootView: View {
             // Another screen asked for a tab (Mission -> Box, Mission -> a new chat).
             .onChange(of: router.tabRequest) { _, t in
                 guard let t else { return }
-                tab = t
+                if t == HelmTab.pc || t == HelmTab.box {
+                    UserDefaults.standard.set(t == HelmTab.pc ? "pc" : "box", forKey: "helm.machine")
+                    tab = HelmTab.box
+                } else {
+                    tab = t
+                }
                 router.tabRequest = nil
             }
             // Files shared into Helm from another app ("Open in Helm"): Drop or a box folder.

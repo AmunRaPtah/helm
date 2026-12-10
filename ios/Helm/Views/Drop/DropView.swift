@@ -5,6 +5,12 @@ import UniformTypeIdentifiers
 
 /// Drop: a chat with your box. Send photos, files and notes from the phone; anything
 /// the box sends (`helm-send file`) shows up here to tap, preview and keep.
+/// A folder Drop can open from its toolbar menu.
+enum DropFolder: Hashable, Identifiable {
+    case box, phone
+    var id: Self { self }
+}
+
 struct DropView: View {
     @Environment(AppStore.self) private var store
     @State private var drop = DropStore.shared
@@ -16,6 +22,7 @@ struct DropView: View {
     @State private var savingToPC: Int?
     @State private var pcResult: String?
     @State private var dropTargeted = false
+    @State private var folder: DropFolder?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -28,17 +35,26 @@ struct DropView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // Buttons + navigationDestination, not NavigationLinks inside a Menu:
+                    // links in a toolbar Menu pushed unreliably and could leave the
+                    // pushed folder without a working Back.
                     Menu {
-                        NavigationLink { FileBrowserView(path: drop.boxDir) } label: {
+                        Button { folder = .box } label: {
                             Label("Box folder (\(drop.boxDir))", systemImage: "server.rack")
                         }
-                        NavigationLink { PhoneFilesView(url: DropStore.phoneDir) } label: {
+                        Button { folder = .phone } label: {
                             Label("On this iPhone", systemImage: "iphone")
                         }
                     } label: {
                         Image(systemName: "folder")
                     }
                     .accessibilityLabel("Drop folders")
+                }
+            }
+            .navigationDestination(item: $folder) { f in
+                switch f {
+                case .box: FileBrowserView(path: drop.boxDir)
+                case .phone: PhoneFilesView(url: DropStore.phoneDir)
                 }
             }
             .tint(HelmColor.lime)
