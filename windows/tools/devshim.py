@@ -278,6 +278,13 @@ class Shim:
         if ws:
             await ws.close()
 
+    async def c_open_url(self, url):
+        # The desktop app opens the default browser; the shim only logs.
+        if not (isinstance(url, str) and url.lower().startswith(("http://", "https://"))):
+            raise RuntimeError("only http(s) links can be opened")
+        print(f"open_url: {url}", flush=True)
+        return None
+
     async def c___version(self):
         try:
             return json.loads(CONF.read_text())["version"]

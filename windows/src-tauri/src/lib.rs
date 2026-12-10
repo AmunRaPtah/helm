@@ -157,6 +157,32 @@ async fn into_json(resp: reqwest::Response) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("bad JSON from server: {e}"))
 }
 
+/// Open an http(s) link in the default browser (Mission opportunity links).
+/// Only web URLs pass, so the UI can't use this to launch local programs.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) || u.chars().any(|c| c.is_control() || c == '"') {
+        return Err("only http(s) links can be opened".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", u])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("could not open the browser: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(u).spawn().map_err(|e| format!("could not open the browser: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn unlock(password: String, state: State<'_, AppState>) -> Result<(), String> {
     // Slow down guessing: each failure adds a second before the next try.
@@ -744,7 +770,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_bytes, upload_folder, download, cancel_transfer, fetch_file, ws_open, ws_send, ws_close])
+        .invoke_handler(tauri::generate_handler![unlock, lock, api, upload, upload_bytes, upload_folder, download, cancel_transfer, fetch_file, open_url, ws_open, ws_send, ws_close])
         .run(tauri::generate_context!())
         .expect("error while running Helm");
 }

@@ -8,6 +8,7 @@ import { mountPanel, setTab } from "./panel.js";
 import { openPalette, showShortcuts } from "./palette.js";
 import { sendFiles, sendBlobs, startDropPolling, unreadCount } from "./drop.js";
 import "./box.js";
+import { startMissionPolling } from "./mission.js";
 import { pcDropHint, pcDrop, pcWatch, startPcWatch } from "./pc.js";
 import { uploadToFolder, uploadBlobs, currentFolder } from "./files.js";
 import { provideCommands } from "./core.js";
@@ -15,8 +16,9 @@ import { provideCommands } from "./core.js";
 on("palette", () => openPalette());
 
 // [id, label, icon, Ctrl+digit]. PC sits next to Box on the rail but takes
-// Ctrl+6 so the 2.0 shortcuts (Ctrl+1..5) keep their meaning.
-const VIEWS = [["chats", "Chats", "chat", 1], ["box", "Box", "cpu", 2], ["pc", "PC", "terminal", 6], ["files", "Files", "folder", 3], ["drop", "Drop", "drop", 4], ["settings", "Settings", "sliders", 5]];
+// Ctrl+6 so the 2.0 shortcuts (Ctrl+1..5) keep their meaning; Mission sits
+// under Chats and takes Ctrl+7 for the same reason.
+const VIEWS = [["chats", "Chats", "chat", 1], ["mission", "Mission", "target", 7], ["box", "Box", "cpu", 2], ["pc", "PC", "terminal", 6], ["files", "Files", "folder", 3], ["drop", "Drop", "drop", 4], ["settings", "Settings", "sliders", 5]];
 const viewByKey = (n) => (VIEWS.find((v) => v[3] === n) || [])[0];
 
 // ---------- theme ----------
@@ -43,7 +45,8 @@ rail.querySelector(".rail-mark").replaceWith(h("div", { class: "rail-top" },
   h("div", { class: "rail-brand" }, h("img", { src: "helm-mark.svg", alt: "", class: "rail-mark" }), h("span", { class: "rail-label" }, "Helm"))));
 for (const [id, label, ic, key] of VIEWS) {
   rail.querySelector(".rail-nav").append(navBtn({ "data-view": id, onclick: () => showView(id) }, ic, label, `Ctrl+${key}`,
-    id === "drop" ? h("b", { class: "rail-badge hidden", id: "drop-badge" }) : null));
+    id === "drop" ? h("b", { class: "rail-badge hidden", id: "drop-badge" })
+      : id === "mission" ? h("b", { class: "rail-badge alert hidden", id: "mission-badge" }) : null));
 }
 rail.querySelector(".rail-foot").append(
   navBtn({ onclick: () => openPalette() }, "command", "Commands", "Ctrl+K"),
@@ -64,6 +67,13 @@ function toggleNav() {
 applyNav();
 on("setting", ({ k }) => { if (k === "navCollapsed") applyNav(); });
 on("drop-unread", (n) => { const b = $("drop-badge"); b.textContent = n > 9 ? "9+" : String(n); b.classList.toggle("hidden", !n); });
+// Mission: number of high-priority Needs-you rows (/mission/summary "urgent").
+on("mission-urgent", (n) => {
+  const b = $("mission-badge");
+  b.textContent = n > 99 ? "99+" : String(n);
+  b.classList.toggle("hidden", !n);
+  b.closest(".rail-btn").title = n ? `Mission: ${n} urgent (Ctrl+7)` : "Mission (Ctrl+7)";
+});
 
 // ---------- status bar (2.2) ----------
 // Connection to helmd, PC reachability, transfers in flight, current view.
@@ -220,6 +230,7 @@ function startApp() {
   loadHarnesses().catch(() => {});
   every(5000, () => app.unlocked && refreshSessions());
   startDropPolling();
+  startMissionPolling();
   if (!pcWatchStop) pcWatchStop = startPcWatch();
   emit("drop-unread", unreadCount());
 }
@@ -232,7 +243,7 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && !e.altKey && k === "k") { e.preventDefault(); if (!inModal) openPalette(); return; }
   if (e.ctrlKey && (k === "/" || e.code === "Slash")) { e.preventDefault(); showShortcuts(); return; }
   if (inModal) return;
-  if (e.ctrlKey && !e.shiftKey && /^Digit[1-6]$/.test(e.code)) { e.preventDefault(); showView(viewByKey(Number(e.code.slice(5)))); return; }
+  if (e.ctrlKey && !e.shiftKey && /^Digit[1-7]$/.test(e.code)) { e.preventDefault(); showView(viewByKey(Number(e.code.slice(5)))); return; }
   if (e.ctrlKey && e.shiftKey && /^Digit[1-3]$/.test(e.code)) { e.preventDefault(); showView("chats"); setTab(["changes", "preview", "terminal"][Number(e.code.slice(5)) - 1]); return; }
   if (e.ctrlKey && (k === "\\" || e.code === "Backslash")) { e.preventDefault(); if (app.view !== "chats") showView("chats"); emit("toggle-panel"); return; }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && k === "b") { e.preventDefault(); toggleNav(); return; }

@@ -67,6 +67,7 @@ export const SHORTCUTS = [
     ["Ctrl+L", "Lock Helm"],
     ["Ctrl+1 … 5", "Chats, Box, Files, Drop, Settings"],
     ["Ctrl+6", "PC (the Windows PC)"],
+    ["Ctrl+7", "Mission (box-wide dashboard)"],
     ["Ctrl+B", "Collapse or expand the navigation pane"],
     ["Shift+F10", "Context menu (or right-click)"],
     ["Esc", "Close dialog or palette"],
@@ -84,6 +85,13 @@ export const SHORTCUTS = [
     ["Shift+Enter", "New line"],
     ["/", "Slash commands (↑ ↓ Tab to pick)"],
     ["Ctrl+Enter", "Start (in New session)"],
+  ]],
+  ["Mission", [
+    ["↑ ↓ Enter", "Move through rows, open or expand"],
+    ["Delete / S", "Needs you: done / snooze"],
+    ["O / L", "Open folder / open link"],
+    ["Ctrl+F", "Search the current tab"],
+    ["Ctrl+R / F5", "Refresh Mission"],
   ]],
   ["Side panel", [
     ["Ctrl+\\", "Toggle the panel"],

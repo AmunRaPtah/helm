@@ -115,6 +115,9 @@ const P = {
   service: "M5 5h14v5H5zM5 14h14v5H5zM8 7.5h.01M8 16.5h.01",
   procs: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   dot: "M12 12h.01",
+  target: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 11.5v1",
+  graph: "M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM11 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7.9 6.5l8.2 1.9M6.8 7.8l3.4 8.4M16.9 10.6l-4.6 5.8",
+  snooze: "M12 5a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 9v4l2.5 2.5M4 4l3 2M20 4l-3 2",
 };
 export function icon(name, cls = "") {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");

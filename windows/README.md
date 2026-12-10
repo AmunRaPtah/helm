@@ -2,7 +2,8 @@
 
 A desktop client for helmd, built with Tauri 2: Chats (with a Changes / Preview / Terminal side
 panel), Box (dashboard, containers, services, processes, network, cron, quick actions, tmux, shell),
-Files and Drop.
+Files, Drop and Mission (the box-wide dashboard: Needs you, health, funnels, projects,
+opportunities, research and the project graph).
 It connects to the public mTLS route (`https://helm.178-18-250-254.sslip.io`) with its own client
 certificate (`CN=helm-windows-1`).
 
@@ -55,6 +56,7 @@ Ctrl+/ shows this list in the app. Ctrl+K opens the command palette, which reach
 | Ctrl+L | Lock Helm |
 | Ctrl+1 … 5 | Chats, Box, Files, Drop, Settings |
 | Ctrl+6 | PC (the Windows PC) |
+| Ctrl+7 | Mission (box-wide dashboard) |
 | Ctrl+B | Collapse or expand the navigation pane |
 | Esc | Close the dialog or palette |
 | Ctrl+N | New session (Ctrl+Enter starts it) |
