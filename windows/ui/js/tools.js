@@ -37,6 +37,68 @@ export function caption(kind, now = Date.now()) {
   return `${list[i]}…`;
 }
 
+// Playful filler while a turn thinks with nothing concrete to show. Nautical
+// where it fits (it is a helm), never cute at the user's expense.
+export const IDLE_PHRASES = [
+  "Thinking it through", "Gathering context", "Connecting the dots", "Weighing the options", "Sketching an approach",
+  "Reading between the lines", "Lining things up", "Checking assumptions", "Following the thread", "Mapping the terrain",
+  "Untangling the details", "Considering edge cases", "Drafting a plan", "Piecing it together", "Taking a closer look",
+  "Cross-checking", "Tracing the logic", "Sorting signal from noise", "Turning it over", "Testing an idea",
+  "Charting a course", "Steadying the helm", "Trimming the sails", "Reading the currents", "Plotting the route",
+  "Polishing the details", "Getting the facts straight", "Lining up the next step", "Double-checking the work",
+  "Finding the right words", "Balancing trade-offs", "Narrowing it down", "Taking soundings", "Squaring the corners",
+];
+export function idlePhrase(now = Date.now(), salt = 0) {
+  const i = Math.floor(now / 3400) + salt;
+  return `${IDLE_PHRASES[((i * 7) % IDLE_PHRASES.length + IDLE_PHRASES.length) % IDLE_PHRASES.length]}…`;
+}
+
+const base = (p) => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+const clipText = (s, n = 48) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+const host = (u) => { try { return new URL(u).host.replace(/^www\./, ""); } catch { return clipText(u, 40); } };
+/** What the agent is doing right now, from the tool name and input ("Reading build.py"). */
+export function activityPhrase(it) {
+  if (!it) return "";
+  const kind = toolKind(it.name);
+  const o = parseInput(it.input) || {};
+  const n = (it.name || "").toLowerCase();
+  switch (kind) {
+    case "terminal": {
+      if (typeof o.description === "string" && o.description.trim()) return clipText(o.description, 60);
+      const cmd = String(Array.isArray(o.command) ? o.command.join(" ") : o.command || o.cmd || "").trim();
+      const c = cmd.replace(/^(cd \S+ && |sudo |env \S+=\S+ )+/, "");
+      if (/\b(pytest|npm (run )?test|cargo test|go test|jest|vitest|unittest|node --test)\b/.test(c)) return "Running tests";
+      if (/\b(npm|pnpm|yarn) (i|install|add)\b|pip3? install|apt(-get)? install|cargo add/.test(c)) return "Installing packages";
+      if (/\b(build|tsc|cargo build|make|webpack|vite build)\b/.test(c)) return "Building";
+      if (/^git\b/.test(c)) return `Working with git${c.split(/\s+/)[1] ? ` (${c.split(/\s+/)[1]})` : ""}`;
+      if (/^(curl|wget|http)\b/.test(c)) return "Calling an endpoint";
+      if (/^(ls|find|tree|du|stat)\b/.test(c)) return "Looking around the files";
+      if (/^(cat|head|tail|sed -n|less)\b/.test(c)) return "Reading output";
+      if (/^(grep|rg|ag)\b/.test(c)) return "Searching the code";
+      if (/^sleep\b/.test(c)) return "Waiting a moment";
+      if (/^(python3?|node|deno|bun)\b/.test(c)) return "Running a script";
+      const w = c.split(/\s+/)[0];
+      return w ? `Running ${clipText(base(w), 24)}` : "Running a command";
+    }
+    case "read": return o.file_path || o.path ? `Reading ${clipText(base(o.file_path || o.path), 40)}` : "Reading";
+    case "edit": {
+      const p = o.file_path || o.path || ((editsOf(it)[0] || {}).path) || "";
+      return `${n.includes("write") || n.includes("create") ? "Writing" : "Editing"}${p ? ` ${clipText(base(p), 40)}` : " files"}`;
+    }
+    case "search":
+      if (o.pattern && n.includes("glob")) return `Finding ${clipText(o.pattern, 36)}`;
+      if (o.pattern || o.query) return `Searching for “${clipText(o.pattern || o.query, 34)}”`;
+      return "Searching";
+    case "web":
+      if (o.url) return `Reading ${host(o.url)}`;
+      if (o.query) return `Searching the web for “${clipText(o.query, 30)}”`;
+      return "Browsing the web";
+    case "agent": return o.description ? `Briefing a helper: ${clipText(o.description, 40)}` : "Briefing a helper";
+    case "todo": return "Updating the plan";
+    default: return `Using ${clipText(prettyName(it.name), 40)}`;
+  }
+}
+
 export function parseInput(input) {
   if (input && typeof input === "object") return input;
   const s = (input || "").trim();
@@ -273,23 +335,28 @@ export function toolBlock(it, { live = false, open = null } = {}) {
     if (it.output != null) {
       const out = h("details", { class: "tb-out", open: (it.output || "").split("\n").length <= 12 || it.isError },
         h("summary", {}, it.isError ? "Error output" : "Output", h("span", { class: "muted" }, ` · ${(it.output || "").split("\n").length} lines`)),
-        h("pre", { class: `mono ${it.isError ? "err" : ""}` }, clip(it.output) || "(no output)"));
+        h("pre", { class: `mono ${it.isError ? "err" : ""}` }, clip(it.output, it.full ? 200000 : 7000) || "(no output)"));
       body.append(out);
     }
   } else {
-    if (it.input && it.input.trim()) body.append(section("Input", prettyJSON(it.input)));
-    if (it.output != null) body.append(section(it.isError ? "Error" : "Output", it.output || "(no output)", it.isError));
+    if (it.input && String(it.input).trim()) body.append(section("Input", prettyJSON(it.input), false, it.full));
+    if (it.output != null) body.append(section(it.isError ? "Error" : "Output", it.output || "(no output)", it.isError, it.full));
+  }
+  if (it.inTrunc || it.outTrunc) {
+    const t = it.outTrunc || it.inTrunc;
+    body.append(h("button", { class: "linkbtn small tb-full", "data-full": it.id }, `Show all (${Number(t.len || 0).toLocaleString()} chars)`));
   }
   det.append(body);
   return det;
 }
-function section(title, text, bad = false) {
+function section(title, text, bad = false, full = false) {
   return h("div", { class: "tb-sec" },
     h("div", { class: `tb-sec-head ${bad ? "err" : ""}` }, title,
       h("button", { class: "linkbtn small", onclick: (e) => { e.preventDefault(); navigator.clipboard.writeText(text); e.target.textContent = "Copied"; setTimeout(() => (e.target.textContent = "Copy"), 1200); } }, "Copy")),
-    h("pre", { class: `mono ${bad ? "err" : ""}` }, clip(text)));
+    h("pre", { class: `mono ${bad ? "err" : ""}` }, clip(text, full ? 200000 : 7000)));
 }
-const clip = (s) => { s = String(s ?? ""); return s.length > 6000 ? `${s.slice(0, 6000)}\n…` : s; };
+// Compacted history is already head + tail; a fully loaded result shows up to 200k.
+const clip = (s, n = 6000) => { s = String(s ?? ""); return s.length > n ? `${s.slice(0, n)}\n…` : s; };
 function prettyJSON(s) { const o = parseInput(s); return o ? JSON.stringify(o, null, 2) : s; }
 export function prettyName(n) { return (n || "tool").replace(/^mcp__([^_]+)__/, "$1 · "); }
 export const shortPath = (p) => { const parts = (p || "").split("/"); return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : p; };
@@ -301,3 +368,26 @@ export function planList(plan) {
 }
 
 export { esc };
+
+/**
+ * Compact glass chip for one tool call in a live run. Entry and the check
+ * morph play only for calls that arrived or finished in the last moment
+ * (addedAt/doneAt are set for live events only), so re-renders and history
+ * stay still.
+ */
+export function toolChip(it, { live = false, open = false, now = Date.now() } = {}) {
+  const kind = toolKind(it.name);
+  const st = it.isError ? "bad" : it.output == null ? (live ? "run" : "idle") : "ok";
+  const fresh = it.addedAt && now - it.addedAt < 450;
+  const just = it.doneAt && now - it.doneAt < 700;
+  const edits = editsOf(it);
+  const arg = edits.length && edits[0].path ? shortPath(edits[0].path) : clipText(oneLine(it), 46);
+  return h("button", {
+    class: `tchip k-${kind} ${st}${fresh ? " fresh" : ""}${just ? " just" : ""}${open ? " open" : ""}`, "data-chip": it.id,
+    "aria-expanded": open ? "true" : "false", title: `${prettyName(it.name)}${oneLine(it) ? `\n${oneLine(it)}` : ""}`,
+  },
+  h("span", { class: "tc-ico" }, icon(KIND_ICON[kind] || "gear")),
+  h("span", { class: "tc-name" }, prettyName(it.name)),
+  arg ? h("span", { class: "tc-arg mono" }, arg) : null,
+  h("span", { class: "tc-st" }, st === "run" ? h("i", { class: "tc-spin" }) : st === "ok" ? icon("check", "tc-check") : st === "bad" ? icon("warn") : null));
+}

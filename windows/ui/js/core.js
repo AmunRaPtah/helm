@@ -106,6 +106,7 @@ const P = {
   wrench: "M14 6a4 4 0 0 0 5 5l-9 9-3-3 9-9a4 4 0 0 1-2-2z",
   pulse: "M3 12h4l3-7 4 14 3-7h4",
   network: "M12 3v6M5 21v-4h14v4M12 9a2 2 0 1 0 0 .1M12 11v6",
+  tag: "M3 12.5V4h8.5l9.5 9.5-8 8zM7.5 7.5h.01",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   burst: "M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4 4M15 15l4 4M5 19l4-4M15 9l4-4",
@@ -140,6 +141,43 @@ export function ago(ts) {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
   return new Date(ts * 1000).toLocaleDateString();
+}
+// Absolute times for chats (24h, day-first, fixed names so every Windows locale reads the same).
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MO_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/** "14:32" today, "9 Dec, 14:32" this year, else "9 Dec 2025, 14:32". ts in seconds. */
+export function when(ts, now = new Date()) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  if (sameDay(d, now)) return hhmm(d);
+  return `${d.getDate()} ${MO[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`}, ${hhmm(d)}`;
+}
+/** "Tue 9 Dec 2026, 14:41" */
+export function whenLong(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]} ${d.getFullYear()}, ${hhmm(d)}`;
+}
+/** Chat-list bucket by last activity: {key, label}, newest buckets first. */
+export function dayBucket(ts, now = new Date()) {
+  const d = new Date((ts || 0) * 1000);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const t = d.getTime();
+  if (t >= start) return { key: "today", label: "Today" };
+  if (t >= start - 864e5) return { key: "yesterday", label: "Yesterday" };
+  if (t >= start - 7 * 864e5) return { key: "week", label: "Previous 7 days" };
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return { key: "month", label: "Earlier this month" };
+  return { key: `m${d.getFullYear()}-${d.getMonth()}`, label: `${MO_LONG[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`}` };
+}
+/** "42s", "3:07", "1:02:09" from milliseconds. */
+export function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = String(s % 60).padStart(2, "0");
+  return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 export const kfmt = (n) => (n == null ? "?" : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 export const bytes = (n) => {

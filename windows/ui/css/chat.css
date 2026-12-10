@@ -1,0 +1,256 @@
+/* Helm for Windows: chat 2.4. Glass surfaces, the live status card (3D orb),
+   streaming text, tool chips, the dated and categorised chat list. Loaded
+   after fluent.css. Only the live message, the status card and the running
+   chip animate; history is static. prefers-reduced-motion drops to plain
+   fades (style.css already stops every animation), and decorative loops
+   pause while the window is hidden (body.app-hidden). */
+
+:root, [data-theme="dark"] {
+  --glass: color-mix(in srgb, var(--raised) 62%, transparent);
+  --glass-strong: color-mix(in srgb, var(--raised) 80%, transparent);
+  --glass-stroke: #ffffff14;
+  --glass-hi: inset 0 1px 0 #ffffff12, inset 0 0 0 1px #ffffff06;
+  --glass-shadow: 0 1px 2px #0000004d, 0 8px 24px -10px #000000b3, 0 24px 48px -24px #00000080;
+  --glass-blur: blur(18px) saturate(1.5);
+  --fade-bg: var(--bg);
+  --user-glass: linear-gradient(180deg, color-mix(in srgb, var(--lime) 11%, var(--raised-high)), color-mix(in srgb, var(--lime) 5%, var(--raised)));
+  --orb-a: #e4ff7a; --orb-b: #c6f432; --orb-c: #4f7a00;
+}
+[data-theme="light"] {
+  --glass: color-mix(in srgb, #ffffff 68%, transparent);
+  --glass-strong: color-mix(in srgb, #ffffff 84%, transparent);
+  --glass-stroke: #0000000f;
+  --glass-hi: inset 0 1px 0 #ffffffcc, inset 0 0 0 1px #ffffff80;
+  --glass-shadow: 0 1px 2px #0000000f, 0 8px 22px -10px #00000026, 0 22px 44px -26px #0000001f;
+  --user-glass: linear-gradient(180deg, color-mix(in srgb, var(--lime) 10%, #ffffff), color-mix(in srgb, var(--lime) 6%, var(--raised)));
+  --orb-a: #b8f03a; --orb-b: #7cb800; --orb-c: #3d6000;
+}
+
+/* ---------- layout: the composer floats over the transcript ---------- */
+.chat-body { position: relative; }
+.chat-scroll { padding-bottom: calc(var(--comp-h, 96px) + 18px); overflow-anchor: none; scroll-padding-bottom: var(--comp-h, 96px); }
+.chat-body > .composer-wrap {
+  position: absolute; left: 0; right: 10px; bottom: 0; z-index: 3; padding: 26px 24px 14px; pointer-events: none;
+  background: linear-gradient(to top, var(--fade-bg) 30%, color-mix(in srgb, var(--fade-bg) 70%, transparent) 62%, transparent);
+}
+.chat-body > .composer-wrap .chat-col { pointer-events: auto; }
+.chat-body .composer {
+  background: var(--glass-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-stroke); box-shadow: var(--glass-hi), var(--glass-shadow); border-radius: 12px;
+}
+.chat-body .composer:focus-within { border-color: var(--lime-a30); box-shadow: var(--glass-hi), var(--glass-shadow), 0 0 0 3px var(--lime-a08); }
+.chat-body .plan-card { background: var(--glass-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-color: var(--glass-stroke); box-shadow: var(--glass-hi), var(--glass-shadow); border-radius: 10px; }
+.send-btn { box-shadow: 0 1px 0 #ffffff40 inset, 0 4px 14px -6px var(--lime); }
+
+/* jump: a round arrow, or a "New output" pill when output arrived off-screen */
+.chat-body > .jump { bottom: calc(var(--comp-h, 96px) + 10px); right: 28px; z-index: 4; background: var(--glass-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border-color: var(--glass-stroke); box-shadow: var(--glass-hi), var(--glass-shadow); transition: width 0.25s var(--ease); }
+.jump.pill { width: auto; height: 32px; padding: 0 14px 0 10px; border-radius: 999px; display: inline-flex; gap: 6px; align-items: center; font: 600 12.5px var(--sans); color: var(--lime); left: 50%; right: auto; transform: translateX(-50%); animation: pill-in 0.32s var(--ease); }
+.jump.pill svg { width: 15px; height: 15px; }
+@keyframes pill-in { from { opacity: 0; transform: translate(-50%, 8px) scale(0.94); } }
+
+/* ---------- header ---------- */
+.ch-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ch-line .ch-title { min-width: 0; }
+.ch-sub { display: flex; gap: 0; min-width: 0; font-size: 11.5px; color: var(--text3); overflow: hidden; white-space: nowrap; }
+.ch-sub > span { overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; }
+.ch-sub > span:first-child { flex: 0 1 auto; }
+.ch-sub > span + span::before { content: "·"; margin: 0 7px; color: var(--line-strong); }
+.ch-title.retitle { animation: retitle 0.7s var(--ease); }
+@keyframes retitle { 0% { opacity: 0; filter: blur(6px); transform: translateY(4px); } 60% { opacity: 1; filter: blur(0); } 100% { transform: none; } }
+.conn-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text3); transition: background 0.3s, box-shadow 0.3s; }
+.conn-dot.live { background: var(--lime); box-shadow: 0 0 0 3px var(--lime-a08); }
+.conn-dot.wait { background: var(--text3); }
+.conn-dot.off { background: var(--amber); animation: pulse-soft 1.2s infinite; }
+.cat-chip, .sb-rcat, .sb-cat { --cc: var(--text3); }
+.cat-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 2px 9px 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--cc) 30%, transparent); background: color-mix(in srgb, var(--cc) 10%, transparent); color: var(--text2); font: 500 11.5px var(--sans); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--cc) 55%, transparent); }
+.cat-chip i, .sb-rcat i, .sb-cat i { width: 6px; height: 6px; border-radius: 50%; background: var(--cc); flex: none; }
+@container (max-width: 640px) { .cat-chip { display: none; } }
+
+/* ---------- transcript ---------- */
+.msg { animation: none; }
+.msg.enter, .line.enter { animation: msg-in 0.42s var(--ease) both; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(10px) scale(0.985); filter: blur(3px); } }
+.msg.user .bubble { background: var(--user-glass); border: 1px solid color-mix(in srgb, var(--lime) 16%, var(--glass-stroke)); box-shadow: var(--glass-hi), 0 6px 18px -12px #0000008c; border-radius: 14px 14px 5px 14px; }
+.msg.user .msg-time { font-size: 10.5px; color: var(--text3); margin-top: 3px; opacity: 0; transition: opacity 0.2s; font-variant-numeric: tabular-nums; }
+.msg.user:hover .msg-time { opacity: 1; }
+.chat-top { min-height: 4px; display: flex; justify-content: center; margin-bottom: 14px; }
+.chat-top:empty { margin: 0; }
+.top-line { width: 100%; gap: 10px; }
+.top-line .spinner { width: 12px; height: 12px; }
+.top-more { display: inline-flex; gap: 4px; align-items: center; color: var(--text2); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); }
+.top-more:hover { color: var(--lime); border-color: var(--lime-a30); }
+.rot-up { transform: rotate(-90deg); width: 13px; height: 13px; }
+/* opening skeleton: a few soft shapes in the transcript's rhythm */
+.chat-skel { width: 100%; display: flex; flex-direction: column; gap: 14px; padding-top: 8px; }
+.chat-skel .sk { display: block; border-radius: 12px; background: linear-gradient(90deg, var(--raised) 0%, var(--raised-high) 50%, var(--raised) 100%); background-size: 200% 100%; animation: bx-shimmer 1.4s linear infinite; }
+.chat-skel .u { align-self: flex-end; width: 42%; height: 40px; }
+.chat-skel .a { width: 88%; height: 14px; border-radius: 6px; } .chat-skel .a.s { width: 64%; }
+.chat-skel .t { width: 52%; height: 38px; border-radius: 10px; }
+
+/* streaming message: committed blocks rise in, the newest words un-blur, a glowing caret leads */
+.msg.assistant.live .lv-blk.in { animation: blk-in 0.38s var(--ease) both; }
+@keyframes blk-in { from { opacity: 0.4; filter: blur(2px); } }
+.msg.assistant.live .lv-tail:empty { display: none; }
+.fr { animation: word-in 0.52s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes word-in { from { opacity: 0; filter: blur(4px); color: var(--lime); } 45% { opacity: 0.85; } to { opacity: 1; filter: blur(0); } }
+.caret { display: inline-block; width: 8px; height: 1.05em; margin-left: 2px; vertical-align: -0.16em; border-radius: 2px; background: linear-gradient(180deg, var(--orb-a), var(--lime)); box-shadow: 0 0 10px var(--lime), 0 0 22px var(--lime-a30); animation: caret 1.05s ease-in-out infinite; }
+.lv-tail > .caret, .lv-stable > .caret { display: block; margin: 2px 0 0; }
+@keyframes caret { 0%, 100% { opacity: 1; transform: scaleY(1); } 50% { opacity: 0.35; transform: scaleY(0.82); } }
+.code.streaming { position: relative; }
+.code.streaming::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--lime) 9%, transparent) 50%, transparent 70%); background-size: 250% 100%; animation: code-sheen 1.6s linear infinite; }
+@keyframes code-sheen { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+.msg.assistant.settle { animation: settle 0.9s var(--ease); }
+@keyframes settle { 0% { filter: drop-shadow(0 0 0 transparent); } 30% { filter: drop-shadow(0 0 10px var(--lime-a15)); } 100% { filter: none; } }
+
+/* ---------- glass: activity runs and tool blocks ---------- */
+.activity { background: var(--glass); border: 1px solid var(--glass-stroke); box-shadow: var(--glass-hi); border-radius: 12px; animation: none; }
+.activity.act-done.settle { animation: run-settle 0.6s var(--ease); }
+@keyframes run-settle { from { transform: scale(0.985); box-shadow: var(--glass-hi), 0 0 0 3px var(--lime-a15); } }
+.act-fold { border-radius: 12px; }
+details.tb { background: var(--glass); border-color: var(--glass-stroke); box-shadow: var(--glass-hi); }
+.act-live { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 9px; }
+.act-live .act-items { padding: 0; }
+.act-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.tb-full { align-self: flex-start; }
+
+/* tool chips */
+.tchip {
+  --k: var(--text2);
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 28px; padding: 0 9px 0 7px;
+  border-radius: 999px; border: 1px solid var(--glass-stroke); background: var(--glass-strong); color: var(--text);
+  box-shadow: var(--glass-hi), 0 2px 8px -4px #0006; font: 500 12px var(--sans); cursor: pointer; position: relative; overflow: hidden;
+  transition: border-color 0.2s, background 0.2s, transform 0.15s var(--ease);
+}
+.tchip:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.tchip.open { border-color: var(--lime-a30); background: color-mix(in srgb, var(--lime) 8%, var(--glass-strong)); }
+.tchip.more { color: var(--text2); padding: 0 11px; }
+.tc-ico { display: inline-grid; color: var(--k); }
+.tc-ico svg { width: 14px; height: 14px; }
+.tc-name { font-weight: 600; flex: none; }
+.tc-arg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); font-size: 11.5px; max-width: 280px; }
+.tc-st { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; }
+.tc-st svg { width: 13px; height: 13px; }
+.tchip.ok .tc-st { color: var(--lime); }
+.tchip.bad { border-color: color-mix(in srgb, var(--red) 40%, transparent); background: color-mix(in srgb, var(--red) 8%, var(--glass-strong)); }
+.tchip.bad .tc-st, .tchip.bad .tc-ico { color: var(--red); }
+.tchip.run { border-color: var(--lime-a30); }
+.tchip.run::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--lime) 16%, transparent) 50%, transparent 75%); background-size: 220% 100%; animation: code-sheen 1.3s linear infinite; pointer-events: none; }
+.tc-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--lime-a30); border-top-color: var(--lime); animation: spin 0.7s linear infinite; }
+.tchip.fresh { animation: chip-in 0.45s var(--ease) both; }
+@keyframes chip-in { from { opacity: 0; transform: translateY(6px) scale(0.9) rotateX(40deg); filter: blur(3px); } }
+.tchip.just .tc-check path { stroke-dasharray: 22; stroke-dashoffset: 22; animation: draw 0.45s 0.05s var(--ease) forwards; }
+.tchip.just .tc-st { animation: pop-st 0.5s var(--ease); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes pop-st { 0% { transform: scale(0.4); } 60% { transform: scale(1.25); } 100% { transform: none; } }
+.k-terminal { --k: #7dd3a8; } .k-read { --k: #6aa8ff; } .k-edit { --k: #f5b14c; } .k-search { --k: #b18cff; }
+.k-web { --k: #38bdf8; } .k-agent { --k: #ff7eb6; } .k-todo { --k: var(--lime); } .k-other { --k: var(--text2); }
+[data-theme="light"] .k-terminal { --k: #10865e; } [data-theme="light"] .k-read { --k: #2f6fd6; } [data-theme="light"] .k-edit { --k: #a86600; }
+[data-theme="light"] .k-search { --k: #7446d0; } [data-theme="light"] .k-web { --k: #0a7fb0; } [data-theme="light"] .k-agent { --k: #c2336f; }
+
+/* ---------- the live status card ---------- */
+.live-banner:not(:empty) { margin-top: 14px; }
+.scard {
+  display: none; position: relative; margin-top: 16px; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 12px 16px 12px 12px; border-radius: 16px; border: 1px solid var(--glass-stroke);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--lime) 9%, transparent), transparent 55%),
+    var(--glass);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-hi), var(--glass-shadow); overflow: hidden; isolation: isolate;
+}
+.scard.on { display: grid; animation: card-in 0.5s var(--ease) both; }
+.scard::after { /* a slow light sweep across the glass */
+  content: ""; position: absolute; inset: -1px; z-index: -1; pointer-events: none; opacity: 0.7;
+  background: linear-gradient(110deg, transparent 35%, color-mix(in srgb, var(--lime) 7%, transparent) 50%, transparent 65%);
+  background-size: 300% 100%; animation: sweep 4.5s ease-in-out infinite;
+}
+@keyframes sweep { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+@keyframes card-in { from { opacity: 0; transform: perspective(700px) rotateX(-18deg) translateY(10px) scale(0.97); filter: blur(4px); } }
+.scard.done { animation: card-out 1.8s var(--ease) both; }
+@keyframes card-out { 0% { transform: none; } 15% { transform: scale(1.015); box-shadow: var(--glass-hi), var(--glass-shadow), 0 0 0 3px var(--lime-a15); } 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(4px) scale(0.98); filter: blur(2px); } }
+.scard.done .orb-3d, .scard.done .orb-core { animation-play-state: paused; }
+
+.sc-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sc-phrase { position: relative; height: 21px; font: 600 14.5px/21px var(--display); color: var(--text); perspective: 400px; }
+.sc-phrase .ph { position: absolute; left: 0; top: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform-origin: 50% 100%; animation: ph-in 0.46s var(--ease) both; }
+.sc-phrase .ph.out { animation: ph-out 0.4s var(--ease) both; }
+@keyframes ph-in { from { opacity: 0; transform: rotateX(-70deg) translateY(8px); filter: blur(4px); } }
+@keyframes ph-out { to { opacity: 0; transform: rotateX(70deg) translateY(-8px); filter: blur(4px); } }
+.scard.done .sc-phrase { color: var(--lime); }
+.sc-detail { font-size: 11.5px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
+.sc-detail:empty { display: none; }
+.sc-meta { font-size: 11px; color: var(--text3); white-space: pre; }
+.sc-stage { position: relative; width: 88px; height: 56px; border-radius: 10px; background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--glass-stroke); overflow: hidden; box-shadow: inset 0 1px 6px #00000033; animation: fade 0.3s; }
+
+/* the orb: a lit sphere inside three tilted rings, all transform-only (GPU) */
+.orb { --px: 0; --py: 0; position: relative; width: 52px; height: 52px; perspective: 260px; justify-self: center; }
+.orb-3d { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(calc(var(--py) * -24deg + 8deg)) rotateY(calc(var(--px) * 30deg)); transition: transform 0.4s var(--ease); }
+.orb .ring { position: absolute; inset: 2px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--lime) 55%, transparent); box-shadow: 0 0 8px var(--lime-a15); transform-style: preserve-3d; }
+.orb .r1 { animation: ring1 3.2s linear infinite; }
+.orb .r2 { inset: 6px; border-color: color-mix(in srgb, var(--lime) 35%, transparent); animation: ring2 4.6s linear infinite; }
+.orb .r3 { inset: -2px; border-style: dashed; border-color: color-mix(in srgb, var(--lime) 25%, transparent); animation: ring3 7s linear infinite; }
+@keyframes ring1 { from { transform: rotateX(68deg) rotateZ(0); } to { transform: rotateX(68deg) rotateZ(360deg); } }
+@keyframes ring2 { from { transform: rotateY(64deg) rotateZ(0); } to { transform: rotateY(64deg) rotateZ(-360deg); } }
+@keyframes ring3 { from { transform: rotateX(-50deg) rotateY(30deg) rotateZ(0); } to { transform: rotateX(-50deg) rotateY(30deg) rotateZ(360deg); } }
+.orb-core {
+  position: absolute; inset: 13px; border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #ffffffd9 0 6%, var(--orb-a) 18%, var(--orb-b) 48%, var(--orb-c) 100%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--lime) 55%, transparent), inset -3px -4px 8px #00000059;
+  animation: breathe 2.6s ease-in-out infinite;
+}
+@keyframes breathe { 0%, 100% { transform: scale(1); box-shadow: 0 0 14px color-mix(in srgb, var(--lime) 45%, transparent), inset -3px -4px 8px #00000059; } 50% { transform: scale(1.08); box-shadow: 0 0 26px color-mix(in srgb, var(--lime) 70%, transparent), inset -3px -4px 8px #00000059; } }
+.orb-glyph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--on-lime); z-index: 1; }
+[data-theme="light"] .orb-glyph { color: #fff; }
+.orb-glyph svg { width: 14px; height: 14px; stroke-width: 2.2; }
+.orb-glyph.swap { animation: glyph-flip 0.5s var(--ease); }
+@keyframes glyph-flip { from { transform: rotateY(90deg) scale(0.6); opacity: 0; } }
+/* activity tints: the orb takes the colour of what is happening */
+.scard[data-kind="terminal"] .ring, .scard[data-kind="read"] .ring, .scard[data-kind="search"] .ring,
+.scard[data-kind="web"] .ring, .scard[data-kind="agent"] .ring, .scard[data-kind="edit"] .ring { border-color: color-mix(in srgb, var(--k) 60%, transparent); }
+.scard[data-kind="terminal"] { --k: #7dd3a8; } .scard[data-kind="read"] { --k: #6aa8ff; } .scard[data-kind="edit"] { --k: #f5b14c; }
+.scard[data-kind="search"] { --k: #b18cff; } .scard[data-kind="web"] { --k: #38bdf8; } .scard[data-kind="agent"] { --k: #ff7eb6; }
+.scard[data-kind="write"] .orb-core { animation-duration: 1.4s; }
+
+/* ---------- chat list ---------- */
+.sb-head { gap: 8px; }
+.sb-brand { flex: 1; }
+.sb-mode { padding: 1px; }
+.sb-mode .seg-b { padding: 3px 6px; display: inline-grid; place-items: center; }
+.sb-mode svg { width: 14px; height: 14px; }
+.sb-cats { display: flex; gap: 5px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; flex: none; mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.sb-cats::-webkit-scrollbar { display: none; }
+.sb-cat { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--text2); font: 500 11.5px var(--sans); cursor: pointer; white-space: nowrap; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.sb-cat .num { color: var(--text3); font-size: 10.5px; }
+.sb-cat:hover { color: var(--text); border-color: var(--line-strong); }
+.sb-cat.on { color: var(--text); border-color: color-mix(in srgb, var(--cc) 55%, transparent); background: color-mix(in srgb, var(--cc) 14%, transparent); }
+.sb-cat.on:first-child { border-color: var(--lime-a30); background: var(--lime-a08); }
+.sb-dhead { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px; font: 600 11px var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--text3); background: color-mix(in srgb, var(--obsidian) 86%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-radius: var(--r-sm); }
+.sb-dhead > span:first-child { flex: 1; }
+.sb-group.by-date { margin-bottom: 2px; }
+.sb-rtop { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.sb-rtop .sb-rtitle { flex: 1; min-width: 0; }
+.sb-rtitle.retitle { animation: retitle 0.7s var(--ease); }
+.sb-rtime { margin-top: 0; }
+.sb-rmeta { gap: 7px; }
+.sb-rcat { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--text2); max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.sb-rproj { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-family: var(--mono); font-size: 10.5px; }
+.sb-live { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 10px; flex: none; }
+.sb-live i { width: 2px; height: 100%; border-radius: 1px; background: var(--lime); transform-origin: bottom; animation: eq 0.9s ease-in-out infinite; }
+.sb-live i:nth-child(2) { animation-delay: -0.3s; } .sb-live i:nth-child(3) { animation-delay: -0.6s; }
+@keyframes eq { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+.sb-empty .linkbtn { display: block; margin: 8px auto 0; }
+
+/* ---------- low power + reduced motion ---------- */
+body.app-hidden .scard *, body.app-hidden .scard::after, body.app-hidden .caret, body.app-hidden .tchip.run::before,
+body.app-hidden .sb-live i, body.app-hidden .code.streaming::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .orb .ring { display: none; }
+  .scard::after, .code.streaming::after, .tchip.run::before { display: none; }
+  .sc-phrase .ph.out { display: none; }
+  .orb-3d { transition: none; }
+}
+/* committed blocks keep the paragraph rhythm of the final render */
+.msg.assistant.live .lv-blk > :last-child { margin-bottom: 10px; }
+/* light theme: the inline-code tint (style.css) out-ranked ".code pre code" and boxed every line of a code block */
+[data-theme="light"] .md .code pre code { background: none; border: 0; padding: 0; }

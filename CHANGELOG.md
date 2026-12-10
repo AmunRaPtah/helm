@@ -10,6 +10,16 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Windows 2.4.0 (2026-12-10)
+- New: **Mission** view (Ctrl+7, under Chats). The box-wide dashboard now lives inside Helm, with a red badge counting urgent items. Needs you (Done, Snooze, Undo, Restore all), box health, grant, job and campaign funnels, projects (New chat here, Open folder), opportunities, research and an interactive project graph. Links open in the browser.
+- New: **chats open at the latest message almost at once**, and older history loads as you scroll up without the view jumping. Huge tool outputs are trimmed, with a "Show all" button. Chats used to replay their whole history from the first event on open.
+- New: **live status card** while the agent works: a 3D glass orb, a phrase from the actual activity ("Reading build.py", "Running tests"), 34 idle phrases, elapsed time and the step count.
+- New: replies **stream in smoothly** word by word with a glowing caret, and code blocks light up when finished. Tool calls are compact glass chips that show running, done or failed and expand on click. A "↓ New output" pill appears when you're scrolled up, and dropped connections resume silently.
+- New: the **chat list is grouped by date** (Today, Yesterday, Previous 7 days, by month) or by project, with category filter chips and search. Each row shows the category, project, harness and time. The header shows when the chat was started and last active. Chats **name themselves** after the first message, and you can change the category from the header.
+- Fix: a list poll could flip a finished chat back to "running", leaving Stop stuck. Resume, Rename and Retry could act on whichever chat was open instead of the one that asked. A turn ended by an interrupt could stay "streaming" forever. A late delta could duplicate text. Tool results whose call sat on an older page showed as an anonymous "tool".
+- Fix: rows replayed their entrance animation on every re-render; the reconnect banner restarted its spinner every tick; sent messages flickered; the list rebuilt every 5 s even when unchanged, swallowing clicks; in the light theme, code blocks had a grey box on every line.
+- Motion respects Windows' reduce-motion setting and pauses while Helm is hidden.
+
 ## iOS 1.8.1 (2026-12-10)
 - Fix: **Back works again in Drop's folders.** The "Box folder" and "On this iPhone" links in Drop's folder menu were links inside a menu, which SwiftUI pushes unreliably. Those screens could open without a working Back button or swipe. They now open the standard way.
 - Fix: **no more More tab.** With Mission added there were six tabs, so iOS put PC and Files under More. That wrapped them in a second navigation layer and broke Back inside them. Box and PC now share one tab with a **Box | PC** switch (it remembers your choice), so the bar holds Chats, Mission, Drop, Box and Files.

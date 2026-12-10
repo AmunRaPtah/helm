@@ -1,21 +1,24 @@
-// Project sidebar: sessions grouped by working folder, status dots, search,
-// and the composer-first "New session" flow.
-import { api, h, icon, ago, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath, contextMenu, copyText, put } from "./core.js";
+// Chat list: grouped by last activity (Today, Yesterday, ...) or by project
+// folder, filtered by category and search, auto-titles crossfading in; plus
+// the composer-first "New session" flow.
+import { api, h, icon, when, whenLong, dayBucket, tilde, hstyle, enc, toast, fail, modal, on, emit, settings, $, provideCommands, U, isPcSession, isWinPath, contextMenu, copyText, put } from "./core.js";
 import { store, loadHarnesses, harnessOf, refreshSessions, sessionStatus, STATUS_LABEL } from "./sessions.js";
-import { openChat, currentChat, modelPicker, rename, removeChat } from "./chat.js";
+import { openChat, currentChat, modelPicker, rename, removeChat, catColor, chooseCategory } from "./chat.js";
 
 let ui = null;
 let query = "";
 let focusIdx = -1;
 
 export function mountSidebar(el) {
-  const q = h("input", { type: "search", class: "sb-search", placeholder: "Search sessions", spellcheck: "false" });
-  ui = { el, q, list: h("div", { class: "sb-list", role: "tree" }) };
+  const q = h("input", { type: "search", class: "sb-search", placeholder: "Search chats, projects", spellcheck: "false" });
+  ui = { el, q, list: h("div", { class: "sb-list", role: "tree" }), cats: h("div", { class: "sb-cats", role: "toolbar", "aria-label": "Filter by category" }), mode: h("div", { class: "sb-mode seg", role: "group", "aria-label": "Group chats by" }) };
   el.append(
     h("div", { class: "sb-head" },
-      h("div", { class: "sb-brand" }, h("img", { src: "helm-mark.svg", alt: "" }), h("span", {}, "Sessions")),
+      h("div", { class: "sb-brand" }, h("img", { src: "helm-mark.svg", alt: "" }), h("span", {}, "Chats")),
+      ui.mode,
       h("button", { class: "btn primary small sb-new", title: "New session (Ctrl+N)", onclick: () => newSession() }, icon("plus"), "New")),
     h("div", { class: "sb-tools" }, icon("search", "sb-q-ico"), q),
+    ui.cats,
     ui.list,
     h("div", { class: "sb-resize", title: "Drag to resize" }));
   q.addEventListener("input", () => { query = q.value.trim().toLowerCase(); focusIdx = -1; render(); });
@@ -25,6 +28,8 @@ export function mountSidebar(el) {
   on("chat-open", render);
   on("chat-close", render);
   on("new-session", () => newSession());
+  // The day buckets roll over at midnight even when nothing else changes.
+  setInterval(() => render(), 60000);
   render();
 }
 export const focusSearch = () => { if (ui) { window.helmShowView("chats"); ui.q.focus(); ui.q.select(); } };
@@ -52,61 +57,117 @@ export function resizer(handle, el, key, min, max, cssVar, dir) {
   handle.addEventListener("dblclick", () => { settings.set(key, key === "sidebarWidth" ? 280 : 440); document.documentElement.style.setProperty(cssVar, `${settings.get(key)}px`); });
 }
 
+const base = (p) => (p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p || "";
 function matches(s) {
+  const cat = settings.get("chatCat") || "";
+  if (cat && (s.category || "General") !== cat) return false;
   if (!query) return true;
-  const hay = `${s.title || ""} ${s.id} ${s.cwd || ""} ${s.harness} ${s.model || ""}`.toLowerCase();
+  const hay = `${s.title || ""} ${s.id} ${s.cwd || ""} ${s.category || ""} ${s.harness} ${s.model || ""}`.toLowerCase();
   return query.split(/\s+/).every((t) => hay.includes(t));
 }
-function groups() {
+const sorted = () => [...store.sessions].sort((a, b) => (b.updated || 0) - (a.updated || 0));
+/** [[key, label, sessions]] by folder (project mode) or by last activity (date mode). */
+function groups(mode) {
   const by = new Map();
-  for (const s of store.sessions) {
+  const now = new Date();
+  for (const s of sorted()) {
     if (!matches(s)) continue;
-    const k = s.cwd || "(no folder)";
-    if (!by.has(k)) by.set(k, []);
-    by.get(k).push(s);
+    let k, label;
+    if (mode === "project") { k = s.cwd || "(no folder)"; label = k; }
+    else ({ key: k, label } = dayBucket(s.updated || s.created, now));
+    if (!by.has(k)) by.set(k, [k, label, []]);
+    by.get(k)[2].push(s);
   }
-  // Groups ordered by their most recent session (list is updated-desc already).
-  return [...by.entries()];
+  return [...by.values()];
 }
 
+let lastSig = "";
+const titles = new Map(); // id -> last title shown, to crossfade auto-titles in
 function render() {
   if (!ui) return;
   const openId = currentChat() && currentChat().id;
+  const mode = settings.get("sbGroup") === "project" ? "project" : "date";
+  const cat = settings.get("chatCat") || "";
+  // The list is polled every few seconds; skip the DOM work (and keep hover) when nothing changed.
+  const sig = JSON.stringify([openId, query, cat, mode, settings.get("collapsed"), dayBucket(Date.now() / 1000).key, new Date().getDate(),
+    store.connected, store.sessions.map((s) => [s.id, s.title, s.state, s.updated, s.category, s.cwd, s.harness, s.model, sessionStatus(s, openId)])]);
+  if (sig === lastSig) return;
+  lastSig = sig;
+  renderMode(mode);
+  renderCats(cat);
   const collapsed = new Set(settings.get("collapsed") || []);
-  const gs = groups();
+  const gs = groups(mode);
   if (!store.sessions.length) {
     ui.list.replaceChildren(h("div", { class: "sb-empty muted small" }, store.connected === false ? "Can't reach helmd." : "No sessions yet."));
     return;
   }
-  if (!gs.length) { ui.list.replaceChildren(h("div", { class: "sb-empty muted small" }, `Nothing matches "${query}"`)); return; }
-  ui.list.replaceChildren(...gs.map(([cwd, list]) => {
-    const shut = !query && collapsed.has(cwd);
+  if (!gs.length) {
+    ui.list.replaceChildren(h("div", { class: "sb-empty muted small" }, query ? `Nothing matches "${query}"` : `No chats in ${cat}`,
+      cat ? h("button", { class: "linkbtn small", onclick: () => settings.set("chatCat", "") || render() }, "Show all") : null));
+    return;
+  }
+  const now = new Date();
+  ui.list.replaceChildren(...gs.map(([key, label, list]) => {
+    const shut = !query && mode === "project" && collapsed.has(key);
     const live = list.filter((s) => s.state === "running").length;
     const unread = list.filter((s) => sessionStatus(s, openId) === "done").length;
-    const name = cwd.split("/").filter(Boolean).pop() || cwd;
+    if (mode === "date") {
+      return h("div", { class: "sb-group by-date", role: "group", "aria-label": label },
+        h("div", { class: "sb-dhead" }, h("span", {}, label), live ? h("span", { class: "sb-gbadge run", title: `${live} running` }, live) : null, h("span", { class: "sb-gcount num" }, list.length)),
+        h("div", { class: "sb-items" }, list.map((s) => row(s, openId, mode, now))));
+    }
+    const name = key.split(/[\\/]/).filter(Boolean).pop() || key;
     return h("div", { class: `sb-group ${shut ? "shut" : ""}`, role: "group" },
-      h("button", { class: "sb-ghead", title: cwd, "aria-expanded": shut ? "false" : "true", onclick: () => toggleGroup(cwd) },
+      h("button", { class: "sb-ghead", title: key, "aria-expanded": shut ? "false" : "true", onclick: () => toggleGroup(key) },
         icon("chevron", "sb-chev"), icon("folder", "sb-fold"),
         h("span", { class: "sb-gname" }, name),
-        h("span", { class: "sb-gpath mono" }, tilde(cwd.replace(/\/[^/]+\/?$/, "")) || ""),
+        h("span", { class: "sb-gpath mono" }, tilde(key.replace(/\/[^/]+\/?$/, "")) || ""),
         live ? h("span", { class: "sb-gbadge run", title: `${live} running` }, live) : null,
         unread ? h("span", { class: "sb-gbadge done", title: `${unread} unread` }, unread) : null,
         h("span", { class: "sb-gcount num" }, list.length),
-        h("span", { class: "sb-gadd", title: `New session in ${tilde(cwd)}`, onclick: (e) => { e.stopPropagation(); newSession({ cwd }); } }, icon("plus"))),
-      shut ? null : h("div", { class: "sb-items" }, list.map((s) => row(s, openId))));
+        h("span", { class: "sb-gadd", title: `New session in ${tilde(key)}`, onclick: (e) => { e.stopPropagation(); newSession({ cwd: key }); } }, icon("plus"))),
+      shut ? null : h("div", { class: "sb-items" }, list.map((s) => row(s, openId, mode, now))));
   }));
   highlightFocus();
 }
-function row(s, openId) {
+function renderMode(mode) {
+  if (ui.mode.dataset.v === mode) return;
+  ui.mode.dataset.v = mode;
+  ui.mode.replaceChildren(...[["date", "clock", "By date"], ["project", "folder", "By project"]].map(([v, ic, t]) =>
+    h("button", { class: `seg-b ${v === mode ? "on" : ""}`, title: t, "aria-pressed": v === mode ? "true" : "false", onclick: () => { settings.set("sbGroup", v); render(); } }, icon(ic))));
+}
+function renderCats(cat) {
+  const counts = new Map();
+  for (const s of store.sessions) { const k = s.category || "General"; counts.set(k, (counts.get(k) || 0) + 1); }
+  if (cat && !counts.has(cat)) counts.set(cat, 0);
+  const order = (k) => (k === "General" ? 1e3 : catRank(k));
+  const cats = [...counts.keys()].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
+  const pick = (v) => { settings.set("chatCat", v); focusIdx = -1; render(); };
+  ui.cats.classList.toggle("hidden", cats.length < 2);
+  ui.cats.replaceChildren(
+    h("button", { class: `sb-cat ${cat ? "" : "on"}`, onclick: () => pick("") }, "All", h("span", { class: "num" }, store.sessions.length)),
+    ...cats.map((k) => h("button", { class: `sb-cat ${k === cat ? "on" : ""}`, style: { "--cc": catColor(k) }, title: k, onclick: () => pick(k === cat ? "" : k) },
+      h("i"), shortCat(k), h("span", { class: "num" }, counts.get(k)))));
+}
+const CAT_SHORT = { "Research & science": "Research", "Ventures & products": "Ventures", "Opportunities & career": "Career", "AI agents & infrastructure": "AI & infra", "Finance & trading": "Finance", "Apps & media": "Apps", "Writing & knowledge": "Writing" };
+const shortCat = (k) => CAT_SHORT[k] || k;
+const catRank = (k) => { const i = Object.keys(CAT_SHORT).indexOf(k); return i < 0 ? 500 : i; };
+
+function row(s, openId, mode, now) {
   const st = sessionStatus(s, openId);
   const [color, hname] = hstyle(s.harness);
+  const title = s.title || s.id;
+  const prev = titles.get(s.id);
+  titles.set(s.id, title);
+  const project = base(s.cwd);
   return h("div", {
     class: `sb-row ${s.id === openId ? "active" : ""} st-${st}`, role: "treeitem", tabindex: "-1", "data-id": s.id,
-    title: `${s.title || s.id}\n${hname}${s.model ? ` · ${s.model}` : ""} · ${STATUS_LABEL[st]}`,
+    title: `${title}\n${hname}${s.model ? ` · ${s.model}` : ""} · ${STATUS_LABEL[st]}\n${s.category ? `${s.category} · ` : ""}${tilde(s.cwd)}\nCreated ${whenLong(s.created)}\nLast activity ${whenLong(s.updated)}`,
     onclick: () => openChat(s),
     oncontextmenu: (e) => contextMenu(e, [
       { label: "Open", icon: "chat", run: () => openChat(s) },
-      { label: "Rename…", icon: "pencil", run: () => { openChat(s); return rename(); } },
+      { label: "Rename…", icon: "pencil", run: () => rename(s) },
+      { label: "Set category…", icon: "tag", run: () => chooseCategory(e, s) },
       { label: "New session in this folder", icon: "plus", disabled: !s.cwd, run: () => newSession({ cwd: s.cwd }) },
       "-",
       { label: "Copy session ID", icon: "copy", run: () => copyText(s.id, "Session ID copied") },
@@ -117,9 +178,15 @@ function row(s, openId) {
   },
     h("span", { class: `sdot ${st}`, title: STATUS_LABEL[st] }),
     h("div", { class: "sb-rtext" },
-      h("div", { class: "sb-rtitle" }, s.title || s.id),
-      h("div", { class: "sb-rmeta" }, h("span", { class: "hx-mini", style: { "--hx": color } }, hname), isPcSession(s) ? h("span", { class: "pc-badge", title: "Runs on the Windows PC" }, "PC") : null, s.model ? h("span", { class: "mono" }, s.model) : null)),
-    h("span", { class: "sb-rtime num" }, ago(s.updated)));
+      h("div", { class: "sb-rtop" },
+        h("span", { class: `sb-rtitle${prev != null && prev !== title ? " retitle" : ""}` }, title),
+        s.state === "running" ? h("span", { class: "sb-live", title: "Running" }, h("i"), h("i"), h("i")) : null,
+        h("span", { class: "sb-rtime num", title: `Last activity ${whenLong(s.updated)}` }, when(s.updated, now))),
+      h("div", { class: "sb-rmeta" },
+        s.category ? h("span", { class: "sb-rcat", style: { "--cc": catColor(s.category) }, title: s.category }, h("i"), shortCat(s.category)) : null,
+        mode === "date" && project ? h("span", { class: "sb-rproj", title: tilde(s.cwd) }, project) : null,
+        h("span", { class: "hx-mini", style: { "--hx": color } }, hname),
+        isPcSession(s) ? h("span", { class: "pc-badge", title: "Runs on the Windows PC" }, "PC") : null)));
 }
 function toggleGroup(cwd) {
   const c = new Set(settings.get("collapsed") || []);
