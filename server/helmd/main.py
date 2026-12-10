@@ -816,7 +816,10 @@ async def stream(ws: WebSocket, sid: str):
             # loop, so a multi-MB chat no longer stalls every other request.
             evs, offset = await loop.run_in_executor(
                 None, sessionio.tail_events, sid, offset, last_sent)
-            for ev in sessionio.coalesce_deltas(evs):
+            # Merge deltas and trim huge tool payloads: a reconnect to a long chat
+            # used to replay megabytes (1.6 MB on one chat) and stalled the phone.
+            # Full payloads stay available from GET /sessions/{id}/events/{seq}.
+            for ev in (sessionio.compact_event(e) for e in sessionio.coalesce_deltas(evs)):
                 await ws.send_text(json.dumps(ev))
                 last_sent = ev["seq"]
             if time.time() - last_ping >= 20:
