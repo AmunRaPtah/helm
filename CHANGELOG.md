@@ -10,6 +10,16 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.9.0 (2026-12-10)
+- Fix: **Helm no longer hangs when you open a long chat.** Opening a chat used to decode and replay its whole saved history on the main thread (1.6 MB on one chat), and while streaming it re-saved everything every 1.5 s. Chats now open with the newest 150 events and load older ones as you scroll up. The phone keeps the last 300 events per chat and saves in the background every 10 s at most.
+- Fix: streaming no longer redraws the whole chat per token. Only the live message redraws, and the scroll tracker, list poll and session merges no longer rebuild every row.
+- New: **live status card**: a tilting glass 3D orb with the current tool playing inside it, a phrase from the actual activity ("Reading build.py", "Running tests") or playful ones while it thinks, a timer and the step count. It settles into "Done" with a haptic.
+- New: text **streams in smoothly**, words fading in behind a glowing lime cursor. Code blocks shimmer while being written, then get syntax colouring. Tool calls are glass chips (running shimmer, check, red on failure), and "Show all" fetches very long output in full.
+- New: the **chat list is grouped by date** (Today, Yesterday, Previous 7 days, Earlier this month, by month), with the time, category, project and harness on each row and a live dot on running chats. Filter by category and search by title or project.
+- New: chats **title themselves** a few seconds after the first message, and the title fades in. Renaming is never overwritten. New Chat info sheet: start date and time, last activity, project, harness and model; change the category there. Each chat shows "Started …" above its first message.
+- Change: new output is followed only when you're at the bottom; otherwise a "New output" pill appears. Reconnects resume quietly.
+- Fix: a failed, unsent message could vanish when another device sent one; older-history pages could duplicate a split message; returning from background reconnected chats left open on other tabs; a late ping could revive a stopped stream.
+
 ## Windows 2.4.0 (2026-12-10)
 - New: **Mission** view (Ctrl+7, under Chats). The box-wide dashboard now lives inside Helm, with a red badge counting urgent items. Needs you (Done, Snooze, Undo, Restore all), box health, grant, job and campaign funnels, projects (New chat here, Open folder), opportunities, research and an interactive project graph. Links open in the browser.
 - New: **chats open at the latest message almost at once**, and older history loads as you scroll up without the view jumping. Huge tool outputs are trimmed, with a "Show all" button. Chats used to replay their whole history from the first event on open.

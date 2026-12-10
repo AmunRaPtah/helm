@@ -51,6 +51,48 @@ enum DiskCache {
     static func loadEvents(_ id: String) -> EventLog? { load(EventLog.self, from: eventsURL(id)) }
     static func saveEvents(_ id: String, _ log: EventLog) { save(log, to: eventsURL(id)) }
 
+    /// Saves the newest `limit` events of a chat. All the work (merging
+    /// deltas, trimming, encoding) happens on the cache queue, off the main actor.
+    static func saveEventTail(_ id: String, events: [HelmEvent], lastSeq: Int, limit: Int) {
+        guard let url = eventsURL(id) else { return }
+        queue.async {
+            let log = EventLog(lastSeq: lastSeq, events: Array(compactEvents(events).suffix(limit)))
+            guard let data = try? JSONEncoder().encode(log) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Drops deltas a final `assistant` superseded and merges runs of deltas of
+    /// one message into a single event (text joined, seq/ts of the last), the
+    /// same shape as a `compact=1` history load.
+    static func compactEvents(_ events: [HelmEvent]) -> [HelmEvent] {
+        var finals = Set<String>()
+        for e in events where e.type == "assistant" {
+            if let id = e.msgId { finals.insert(id) }
+        }
+        var out: [HelmEvent] = []
+        out.reserveCapacity(events.count)
+        var pendingText: String?
+        for e in events {
+            if e.type == "assistant_delta" {
+                if let id = e.msgId, finals.contains(id) { continue }
+                if let last = out.last, last.type == "assistant_delta", last.msgId == e.msgId,
+                   case .object(var o) = last.raw {
+                    let text = (pendingText ?? last.text) + e.text
+                    pendingText = text
+                    o["text"] = .string(text)
+                    if let seq = e.raw["seq"] { o["seq"] = seq }
+                    if let ts = e.raw["ts"] { o["ts"] = ts }
+                    out[out.count - 1] = HelmEvent(raw: .object(o))
+                    continue
+                }
+            }
+            pendingText = nil
+            out.append(e)
+        }
+        return out
+    }
+
     static func deleteEvents(_ id: String) {
         guard let u = eventsURL(id) else { return }
         queue.async { try? FileManager.default.removeItem(at: u) }

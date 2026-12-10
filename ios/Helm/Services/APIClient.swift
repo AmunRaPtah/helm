@@ -63,12 +63,30 @@ struct APIClient {
         _ = try await request("DELETE", "/sessions/\(id)", query: purge ? [URLQueryItem(name: "purge", value: "1")] : [])
     }
 
-    func events(_ id: String, after: Int, limit: Int = 500) async throws -> [HelmEvent] {
-        let v = try await request("GET", "/sessions/\(id)/events", query: [
-            URLQueryItem(name: "after", value: String(after)),
-            URLQueryItem(name: "limit", value: String(limit)),
-        ])
+    func events(_ id: String, after: Int, limit: Int = 500, compact: Bool = false) async throws -> [HelmEvent] {
+        var q = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit))]
+        if compact { q.append(URLQueryItem(name: "compact", value: "1")) }
+        let v = try await request("GET", "/sessions/\(id)/events", query: q)
         return list(v, key: "events").map(HelmEvent.init(raw:))
+    }
+
+    /// The last `tail` events (seq < `before` when given), oldest first, with
+    /// streaming deltas merged and big tool payloads trimmed (PROTOCOL.md
+    /// "Chat list and history loading").
+    func eventsTail(_ id: String, tail: Int = 150, before: Int? = nil) async throws -> [HelmEvent] {
+        var q = [URLQueryItem(name: "tail", value: String(tail)), URLQueryItem(name: "compact", value: "1")]
+        if let before { q.append(URLQueryItem(name: "before", value: String(before))) }
+        let v = try await request("GET", "/sessions/\(id)/events", query: q)
+        return list(v, key: "events").map(HelmEvent.init(raw:))
+    }
+
+    /// One event in full (for a tool payload a compact load trimmed).
+    func event(_ id: String, seq: Int) async throws -> HelmEvent {
+        HelmEvent(raw: try await request("GET", "/sessions/\(id)/events/\(seq)"))
+    }
+
+    func setCategory(_ id: String, category: String) async throws -> Session {
+        try decodeSession(try await request("PATCH", "/sessions/\(id)", body: .object(["category": .string(category)])))
     }
 
     func send(_ id: String, text: String, attachments: [String], clientId: String? = nil) async throws {

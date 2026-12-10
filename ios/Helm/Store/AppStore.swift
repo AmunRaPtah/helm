@@ -43,10 +43,14 @@ final class AppStore {
         defer { isRefreshing = false }
         do {
             let list = try await api.sessions()
-            sessions = list
-            listError = nil
+            // Observation fires on every assignment, equal or not.
+            if listError != nil { listError = nil }
             lastSync = Date()
-            DiskCache.saveSessions(list)
+            // Polled every few seconds: only touch observers and disk on change.
+            if list != sessions {
+                sessions = list
+                DiskCache.saveSessions(list)
+            }
             for s in list { chats[s.id]?.mergeSession(s) }
         } catch is CancellationError {
         } catch {

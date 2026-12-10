@@ -18,192 +18,310 @@ enum ToolKind: Equatable {
 
     var captions: [String] {
         switch self {
-        case .terminal: return ["Typing furiously", "Poking the shell", "Herding processes", "Crunching away"]
-        case .read: return ["Leafing through files", "Skimming the pages", "Reading the fine print"]
-        case .edit: return ["Sharpening the pencil", "Making careful edits", "Redrafting"]
-        case .search: return ["Hunting for clues", "Sweeping the codebase", "Following the trail"]
-        case .web: return ["Surfing the web", "Fetching from afar", "Asking the internet"]
-        case .agent: return ["Briefing a helper", "Dispatching the crew", "Waiting on the team"]
-        case .todo: return ["Making a list", "Checking it twice"]
-        case .other: return ["Turning the gears", "Tinkering", "Working the levers"]
+        case .terminal: return ["Typing furiously", "Poking the shell", "Herding processes", "Crunching away", "Watching the output scroll"]
+        case .read: return ["Leafing through files", "Skimming the pages", "Reading the fine print", "Taking notes"]
+        case .edit: return ["Sharpening the pencil", "Making careful edits", "Redrafting", "Tidying as it goes"]
+        case .search: return ["Hunting for clues", "Sweeping the codebase", "Following the trail", "Turning over stones"]
+        case .web: return ["Surfing the web", "Fetching from afar", "Asking the internet", "Checking the sources"]
+        case .agent: return ["Briefing a helper", "Dispatching the crew", "Waiting on the team", "Comparing notes"]
+        case .todo: return ["Making a list", "Checking it twice", "Ordering the steps"]
+        case .other: return ["Turning the gears", "Tinkering", "Working the levers", "Trying the right tool"]
         }
     }
 }
 
-/// Stands in for a run of consecutive tool calls (plus any thinking between them).
-/// While live it plays an animated scene for the current tool; once done it folds
-/// to a one-line trail of step icons. Tap to see the raw calls.
-struct ToolActivityScene: View {
+/// A run of consecutive tool calls (plus any thinking between them), shown as
+/// a glass card of compact chips, one per step. The live one shimmers; done
+/// ones morph to a check; failures turn red. Tap a chip for its details.
+struct ToolActivityGroup: View {
     let items: [ChatItem]
     let accent: Color
     /// The agent is running and this run is the newest thing in the transcript.
     let isActive: Bool
 
-    @State private var expanded = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selected: String?
+    @State private var showAll = false
+    private let collapsedLimit = 12
 
     private var calls: [ToolCallItem] {
         items.compactMap { if case .tool(let c) = $0.kind { return c } else { return nil } }
     }
-    private var current: ToolCallItem? { calls.last }
+
+    var body: some View {
+        let shown = showAll ? items : Array(items.suffix(collapsedLimit))
+        let hidden = items.count - shown.count
+        VStack(alignment: .leading, spacing: 10) {
+            ToolGroupHeader(calls: calls, isActive: isActive)
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                if hidden > 0 {
+                    Button {
+                        Haptics.tap()
+                        withHelmAnimation { showAll = true }
+                    } label: {
+                        Text("+\(hidden) earlier")
+                            .font(HelmFont.mono(.caption2, weight: .medium))
+                            .foregroundStyle(HelmColor.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.white.opacity(0.04)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(shown) { item in
+                    ToolChip(item: item, isLive: isActive, selected: selected == item.id) {
+                        Haptics.tap()
+                        withHelmAnimation { selected = selected == item.id ? nil : item.id }
+                    }
+                }
+            }
+            if let sel = selected, let item = items.first(where: { $0.id == sel }) {
+                ChipDetail(item: item, isLive: isActive)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(12)
+        .helmGlass(radius: HelmRadius.card, glow: isActive ? 1 : 0)
+        .helmAnimation(HelmMotion.spring, value: items.count)
+        .helmAnimation(HelmMotion.gentle, value: isActive)
+    }
+}
+
+private struct ToolGroupHeader: View {
+    let calls: [ToolCallItem]
+    let isActive: Bool
+
     private var failures: Int { calls.filter(\.isError).count }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                Haptics.tap()
-                withHelmAnimation { expanded.toggle() }
-            } label: {
-                if isActive { liveStage } else { summaryRow }
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(isActive ? "Working, step \(calls.count)" : "\(calls.count) steps")
-            .accessibilityHint(expanded ? "Hides the tool calls" : "Shows the tool calls")
-
-            if expanded {
-                Rectangle().fill(HelmColor.hairline).frame(height: 1)
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(items) { item in
-                        ChatItemView(item: item, accent: accent, isLive: isActive)
-                    }
-                }
-                .padding(10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .background(shape.fill(HelmColor.surface))
-        .overlay {
-            if isActive {
-                shape.strokeBorder(HelmColor.lime.opacity(0.35), lineWidth: 1)
-                    .shadow(color: HelmColor.lime.opacity(0.25), radius: 6)
-            } else {
-                shape.strokeBorder(HelmColor.hairline, lineWidth: 1)
-            }
-        }
-        .clipShape(shape)
-        .helmAnimation(HelmMotion.gentle, value: isActive)
-    }
-
-    // MARK: Live
-
-    private var liveStage: some View {
-        let kind = ToolKind.of(current?.name ?? "")
-        return HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous)
-                    .fill(HelmColor.obsidian)
-                if reduceMotion {
-                    Image(systemName: ToolSummary.symbol(current?.name ?? ""))
-                        .font(.system(size: 30, weight: .medium))
-                        .foregroundStyle(HelmColor.lime)
-                } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-                        ToolSceneCanvas(kind: kind, t: tl.date.timeIntervalSinceReferenceDate)
-                    }
-                    .padding(8)
-                }
-            }
-            .frame(width: 92, height: 92)
-            .overlay(RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous)
-                .strokeBorder(HelmColor.hairline, lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: 6) {
-                RotatingCaption(captions: kind.captions, animated: !reduceMotion)
-                if let current {
-                    Text(ToolSummary.oneLine(current))
-                        .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                StepTrail(calls: calls, liveLast: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: Done
-
-    private var summaryRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: failures > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                .font(.footnote)
-                .foregroundStyle(failures > 0 ? HelmColor.amber : HelmColor.lime)
-            Text(summaryText)
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.pulse, isActive: isActive)
+            Text(title)
                 .font(.system(.footnote, weight: .semibold))
                 .foregroundStyle(HelmColor.textSecondary)
-            StepTrail(calls: calls, liveLast: false)
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(HelmColor.textTertiary)
-                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
-    private var summaryText: String {
+    private var symbol: String {
+        if isActive { return "gearshape.2.fill" }
+        return failures > 0 ? "exclamationmark.triangle.fill" : "checkmark.seal.fill"
+    }
+
+    private var tint: Color {
+        if isActive { return HelmColor.lime }
+        return failures > 0 ? HelmColor.amber : HelmColor.lime
+    }
+
+    private var title: String {
         let n = calls.count
-        let base = n == 1 ? "1 step" : "\(n) steps"
+        let steps = n == 1 ? "1 step" : "\(n) steps"
+        let base = isActive ? "Working \u{00B7} \(steps)" : steps
         return failures > 0 ? "\(base) \u{00B7} \(failures) failed" : base
     }
 }
 
-/// Small icons for each step, newest last; the live one pulses.
-private struct StepTrail: View {
-    let calls: [ToolCallItem]
-    let liveLast: Bool
-    private let maxShown = 10
+/// One step: tool icon, a short label and a status glyph.
+private struct ToolChip: View {
+    let item: ChatItem
+    let isLive: Bool
+    let selected: Bool
+    var action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Phase: Equatable { case running, done, failed, thought }
+
+    private var phase: Phase {
+        guard case .tool(let c) = item.kind else { return .thought }
+        if c.isError { return .failed }
+        return c.output == nil && isLive ? .running : .done
+    }
 
     var body: some View {
-        let shown = Array(calls.suffix(maxShown))
-        let hidden = calls.count - shown.count
-        HStack(spacing: 4) {
-            if hidden > 0 {
-                Text("+\(hidden)")
-                    .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(phase == .failed ? HelmColor.red : HelmColor.textSecondary)
+                Text(label)
+                    .font(HelmFont.mono(.caption2, weight: .medium))
+                    .foregroundStyle(phase == .failed ? HelmColor.red : HelmColor.textPrimary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 190, alignment: .leading)
+                if phase != .thought {
+                    Image(systemName: statusSymbol)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(statusTint)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.pulse, isActive: phase == .running)
+                }
             }
-            ForEach(Array(shown.enumerated()), id: \.offset) { i, call in
-                let isLive = liveLast && i == shown.count - 1 && call.output == nil
-                Image(systemName: ToolSummary.symbol(call.name))
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(call.isError ? HelmColor.red : (isLive ? HelmColor.lime : HelmColor.textTertiary))
-                    .frame(width: 16, height: 16)
-                    .background(Circle().fill(isLive ? HelmColor.lime.opacity(0.15) : HelmColor.raised))
-                    .symbolEffect(.pulse, isActive: isLive)
-                    .transition(.scale.combined(with: .opacity))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: selected ? 1.2 : 0.75))
+            .overlay {
+                if phase == .running && !reduceMotion { ChipShimmer() }
             }
+            .contentShape(Capsule())
         }
-        .lineLimit(1)
-        .helmAnimation(HelmMotion.spring, value: calls.count)
+        .buttonStyle(HelmPressStyle())
+        .animation(HelmMotion.animation(HelmMotion.spring), value: phase)
+        .accessibilityLabel("\(label), \(accessibilityState)")
+    }
+
+    private var icon: String {
+        if case .tool(let c) = item.kind { return ToolSummary.symbol(c.name) }
+        return "brain"
+    }
+
+    private var label: String {
+        if case .tool(let c) = item.kind { return ToolSummary.chipLabel(c) }
+        return "Thought"
+    }
+
+    private var statusSymbol: String {
+        switch phase {
+        case .running: return "circle.dotted"
+        case .failed: return "xmark.circle.fill"
+        case .done, .thought: return "checkmark.circle.fill"
+        }
+    }
+
+    private var statusTint: Color {
+        switch phase {
+        case .running: return HelmColor.lime
+        case .failed: return HelmColor.red
+        case .done, .thought: return HelmColor.lime.opacity(0.75)
+        }
+    }
+
+    private var fill: Color {
+        switch phase {
+        case .failed: return HelmColor.red.opacity(0.10)
+        case .running: return HelmColor.lime.opacity(0.08)
+        default: return Color.white.opacity(selected ? 0.08 : 0.045)
+        }
+    }
+
+    private var stroke: Color {
+        if selected { return HelmColor.lime.opacity(0.6) }
+        switch phase {
+        case .failed: return HelmColor.red.opacity(0.4)
+        case .running: return HelmColor.lime.opacity(0.35)
+        default: return HelmColor.hairlineStrong
+        }
+    }
+
+    private var accessibilityState: String {
+        switch phase {
+        case .running: return "running"
+        case .failed: return "failed"
+        case .done: return "done"
+        case .thought: return "thinking"
+        }
     }
 }
 
-/// A caption that swaps every couple of seconds with a little push.
-private struct RotatingCaption: View {
-    let captions: [String]
-    let animated: Bool
+/// A light band sweeping across a running chip.
+private struct ChipShimmer: View {
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 2.6)) { tl in
-            let idx = animated ? Int(tl.date.timeIntervalSinceReferenceDate / 2.6) % max(captions.count, 1) : 0
-            ZStack(alignment: .leading) {
-                Text((captions.isEmpty ? "Working" : captions[idx]) + "\u{2026}")
-                    .font(.system(.subheadline, weight: .semibold))
-                    .foregroundStyle(HelmColor.textPrimary)
-                    .id(idx)
-                    .transition(.push(from: .bottom))
-            }
-            .animation(HelmMotion.gentle, value: idx)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { tl in
+            let p = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+            LinearGradient(colors: [.clear, HelmColor.lime.opacity(0.22), .clear],
+                           startPoint: UnitPoint(x: p * 2 - 0.7, y: 0.5),
+                           endPoint: UnitPoint(x: p * 2 - 0.1, y: 0.5))
+                .clipShape(Capsule())
         }
-        .clipped()
+        .allowsHitTesting(false)
+    }
+}
+
+/// What a tapped chip shows: the call's input and output, or the thought.
+private struct ChipDetail: View {
+    let item: ChatItem
+    let isLive: Bool
+
+    var body: some View {
+        switch item.kind {
+        case .tool(let call):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: ToolSummary.symbol(call.name))
+                    Text(call.name).font(HelmFont.mono(.footnote, weight: .semibold))
+                }
+                .foregroundStyle(call.isError ? HelmColor.red : HelmColor.textPrimary)
+                ToolCallDetail(call: call, isLive: isLive)
+            }
+        case .thinking(let text):
+            Text(text)
+                .font(.footnote)
+                .italic()
+                .foregroundStyle(HelmColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// Left-to-right wrapping layout for chips.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let height = rows.last.map { $0.y + $0.height } ?? 0
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(width: bounds.width, subviews: subviews)
+        for row in rows {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+                subviews[i].place(at: CGPoint(x: x, y: bounds.minY + row.y + (row.height - size.height) / 2),
+                                  proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var y: CGFloat = 0
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            let needed = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            if !row.indices.isEmpty, needed > maxWidth {
+                rows.append(row)
+                row = Row(y: row.y + row.height + lineSpacing)
+            }
+            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(i)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
     }
 }
 
@@ -215,17 +333,19 @@ struct ToolSceneCanvas: View {
     let t: Double
 
     var body: some View {
-        Canvas { ctx, size in
-            switch kind {
-            case .terminal: Self.terminal(ctx, size, t)
-            case .read: Self.read(ctx, size, t)
-            case .edit: Self.edit(ctx, size, t)
-            case .search: Self.search(ctx, size, t)
-            case .web: Self.web(ctx, size, t)
-            case .agent: Self.agent(ctx, size, t)
-            case .todo: Self.todo(ctx, size, t)
-            case .other: Self.gears(ctx, size, t)
-            }
+        Canvas { ctx, size in Self.draw(kind, ctx, size, t) }
+    }
+
+    static func draw(_ kind: ToolKind, _ ctx: GraphicsContext, _ size: CGSize, _ t: Double) {
+        switch kind {
+        case .terminal: terminal(ctx, size, t)
+        case .read: read(ctx, size, t)
+        case .edit: edit(ctx, size, t)
+        case .search: search(ctx, size, t)
+        case .web: web(ctx, size, t)
+        case .agent: agent(ctx, size, t)
+        case .todo: todo(ctx, size, t)
+        case .other: gears(ctx, size, t)
         }
     }
 

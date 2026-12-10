@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 // Follow-the-bottom scrolling that never moves text the user is reading.
@@ -43,31 +44,49 @@ struct BottomFollowSentinel: View {
     }
 }
 
-struct BottomFollower {
+/// A class so the per-frame metrics bookkeeping doesn't invalidate the
+/// owning view; only `following` and `hasUnseen` are observed.
+@Observable
+final class BottomFollower {
     /// True while new content should scroll the view down.
     var following = true
-    private var last: BottomFollowMetrics?
-    private var lastViewport: CGFloat = 0
+    /// Content grew while the user was scrolled up.
+    var hasUnseen = false
+    @ObservationIgnored private var last: BottomFollowMetrics?
+    @ObservationIgnored private var lastViewport: CGFloat = 0
 
     /// How close to the bottom (in points) still counts as "at the bottom".
     static let slack: CGFloat = 24
 
-    mutating func update(_ m: BottomFollowMetrics?, viewport: CGFloat) {
-        guard let m else { return }
+    /// Returns true when the content grew (so a following view should scroll).
+    @discardableResult
+    func update(_ m: BottomFollowMetrics?, viewport: CGFloat) -> Bool {
+        guard let m else { return false }
         defer { last = m; lastViewport = viewport }
+        guard let last else { return false }
+        let grew = m.contentHeight > last.contentHeight + 0.5
         // Content or viewport size changed: that's layout, not the user, so
         // keep whatever mode we were in.
-        guard let last,
-              abs(last.contentHeight - m.contentHeight) < 0.5,
-              abs(lastViewport - viewport) < 0.5 else { return }
+        guard abs(last.contentHeight - m.contentHeight) < 0.5,
+              abs(lastViewport - viewport) < 0.5 else {
+            if grew, !following, !hasUnseen { hasUnseen = true }
+            return grew
+        }
         let distance = m.bottomInViewport - viewport
         if distance <= Self.slack {
-            following = true
-        } else if m.bottomInViewport > last.bottomInViewport + 0.5 {
+            if !following { following = true }
+            if hasUnseen { hasUnseen = false }
+        } else if m.bottomInViewport > last.bottomInViewport + 0.5, following {
             // Moved away from the bottom: the user scrolled up. Moving toward
             // it (e.g. a jump-to-bottom animation) never turns following off.
             following = false
         }
+        return false
+    }
+
+    func jump() {
+        following = true
+        hasUnseen = false
     }
 }
 

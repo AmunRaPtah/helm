@@ -7,11 +7,14 @@ struct ChatTitle: View {
 
     var body: some View {
         VStack(spacing: 2) {
+            // Crossfades when the auto-title (or a rename) lands.
             Text(session.displayTitle)
                 .font(.system(.subheadline, weight: .semibold))
                 .tracking(-0.1)
                 .foregroundStyle(HelmColor.textPrimary)
                 .lineLimit(1)
+                .id(session.displayTitle)
+                .transition(.blurReplace)
             HStack(spacing: 5) {
                 StateDot(state: displayState)
                 Text(subtitle)
@@ -24,6 +27,7 @@ struct ChatTitle: View {
             .helmAnimation(HelmMotion.spring, value: subtitle)
         }
         .frame(maxWidth: 240)
+        .helmAnimation(.easeInOut(duration: 0.35), value: session.displayTitle)
         .accessibilityElement(children: .combine)
     }
 
@@ -84,6 +88,9 @@ struct EmptyChatHeader: View {
                 MonoTag(text: session.id, systemImage: "number")
                 MonoTag(text: session.permission, systemImage: "lock.open")
             }
+            Text("Started \(HelmDates.full(session.createdDate))")
+                .font(HelmFont.mono(.caption2))
+                .foregroundStyle(HelmColor.textTertiary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
@@ -93,34 +100,80 @@ struct EmptyChatHeader: View {
     }
 }
 
-/// "Working" indicator shown while the agent runs.
-struct TypingIndicator: View {
-    let color: Color
-    var label = "Working"
-    /// Shown amber while the runner is being restarted rather than working.
-    var reconnecting = false
+/// Shown when the user has scrolled up: an arrow, or "New output" once
+/// something arrived below.
+struct JumpToBottomButton: View {
+    var hasNew = false
+    var action: () -> Void
 
     var body: some View {
-        ThinkingIndicator(color: reconnecting ? HelmColor.amber : HelmColor.lime, label: label)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 13, weight: .bold))
+                if hasNew {
+                    Text("New output")
+                        .font(.system(.footnote, weight: .semibold))
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                }
+            }
+            .foregroundStyle(hasNew ? HelmColor.onLime : HelmColor.textPrimary)
+            .padding(.horizontal, hasNew ? 14 : 0)
+            .frame(minWidth: 38, minHeight: 38)
+            .background {
+                if hasNew {
+                    Capsule().fill(HelmColor.limeGradient)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .overlay(Capsule().strokeBorder(Color.white.opacity(hasNew ? 0.25 : 0.14), lineWidth: 1))
+            .shadow(color: (hasNew ? HelmColor.lime : Color.black).opacity(0.35), radius: 12, y: 4)
+        }
+        .buttonStyle(HelmPressStyle())
+        .accessibilityLabel(hasNew ? "New output, jump to bottom" : "Jump to bottom")
     }
 }
 
-struct JumpToBottomButton: View {
-    var action: () -> Void
+/// "Started Tue 9 Dec 2026, 14:41" above the first message.
+struct StartedDivider: View {
+    let date: Date
+
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(HelmColor.textPrimary)
-                .frame(width: 38, height: 38)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(HelmColor.hairlineStrong, lineWidth: 1))
-                .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+        HStack(spacing: 10) {
+            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Text("Started \(HelmDates.full(date))")
+                .font(HelmFont.mono(.caption2, weight: .medium))
+                .foregroundStyle(HelmColor.textTertiary)
+                .fixedSize()
+            Rectangle().fill(HelmColor.hairline).frame(height: 1)
         }
-        .buttonStyle(HelmPressStyle())
-        .accessibilityLabel("Jump to bottom")
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Placeholder rows while the first page of history loads.
+struct HistorySkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Spacer(minLength: 80)
+                SkeletonBlock(height: 34, radius: 16)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(height: 12)
+                SkeletonBlock(height: 12)
+                SkeletonBlock(width: 180, height: 12)
+            }
+            SkeletonBlock(height: 54, radius: HelmRadius.card)
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(height: 12)
+                SkeletonBlock(width: 220, height: 12)
+            }
+        }
+        .padding(.top, 8)
+        .accessibilityLabel("Loading chat")
     }
 }
 

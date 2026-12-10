@@ -46,16 +46,11 @@ struct ToolCallCard: View {
 
             if expanded {
                 Rectangle().fill(HelmColor.hairline).frame(height: 1)
-                VStack(alignment: .leading, spacing: 12) {
-                    if !call.input.isEmpty { section("Input", call.input) }
-                    if let out = call.output {
-                        section(call.isError ? "Error" : "Output", out.isEmpty ? "(no output)" : out)
-                    }
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 12)
-                .padding(.vertical, 12)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                ToolCallDetail(call: call, isLive: isLive)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .background(shape.fill(call.isError ? HelmColor.red.opacity(0.07) : HelmColor.surface))
@@ -81,17 +76,54 @@ struct ToolCallCard: View {
             Image(systemName: ToolSummary.symbol(call.name)).foregroundStyle(HelmColor.textSecondary).font(.footnote)
         }
     }
+}
 
-    private func section(_ title: String, _ body: String) -> some View {
+/// Input and output of one tool call, with copy buttons and, when a history
+/// load trimmed a big payload, a button to fetch it in full.
+struct ToolCallDetail: View {
+    let call: ToolCallItem
+    let isLive: Bool
+    @Environment(ChatModel.self) private var chat: ChatModel?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !call.input.isEmpty {
+                PayloadSection(title: "Input", text: call.input, isError: false,
+                               fullLength: call.inputFullLength, seq: call.callSeq, chat: chat)
+            }
+            if let out = call.output {
+                PayloadSection(title: call.isError ? "Error" : "Output", text: out.isEmpty ? "(no output)" : out,
+                               isError: call.isError, fullLength: call.outputFullLength, seq: call.resultSeq, chat: chat)
+            } else if isLive && !call.isError {
+                Label("Waiting for output\u{2026}", systemImage: "hourglass")
+                    .font(HelmFont.mono(.caption2))
+                    .foregroundStyle(HelmColor.textTertiary)
+            }
+        }
+    }
+}
+
+private struct PayloadSection: View {
+    let title: String
+    let text: String
+    let isError: Bool
+    let fullLength: Int?
+    let seq: Int?
+    let chat: ChatModel?
+
+    /// Rendering a giant Text stalls the main thread; copy still gets everything.
+    private static let displayLimit = 60_000
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title.uppercased())
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(0.8)
-                    .foregroundStyle(title == "Error" ? HelmColor.red : HelmColor.textTertiary)
+                    .foregroundStyle(isError ? HelmColor.red : HelmColor.textTertiary)
                 Spacer()
                 Button {
-                    UIPasteboard.general.string = body
+                    UIPasteboard.general.string = text
                     Haptics.tap()
                 } label: { Image(systemName: "doc.on.doc").font(.caption) }
                 .buttonStyle(.borderless)
@@ -99,9 +131,9 @@ struct ToolCallCard: View {
                 .accessibilityLabel("Copy \(title.lowercased())")
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(body.count > 6000 ? String(body.prefix(6000)) + "\n\u{2026}" : body)
+                Text(text.count > Self.displayLimit ? String(text.prefix(Self.displayLimit)) + "\n\u{2026}" : text)
                     .font(HelmFont.mono(.caption))
-                    .foregroundStyle(title == "Error" ? HelmColor.red : HelmColor.textPrimary.opacity(0.9))
+                    .foregroundStyle(isError ? HelmColor.red : HelmColor.textPrimary.opacity(0.9))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(10)
@@ -109,7 +141,30 @@ struct ToolCallCard: View {
             .frame(maxHeight: 320)
             .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.obsidian))
             .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 1))
+            if let fullLength, let seq, let chat {
+                showAll(fullLength, seq: seq, chat: chat)
+            }
         }
+    }
+
+    private func showAll(_ n: Int, seq: Int, chat: ChatModel) -> some View {
+        Button {
+            Haptics.tap()
+            Task { await chat.loadFull(seq: seq) }
+        } label: {
+            HStack(spacing: 6) {
+                if chat.expanding.contains(seq) {
+                    ProgressView().controlSize(.mini).tint(HelmColor.lime)
+                } else {
+                    Image(systemName: "arrow.down.left.and.arrow.up.right")
+                }
+                Text("Show all (\(n.formatted()) chars)")
+            }
+            .font(HelmFont.mono(.caption2, weight: .semibold))
+            .foregroundStyle(HelmColor.lime)
+        }
+        .buttonStyle(.borderless)
+        .disabled(chat.expanding.contains(seq))
     }
 }
 
@@ -130,7 +185,33 @@ enum ToolSummary {
         return firstLine(call.output ?? "")
     }
 
-    private static func firstLine(_ s: String) -> String {
+    /// A few words for a chip: a file name, the start of a command, a pattern.
+    static func chipLabel(_ call: ToolCallItem) -> String {
+        let o = inputObject(call)
+        if let p = o?["file_path"]?.string ?? o?["path"]?.string ?? o?["notebook_path"]?.string, !p.isEmpty {
+            return (p as NSString).lastPathComponent
+        }
+        if let c = o?["command"]?.string ?? o?["cmd"]?.string, !c.isEmpty { return clip(firstLine(c), 28) }
+        if let q = o?["pattern"]?.string ?? o?["query"]?.string, !q.isEmpty { return "\u{201C}" + clip(q, 22) + "\u{201D}" }
+        if let u = o?["url"]?.string, let host = URL(string: u)?.host { return host }
+        if let d = o?["description"]?.string, !d.isEmpty { return clip(d, 28) }
+        if let skill = o?["skill"]?.string, !skill.isEmpty { return skill }
+        let line = oneLine(call)
+        return line.isEmpty ? call.name : clip(line, 28)
+    }
+
+    static func inputObject(_ call: ToolCallItem) -> [String: JSONValue]? {
+        let input = call.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard input.hasPrefix("{"), let data = input.data(using: .utf8),
+              case .object(let o)? = JSONValue.parse(data) else { return nil }
+        return o
+    }
+
+    static func clip(_ s: String, _ n: Int) -> String {
+        s.count > n ? String(s.prefix(n - 1)) + "\u{2026}" : s
+    }
+
+    static func firstLine(_ s: String) -> String {
         let line = s.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? s
         return line.trimmingCharacters(in: .whitespaces)
     }
@@ -143,7 +224,9 @@ enum ToolSummary {
         if n.contains("grep") || n.contains("glob") || n.contains("search") || n.contains("find") { return "magnifyingglass" }
         if n.contains("web") || n.contains("fetch") || n.contains("http") { return "globe" }
         if n.contains("task") || n.contains("agent") { return "person.2" }
-        if n.contains("todo") { return "checklist" }
+        if n.contains("todo") || n.contains("work_state") { return "checklist" }
+        if n.contains("skill") { return "sparkles" }
+        if n.hasPrefix("mcp") { return "puzzlepiece.extension" }
         return "wrench.and.screwdriver"
     }
 }

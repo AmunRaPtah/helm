@@ -49,6 +49,10 @@ struct Session: Codable, Identifiable, Hashable {
     var tmux: String
     /// "pc" when the agent runs on the Windows PC; nil/"box" otherwise.
     var host: String?
+    /// Grouping label (the Mission theme of the project folder, or "General").
+    var category: String?
+    /// "auto" (model-written), "fallback", "user" (renamed by hand) or nil.
+    var titleSource: String?
 
     init?(json: JSONValue) {
         guard let id = json["id"]?.string, !id.isEmpty else { return nil }
@@ -66,6 +70,9 @@ struct Session: Codable, Identifiable, Hashable {
         nativeSessionId = json["native_session_id"]?.string
         tmux = json["tmux"]?.string ?? "hx-\(id)"
         host = json["host"]?.string ?? json["meta"]?["host"]?.string
+        let cat = json["category"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        category = (cat?.isEmpty ?? true) ? nil : cat
+        titleSource = json["title_source"]?.string
     }
 
     init(from decoder: Decoder) throws {
@@ -77,7 +84,8 @@ struct Session: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux, host
+        case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux, host, category
+        case titleSource = "title_source"
         case lastSeq = "last_seq"
         case nativeSessionId = "native_session_id"
     }
@@ -98,6 +106,8 @@ struct Session: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(nativeSessionId, forKey: .nativeSessionId)
         try c.encode(tmux, forKey: .tmux)
         try c.encodeIfPresent(host, forKey: .host)
+        try c.encodeIfPresent(category, forKey: .category)
+        try c.encodeIfPresent(titleSource, forKey: .titleSource)
     }
 
     var isPC: Bool { host == "pc" || harness == "pc" }
@@ -113,5 +123,9 @@ struct Session: Codable, Identifiable, Hashable {
     }
 
     var updatedDate: Date { Date(timeIntervalSince1970: updated) }
+    var createdDate: Date { Date(timeIntervalSince1970: created > 0 ? created : updated) }
+    var categoryName: String { category ?? "General" }
+    /// The server will still replace this title (no model-written or hand-set title yet).
+    var awaitsAutoTitle: Bool { titleSource != "auto" && titleSource != "user" }
     var tmuxAttachCommand: String { "tmux attach -t \(tmux)" }
 }

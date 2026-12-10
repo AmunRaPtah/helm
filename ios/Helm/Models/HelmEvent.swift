@@ -29,4 +29,7 @@ struct HelmEvent: Codable, Hashable {
     var costUSD: Double? { raw["cost_usd"]?.double }
     var queueId: String? { raw["queue_id"]?.string }
     var clientId: String? { raw["client_id"]?.string }
+    /// Set by `compact=1` history loads when a big tool payload was cut to head + tail.
+    var truncated: Bool { raw["truncated"]?.bool ?? false }
+    var fullLength: Int? { raw["full_len"]?.int }
 }

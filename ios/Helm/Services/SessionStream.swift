@@ -17,7 +17,8 @@ final class SessionStream {
 
     private(set) var phase: Phase = .idle
     private(set) var lastError: String?
-    private(set) var lastSeq: Int = 0
+    /// Bumped per event; nothing renders it, so it is not observed.
+    @ObservationIgnored private(set) var lastSeq: Int = 0
 
     @ObservationIgnored let sessionId: String
     @ObservationIgnored var config: ServerConfig
@@ -105,7 +106,9 @@ final class SessionStream {
             // First pong confirms the socket is open; later ones detect dead links.
             while !Task.isCancelled {
                 let ok = await Self.ping(ws)
-                guard let self else { return }
+                // A ping that lands after stop()/reconnect must not mark the
+                // newer connection (or an idle stream) live.
+                guard let self, !Task.isCancelled, self.socket === ws else { return }
                 if ok {
                     if self.phase != .live { self.phase = .live; self.lastError = nil }
                 } else {
@@ -125,6 +128,7 @@ final class SessionStream {
         while !Task.isCancelled {
             do {
                 let msg = try await ws.receive()
+                if Task.isCancelled { break }
                 opened = true
                 if phase != .live { phase = .live; lastError = nil }
                 switch msg {
@@ -206,10 +210,12 @@ final class SessionStream {
         let api = APIClient(config: config)
         for _ in 0..<20 {
             guard !Task.isCancelled,
-                  let batch = try? await api.events(sessionId, after: lastSeq) else { return }
+                  let batch = try? await api.events(sessionId, after: lastSeq, compact: true) else { return }
+            // compact=1 merges deltas after the limit is applied, so a short
+            // page doesn't mean the end; an empty one does.
+            if batch.isEmpty { return }
             batch.forEach(enqueue)
             flush()
-            if batch.count < 500 { return }
         }
     }
 }

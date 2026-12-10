@@ -14,7 +14,7 @@ struct MarkdownView: View, Equatable {
         let blocks = MarkdownParser.parse(text)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block)
+                MarkdownBlockView(block: block)
                     .equatable()
             }
         }
@@ -24,7 +24,7 @@ struct MarkdownView: View, Equatable {
     }
 }
 
-private struct BlockView: View, Equatable {
+struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
 
     var body: some View {
@@ -68,7 +68,7 @@ private struct BlockView: View, Equatable {
         }
     }
 
-    private static func headingFont(_ level: Int) -> Font {
+    static func headingFont(_ level: Int) -> Font {
         switch level {
         case ...1: return .system(.title3, design: .default, weight: .bold)
         case 2: return .system(.headline, design: .default, weight: .bold)
@@ -79,7 +79,7 @@ private struct BlockView: View, Equatable {
 
 /// InlineText with Helm styling for inline code and links. Only used inside
 /// MarkdownView; `InlineText.attributed(_:)` stays unstyled for other callers.
-private struct StyledInlineText: View {
+struct StyledInlineText: View {
     let source: String
 
     var body: some View {

@@ -5,6 +5,12 @@ struct ToolCallItem: Equatable {
     var input: String
     var output: String?
     var isError: Bool
+    /// seq of the tool_call / tool_result events, for fetching a trimmed payload in full.
+    var callSeq: Int? = nil
+    var resultSeq: Int? = nil
+    /// Full length when a `compact=1` load cut the payload to head + tail.
+    var inputFullLength: Int? = nil
+    var outputFullLength: Int? = nil
 }
 
 struct SystemItem: Equatable {
@@ -33,6 +39,21 @@ struct ChatItem: Identifiable, Equatable {
         case .system(let s): return s.text
         }
     }
+
+    var isUser: Bool { if case .user = kind { return true } else { return false } }
+}
+
+/// What the agent is doing in the current turn, for the live status card.
+struct TurnActivity: Equatable {
+    /// The newest tool call still waiting for its result.
+    var runningTool: ToolCallItem?
+    /// The newest tool call of the turn, finished or not.
+    var lastTool: ToolCallItem?
+    var steps = 0
+    var failures = 0
+    var isThinking = false
+    /// When the turn began (its user message), seconds since 1970.
+    var startedAt: Double?
 }
 
 /// Folds the event stream into renderable chat items. Unknown event types are
@@ -44,7 +65,18 @@ struct Transcript {
     private(set) var lastState: SessionState?
     private(set) var stateChangedAt: Double?
 
+    init() {}
+
+    /// Rebuilds from a seq-ordered event list (history loads and older pages).
+    init(events: [HelmEvent]) {
+        for e in events { apply(e) }
+    }
+
     var isEmpty: Bool { items.isEmpty }
+
+    static func messageKey(_ e: HelmEvent) -> String {
+        "msg-\(e.msgId ?? "seq-\(e.seq ?? 0)")"
+    }
 
     /// Returns true if anything visible changed.
     @discardableResult
@@ -87,23 +119,31 @@ struct Transcript {
 
         case "tool_call":
             let key = "tool-\(e.callId ?? fallbackId)"
+            let full = e.truncated ? e.fullLength : nil
             if let i = index[key], case .tool(var c) = items[i].kind {
                 c.name = e.name
                 c.input = e.input
+                c.callSeq = e.seq
+                c.inputFullLength = full
                 items[i].kind = .tool(c)
             } else {
-                append(ChatItem(id: key, kind: .tool(ToolCallItem(name: e.name, input: e.input, output: nil, isError: false)), ts: e.ts))
+                append(ChatItem(id: key, kind: .tool(ToolCallItem(name: e.name, input: e.input, output: nil, isError: false,
+                                                                 callSeq: e.seq, inputFullLength: full)), ts: e.ts))
             }
 
         case "tool_result":
             let key = "tool-\(e.callId ?? fallbackId)"
+            let full = e.truncated ? e.fullLength : nil
             if let i = index[key], case .tool(var c) = items[i].kind {
                 c.output = e.output
                 c.isError = e.isError
+                c.resultSeq = e.seq
+                c.outputFullLength = full
                 items[i].kind = .tool(c)
             } else {
                 let name = e.raw["name"]?.string ?? "tool result"
-                append(ChatItem(id: key, kind: .tool(ToolCallItem(name: name, input: "", output: e.output, isError: e.isError)), ts: e.ts))
+                append(ChatItem(id: key, kind: .tool(ToolCallItem(name: name, input: "", output: e.output, isError: e.isError,
+                                                                 resultSeq: e.seq, outputFullLength: full)), ts: e.ts))
             }
 
         case "status":
@@ -135,6 +175,74 @@ struct Transcript {
         }
         return true
     }
+
+    // MARK: Live streaming
+
+    /// First delta of a message streamed live: makes sure its row exists and
+    /// returns its id and the text it already has. Later deltas of the same
+    /// message bypass the transcript (LiveMessage holds them), so the history
+    /// isn't re-laid out per token. nil if the message is already final.
+    mutating func beginLive(_ e: HelmEvent) -> (id: String, text: String)? {
+        if let s = e.seq { maxSeq = max(maxSeq, s) }
+        let key = Self.messageKey(e)
+        if let i = index[key] {
+            guard case .assistant(let t, let final) = items[i].kind, !final else { return nil }
+            return (key, t)
+        }
+        append(ChatItem(id: key, kind: .assistant(text: "", isFinal: false), ts: e.ts))
+        return (key, "")
+    }
+
+    func isFinal(_ id: String) -> Bool {
+        guard let i = index[id], case .assistant(_, let final) = items[i].kind else { return false }
+        return final
+    }
+
+    /// Writes live text back into a message that is still not final.
+    mutating func setLiveText(_ id: String, _ text: String) {
+        guard let i = index[id], case .assistant(let old, false) = items[i].kind, old != text else { return }
+        items[i].kind = .assistant(text: text, isFinal: false)
+    }
+
+    /// Swaps a trimmed tool payload for the full event fetched on demand.
+    mutating func applyFull(_ e: HelmEvent) {
+        let key = "tool-\(e.callId ?? "seq-\(e.seq ?? 0)")"
+        guard let i = index[key], case .tool(var c) = items[i].kind else { return }
+        if e.type == "tool_call" {
+            c.input = e.input
+            c.inputFullLength = nil
+        } else if e.type == "tool_result" {
+            c.output = e.output
+            c.outputFullLength = nil
+        }
+        items[i].kind = .tool(c)
+    }
+
+    // MARK: Turn summary
+
+    /// Scans back to the newest user message.
+    func activity() -> TurnActivity {
+        var a = TurnActivity()
+        for item in items.reversed() {
+            switch item.kind {
+            case .user:
+                a.startedAt = item.ts
+                return a
+            case .tool(let c):
+                a.steps += 1
+                if c.isError { a.failures += 1 }
+                if a.lastTool == nil { a.lastTool = c }
+                if a.runningTool == nil, c.output == nil, !c.isError { a.runningTool = c }
+            case .thinking:
+                if a.steps == 0, a.lastTool == nil { a.isThinking = true }
+            default:
+                break
+            }
+        }
+        return a
+    }
+
+    // MARK: Helpers
 
     private func system(_ id: String, _ text: String, _ style: SystemItem.Style, _ ts: Double?) -> ChatItem {
         ChatItem(id: "sys-\(id)", kind: .system(SystemItem(text: text, style: style)), ts: ts)

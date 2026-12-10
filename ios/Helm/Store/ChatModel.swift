@@ -23,6 +23,13 @@ struct Attachment: Identifiable, Equatable {
     var isFailed: Bool { error != nil }
 }
 
+/// A turn that just ended, shown for a moment as the status card settles.
+struct TurnSummary: Equatable {
+    var elapsed: Double?
+    var steps: Int
+    var failures: Int
+}
+
 /// State for one open chat: transcript, live stream, composer.
 @Observable
 @MainActor
@@ -38,27 +45,51 @@ final class ChatModel {
     private(set) var turnCompletions = 0
     /// Slash commands the harness accepts, without the leading `/`.
     private(set) var commands: [String] = []
+    /// Fetching the newest page of history with nothing cached to show yet.
+    private(set) var isLoadingHistory = false
+    /// The server has history older than what is loaded.
+    private(set) var hasOlder = false
+    private(set) var isLoadingOlder = false
+    /// Time of the newest event seen. Kept apart from `session` so streaming
+    /// doesn't invalidate every view that reads the session.
+    private(set) var lastActivity: Double
+    /// Set for a couple of seconds after a turn ends.
+    private(set) var finishedTurn: TurnSummary?
+    /// seqs of trimmed tool payloads being fetched in full.
+    private(set) var expanding: Set<Int> = []
 
     let stream: SessionStream
+    /// The assistant message streaming right now (per-frame state lives there).
+    let live = LiveMessage()
+
+    static let pageSize = 150
+    /// Events kept in the on-disk cache per chat (after merging deltas).
+    private static let cacheLimit = 300
+    /// Longest gap between cache writes while events flow.
+    private static let saveInterval: UInt64 = 10_000_000_000
 
     @ObservationIgnored private weak var store: AppStore?
     @ObservationIgnored private var rawEvents: [HelmEvent] = []
+    /// Newest seq applied (deltas included; Transcript.maxSeq skips live deltas).
+    @ObservationIgnored private var seenSeq = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var openTask: Task<Void, Never>?
+    @ObservationIgnored private var cacheLoaded = false
+    @ObservationIgnored private var titleTask: Task<Void, Never>?
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var openedAt = Date().timeIntervalSince1970
-    /// `updated` as last reported by the server. `session.updated` is also bumped
-    /// locally by every streamed event, so it can't be used to judge staleness.
+    @ObservationIgnored private var turnStartedAt: Double?
+    /// `updated` as last reported by the server, for judging staleness.
     @ObservationIgnored private var serverUpdated: Double
 
     init(session: Session, store: AppStore) {
         self.session = session
         self.serverUpdated = session.updated
+        self.lastActivity = session.updated
         self.store = store
         self.stream = SessionStream(sessionId: session.id, config: store.config)
-        if let log = DiskCache.loadEvents(session.id) {
-            rawEvents = log.events
-            for e in log.events { transcript.apply(e) }
-            restoreQueue(from: log.events)
-        }
+        // The disk cache is read off the main actor in start(), not here: a
+        // big chat decoded synchronously here froze the app on open.
         stream.onEvents = { [weak self] batch in self?.ingest(batch) }
     }
 
@@ -81,20 +112,76 @@ final class ChatModel {
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments.contains { $0.path != nil })
     }
 
+    /// What the current turn is doing, for the status card.
+    var activity: TurnActivity { transcript.activity() }
+
+    /// When the current turn began.
+    var turnStart: Date {
+        let t = transcript.activity().startedAt ?? turnStartedAt ?? openedAt
+        return Date(timeIntervalSince1970: t)
+    }
+
     // MARK: Lifecycle
 
     func start() {
         openedAt = Date().timeIntervalSince1970
-        stream.start(after: transcript.maxSeq)
         if commands.isEmpty {
             Task { [weak self] in
                 guard let self else { return }
                 if let c = try? await self.api.commands(self.session.id) { self.commands = c }
             }
         }
+        if session.awaitsAutoTitle, transcript.items.contains(where: \.isUser) { scheduleTitleRefresh() }
+        guard !stream.isRunning, openTask == nil else { return }
+        if transcript.isEmpty { isLoadingHistory = true }
+        openTask = Task { [weak self] in
+            await self?.open()
+        }
+    }
+
+    /// Cache (read off-main), then the newest page if the cache is missing or
+    /// far behind, then the live stream from the newest seq. Never replays the
+    /// whole event file.
+    private func open() async {
+        defer { isLoadingHistory = false }
+        if !cacheLoaded { await loadCache() }
+        if Task.isCancelled { return }
+        if rawEvents.isEmpty || session.lastSeq - seenSeq > Self.pageSize {
+            await loadLatest()
+        }
+        if Task.isCancelled { return }
+        openTask = nil
+        if rawEvents.isEmpty, session.lastSeq > Self.pageSize {
+            // The page didn't load: still only tail the newest part.
+            hasOlder = true
+            stream.start(after: session.lastSeq - Self.pageSize)
+        } else {
+            stream.start(after: seenSeq)
+        }
+    }
+
+    private func loadCache() async {
+        let id = session.id
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (DiskCache.EventLog, Transcript)? in
+            guard let log = DiskCache.loadEvents(id), !log.events.isEmpty else { return nil }
+            return (log, Transcript(events: log.events))
+        }.value
+        if Task.isCancelled { return }
+        cacheLoaded = true
+        guard let loaded, rawEvents.isEmpty else { return }
+        let (log, built) = loaded
+        rawEvents = log.events
+        transcript = built
+        seenSeq = max(seenSeq, log.lastSeq, built.maxSeq)
+        hasOlder = (log.events.first?.seq ?? 0) > 1
+        restoreQueue(from: log.events)
+        if session.awaitsAutoTitle, built.items.contains(where: \.isUser) { scheduleTitleRefresh() }
     }
 
     func stop() {
+        openTask?.cancel()
+        openTask = nil
+        commitLive()
         stream.stop()
         persistNow()
     }
@@ -105,43 +192,189 @@ final class ChatModel {
     }
 
     func mergeSession(_ s: Session) {
-        let wasExited = session.state == .exited
         serverUpdated = s.updated
+        guard s != session else { return }
+        let wasExited = session.state == .exited
         session = s
         if wasExited, s.state != .exited, stream.isRunning { stream.reconnectNow() }
     }
 
     func refreshSession() async {
-        if let s = try? await api.session(session.id) {
-            serverUpdated = s.updated
-            session = s
-            store?.upsert(s)
+        guard let s = try? await api.session(session.id) else { return }
+        mergeSession(s)
+        store?.upsert(s)
+    }
+
+    /// helmd titles a chat about a second after its first message; pick it up.
+    private func scheduleTitleRefresh() {
+        guard titleTask == nil else { return }
+        titleTask = Task { [weak self] in
+            for delay in [3.0, 7.0, 15.0] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                await self.refreshSession()
+                if !self.session.awaitsAutoTitle { break }
+            }
+            self?.titleTask = nil
+        }
+    }
+
+    // MARK: History
+
+    /// Opens on the newest page of history.
+    private func loadLatest() async {
+        isLoadingHistory = rawEvents.isEmpty
+        defer { isLoadingHistory = false }
+        guard let page = try? await api.eventsTail(session.id, tail: Self.pageSize), !Task.isCancelled else { return }
+        guard let first = page.first?.seq else {
+            if rawEvents.isEmpty { hasOlder = false }
+            return
+        }
+        // Only replace the cache when the page starts past it (a hole). If they
+        // overlap, the cache is close enough and the stream fills the gap.
+        guard rawEvents.isEmpty || first > seenSeq else { return }
+        rawEvents = page
+        hasOlder = first > 1
+        await rebuild()
+        seenSeq = max(seenSeq, page.compactMap(\.seq).max() ?? 0)
+        restoreQueue(from: page)
+        schedulePersist()
+    }
+
+    /// Prepends the previous page. Returns false when there was nothing more.
+    @discardableResult
+    func loadOlder() async -> Bool {
+        guard hasOlder, !isLoadingOlder, let oldest = rawEvents.first?.seq else { return false }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        do {
+            let fetched = try await api.eventsTail(session.id, tail: Self.pageSize, before: oldest)
+            var page = fetched.filter { ($0.seq ?? 0) < oldest }
+            guard !page.isEmpty else { hasOlder = false; return false }
+            // A compact page labels merged deltas with the seq of the last one,
+            // so the page boundary can split a message. Its earlier deltas would
+            // be appended twice; drop them from the older page.
+            if let head = rawEvents.first, head.type == "assistant_delta", let id = head.msgId {
+                page.removeAll { $0.type == "assistant_delta" && $0.msgId == id }
+            }
+            hasOlder = (fetched.first?.seq ?? 0) > 1
+            rawEvents = page + rawEvents
+            await rebuild()
+            return true
+        } catch {
+            if !(error is CancellationError) { banner = APIClient.describe(error) }
+            return false
+        }
+    }
+
+    /// Refolds the transcript from rawEvents off the main actor. Events that
+    /// stream in meanwhile are only ever appended, so they're replayed on top.
+    private func rebuild() async {
+        let events = rawEvents
+        var built = await Task.detached(priority: .userInitiated) { Transcript(events: events) }.value
+        if rawEvents.count > events.count {
+            for e in rawEvents[events.count...] { built.apply(e) }
+        }
+        transcript = built
+    }
+
+    /// Fetches a tool payload that a compact load trimmed.
+    func loadFull(seq: Int) async {
+        guard !expanding.contains(seq) else { return }
+        expanding.insert(seq)
+        defer { expanding.remove(seq) }
+        do {
+            let full = try await api.event(session.id, seq: seq)
+            transcript.applyFull(full)
+        } catch {
+            banner = APIClient.describe(error)
         }
     }
 
     // MARK: Events
 
     private func ingest(_ batch: [HelmEvent]) {
-        var changed = false
+        var accepted = false
         for e in batch {
-            let wasRunning = isRunning
-            if transcript.apply(e) { changed = true }
+            if let s = e.seq {
+                if s <= seenSeq { continue }
+                seenSeq = s
+            }
+            accepted = true
             rawEvents.append(e)
+            if e.type == "assistant_delta" {
+                ingestDelta(e)
+                continue
+            }
+            let wasRunning = isRunning
+            if endsLive(e) { commitLive() }
+            transcript.apply(e)
+            if e.type == "assistant", live.itemId == Transcript.messageKey(e) { live.finish() }
             switch e.type {
-            case "user": reconcilePending(e)
+            case "user":
+                reconcilePending(e)
+                turnStartedAt = e.ts
+                if session.awaitsAutoTitle { scheduleTitleRefresh() }
             case "queued": markQueued(e)
             case "dequeued": pending.removeAll { $0.queueId == e.queueId || $0.clientId == e.clientId }
             default: break
             }
-            if e.type == "status", wasRunning, !isRunning, (e.ts ?? 0) >= openedAt - 2 {
-                turnCompletions += 1
+            if e.type == "status" {
+                if !wasRunning, isRunning { turnStartedAt = turnStartedAt ?? e.ts }
+                if wasRunning, !isRunning {
+                    commitLive()
+                    if (e.ts ?? 0) >= openedAt - 2 { completeTurn() }
+                }
             }
         }
-        if let last = batch.last?.ts, last > session.updated {
-            session.updated = last
-            session.lastSeq = max(session.lastSeq, transcript.maxSeq)
+        if let last = batch.last?.ts, last > lastActivity { lastActivity = last }
+        if accepted { schedulePersist() }
+    }
+
+    /// Deltas of the streaming message go to `live`, not the transcript.
+    private func ingestDelta(_ e: HelmEvent) {
+        let key = Transcript.messageKey(e)
+        if live.itemId == key {
+            live.append(e.text)
+            return
         }
-        if changed { schedulePersist() }
+        commitLive()
+        guard let row = transcript.beginLive(e) else { return }
+        live.begin(id: row.id, base: row.text)
+        live.append(e.text)
+    }
+
+    /// Events after which the streaming message is no longer the newest thing.
+    private func endsLive(_ e: HelmEvent) -> Bool {
+        guard let id = live.itemId else { return false }
+        switch e.type {
+        case "user", "thinking", "tool_call", "tool_result", "error", "system": return true
+        case "assistant": return Transcript.messageKey(e) != id
+        case "status": return SessionState(lenient: e.state) != .running
+        default: return false
+        }
+    }
+
+    /// Writes the streamed text back into its row and ends the live view.
+    private func commitLive() {
+        guard let id = live.itemId else { return }
+        let text = live.finish()
+        transcript.setLiveText(id, text)
+    }
+
+    private func completeTurn() {
+        let a = transcript.activity()
+        let start = a.startedAt ?? turnStartedAt
+        finishedTurn = TurnSummary(elapsed: start.map { max(0, Date().timeIntervalSince1970 - $0) },
+                                   steps: a.steps, failures: a.failures)
+        turnCompletions += 1
+        turnStartedAt = nil
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            self?.finishedTurn = nil
+        }
     }
 
     private func reconcilePending(_ e: HelmEvent) {
@@ -156,8 +389,9 @@ final class ChatModel {
         let t = e.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let i = pending.firstIndex(where: { t.hasPrefix($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
             pending.remove(at: i)
-        } else {
-            pending.removeFirst()
+        } else if let i = pending.firstIndex(where: { !$0.failed }) {
+            // Never clear a failed bubble: it was not delivered.
+            pending.remove(at: i)
         }
     }
 
@@ -237,11 +471,20 @@ final class ChatModel {
         defer { isResuming = false }
         do {
             let s = try await api.resume(session.id)
-            serverUpdated = s.updated
-            session = s
+            mergeSession(s)
             store?.upsert(s)
             banner = nil
             stream.reconnectNow()
+        } catch {
+            banner = APIClient.describe(error)
+        }
+    }
+
+    func setCategory(_ category: String) async {
+        do {
+            let s = try await api.setCategory(session.id, category: category)
+            mergeSession(s)
+            store?.upsert(s)
         } catch {
             banner = APIClient.describe(error)
         }
@@ -279,23 +522,24 @@ final class ChatModel {
 
     // MARK: Persistence
 
+    /// At most one write per saveInterval while events flow; stop() and
+    /// backgrounding write immediately.
     private func schedulePersist() {
         guard saveTask == nil else { return }
         saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: Self.saveInterval)
+            guard !Task.isCancelled else { return }
             self?.persistNow()
         }
     }
 
+    /// Hands a snapshot (copy-on-write, O(1) here) to the cache queue, which
+    /// merges deltas, keeps the newest events and encodes off the main actor.
     func persistNow() {
         saveTask?.cancel()
         saveTask = nil
-        // Drop deltas that a final `assistant` already superseded.
-        let finals = Set(rawEvents.filter { $0.type == "assistant" }.compactMap(\.msgId))
-        rawEvents.removeAll { ev in
-            guard ev.type == "assistant_delta", let id = ev.msgId else { return false }
-            return finals.contains(id)
-        }
-        DiskCache.saveEvents(session.id, .init(lastSeq: transcript.maxSeq, events: rawEvents))
+        // Nothing loaded yet (stopped mid-open): keep whatever is on disk.
+        guard !rawEvents.isEmpty else { return }
+        DiskCache.saveEventTail(session.id, events: rawEvents, lastSeq: seenSeq, limit: Self.cacheLimit)
     }
 }
