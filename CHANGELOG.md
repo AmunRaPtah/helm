@@ -10,6 +10,13 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## helmd (2026-12-10)
+- New: **Mission**, the box-wide dashboard that used to be the standalone mission-control page on :3390, now part of Helm. `server/mission/build.py` scans projects, grants, jobfinder, the 500-application job campaign, papers, dossiers and box health every 15 minutes (`helm-mission-build.timer`). helmd serves the result at `GET /mission/summary`, `GET /mission`, `GET /mission/graph` and `POST /mission/refresh`. See PROTOCOL.md.
+- New: a **Needs you** queue ranks box alerts, near or missed deadlines, interview and to-do tasks, and items waiting on you. Long tails collapse into one row each. `POST /mission/attention/{id}/dismiss|snooze|restore` keeps per-item dismissals and snoozes across rebuilds.
+- New sources: campaign-500 applications (deduped as in `tools/count.py`) and its needs-you task list; failed systemd units in box health.
+- Faster: one git call per repo, run in parallel, cuts the project scan from 33 s to about 3 s. A full rebuild takes about 37 s, down from 62 s.
+- The old `mission-control.service` and its timer are disabled. The standalone HTML page is gone; the Helm apps render Mission natively.
+
 ## Windows 2.3.0 (2026-12-09)
 - New: **paste files and screenshots** with Ctrl+V. They go to Drop, to the open Files folder, or to the open chat as attachments, depending on the view. Text pastes as before. Pasted screenshots are named `pasted-<time>.png`.
 - New: Drop has **Send files** and **Send folder** buttons in its header. Folders sent to Drop now work (they used to fail with "not a file") and show as from PC.

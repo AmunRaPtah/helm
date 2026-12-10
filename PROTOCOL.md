@@ -279,3 +279,51 @@ Message text is interpreted by its first character:
 - Attachments: images are passed as the harness supports them (claude: base64
   image content blocks; codex: `-i path`); other files are referenced by path in
   the message text.
+
+## Mission (box-wide dashboard)
+
+Mission used to be a standalone page (`/root/projects/mission-control`, :3390). It now
+lives in Helm. `server/mission/build.py` scans the box every 15 minutes
+(`helm-mission-build.timer`, units in `server/systemd/`) and writes
+`~/.helm/mission/data.json`. helmd serves it. Edit `server/mission/tags.json` to theme,
+describe or hide projects and to set paper titles and stages.
+
+- `GET /mission/summary`: small payload for the Mission home and the tab badge.
+  ```json
+  { "generated": 1796910727, "age": 101, "stale": false, "building": false,
+    "build_seconds": 36.7, "errors": {"campaign": "..."},
+    "attention": [ {"id": "129fe4984b", "kind": "checklist|grants|jobs|campaign|task|box",
+                    "priority": "high|medium|low", "title": "...", "org": "", "due": "2026-12-01",
+                    "stage": "overdue", "ref": "cl-17", "body": "task detail (tasks only)"} ],
+    "attention_hidden": 1, "urgent": 20,
+    "funnels": {"grants": [["Found", 15432], ...], "jobs": [...], "campaign": [...]},
+    "goals": {"campaign": 500},
+    "health": {"disk_used_pct": 91, "disk_free_gb": 13, "mem_avail_gb": 4.2, "mem_total_gb": 11.7,
+               "swap_used_gb": 4.8, "load": 10.0, "cores": 6, "containers": 8, "services": 75,
+               "tmux": 10, "failed": ["x.service"]},
+    "counts": {"projects": 82, "active_week": 10, "live": 18, "opps_open": 204, "submitted": 78, "papers": 8} }
+  ```
+  `attention` is the Needs-you queue: ranked high > medium > low, then by `due`. Urgent
+  items are single rows, and long tails collapse into one summary row each (`ref` = `src:<src>`,
+  `missed`, `tasks`). Items the user dismissed or snoozed are already removed.
+  `urgent` = number of high rows (use it for the badge).
+- `GET /mission[?graph=1]`: everything in summary plus `projects`, `opps`, `papers`,
+  `dossiers`, `tasks`, `stages`, `theme_order`, `today` (and `graph` with `?graph=1`).
+  - project: `{name, path, theme, desc, last, commit, commits, commits30, git, live: ["service x", "tmux y", "container z"]}`
+  - opp: `{src: checklist|grants|jobs|campaign, stage: needs|todo|drafted|overdue|submitted|closed,
+    id, title, org, kind, amount, deadline, deadline_note, url, fit, score, when, note, flags, folder, subs, dropped}`.
+    `folder` is relative to `/root/application-career` when set.
+  - paper: `{title, path, project, stage, inferred, last, files}`. dossier: `{cat, name, path, files, last}`.
+  - task: `{id, title, body, priority, due, source}`.
+- `GET /mission/graph`: `{nodes: [{id, label, type, theme, last, info}], edges: [{a, b, why}]}`.
+- `POST /mission/refresh`: starts a rebuild (takes ~40 s). Returns `{ok, building}`. Poll
+  summary until `building` is false and `generated` changes.
+- `POST /mission/attention/{id}/{dismiss|snooze|restore|restore-all}[?days=N]`: hides one
+  Needs-you row for good, or until today+N days (1 to 90). Kept in `~/.helm/mission/state.json`.
+  For `restore-all`, pass any valid id.
+
+Client actions that tie Mission into the rest of Helm:
+- Project → **New chat here**: `POST /sessions` with `cwd` = project `path`.
+- Project, paper or dossier → **Open folder**: the box Files view at `path`.
+- Opp with `folder` → Files at `/root/application-career/<folder>`. Opp with `url` → open in browser.
+- Box alert → the Box view (services and system).

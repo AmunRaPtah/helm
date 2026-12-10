@@ -1,0 +1,11 @@
+[Unit]
+Description=Helm Mission: rebuild ~/.helm/mission/data.json
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/projects/helm/server/mission
+Environment=HOME=/root
+ExecStart=/usr/bin/python3 /root/projects/helm/server/mission/build.py
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=600

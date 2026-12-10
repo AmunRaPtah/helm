@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, config, control, drop, files, pc, reaper, sessionio
+from . import adapters, box, config, control, drop, files, mission, pc, reaper, sessionio
 from .harnesses import get_harnesses
 from .idgen import new_id
 
@@ -431,6 +431,42 @@ def quota(authorization: Optional[str] = Header(None)):
         return json.loads(out)
     except Exception:
         return {}
+
+
+# ---------- mission (box-wide dashboard) ----------
+
+@app.get("/mission/summary")
+def mission_summary(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission.summary()
+
+
+@app.get("/mission")
+def mission_full(graph: int = Query(0), authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission.full(graph=bool(graph))
+
+
+@app.get("/mission/graph")
+def mission_graph(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission.graph()
+
+
+@app.post("/mission/refresh")
+def mission_refresh(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission.refresh()
+
+
+@app.post("/mission/attention/{item_id}/{action}")
+def mission_attention(item_id: str, action: str, days: int = Query(1),
+                      authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    r = mission.act(item_id, action, days)
+    if not r["ok"]:
+        raise HTTPException(400, r["error"])
+    return r
 
 
 # ---------- box remote control ----------

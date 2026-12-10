@@ -1,0 +1,145 @@
+{
+  "_help": "Edit freely; the page rebuilds every 15 minutes. themes: which group each project folder sits in (anything unlisted lands in 'Unsorted'). descriptions: override the one-line description. hide: project folders to leave off the page. papers: keyed by path under /root, set title / project / stage. Valid stages: Idea, Analysis, Draft, Preprint, Submission package, Under review, Published.",
+  "themes": {
+    "Research & science": [
+      "neurocascade",
+      "neurocascade-summary",
+      "neurocascade-outreach",
+      "publications",
+      "cct-bayesian-validation",
+      "pnca-atlas",
+      "pnca-atlas-v2",
+      "pnca-atlas-game",
+      "pharmaco-jepa",
+      "ai-dmpk",
+      "slowstate-dbs",
+      "priorbio",
+      "readout-forecast",
+      "brainweave",
+      "bridge",
+      "citrini-replication",
+      "tsforecast",
+      "psyche-twin",
+      "soma-twin",
+      "redteam-gen",
+      "topologix",
+      "research"
+    ],
+    "Ventures & products": [
+      "continuum",
+      "continuum-wt-backend",
+      "continuum-wt-frontend",
+      "epharmacy",
+      "gate",
+      "imprint",
+      "imprint-proto",
+      "mendaris",
+      "kiln",
+      "meridian",
+      "gcs003",
+      "oracle",
+      "zyco",
+      "zyco-site",
+      "topologix-site",
+      "eniolaolutogun-site"
+    ],
+    "Opportunities & career": [
+      "grantfinder",
+      "grantfinder-overnight",
+      "jobfinder",
+      "hpi-oral-prep",
+      "meti-interview"
+    ],
+    "AI agents & infrastructure": [
+      "pardalos",
+      "pardalos-ios",
+      "helm",
+      "alfred",
+      "claudebot",
+      "telegram-claude-bot",
+      "llm-burst",
+      "laya",
+      "laya-run",
+      "lightning-dispatch",
+      "sukuna-hack-agent",
+      "aqueduct",
+      "superset-viz",
+      "kaneo",
+      "neko",
+      "pihole",
+      "wireguard-client"
+    ],
+    "Finance & trading": [
+      "numeraire",
+      "hermes-trader",
+      "ai-berkshire"
+    ],
+    "Apps & media": [
+      "Kaset-iOS",
+      "stash-ios",
+      "system",
+      "system-v3",
+      "signet",
+      "namida",
+      "metrolist",
+      "Tvbox"
+    ],
+    "Writing & knowledge": [
+      "aethon",
+      "book",
+      "leviathan",
+      "prometheus",
+      "sovereign-education",
+      "shadow-education",
+      "sigils",
+      "lifeos",
+      "Magnus"
+    ]
+  },
+  "extra_roots": [
+    "/root/topologix",
+    "/root/zyco",
+    "/root/research"
+  ],
+  "descriptions": {
+    "grantfinder": "Grant, fellowship and accelerator pipeline: scouts, scores, drafts and applies.",
+    "helm": "Helm: server, iOS and Windows clients, and Mission (the box-wide dashboard).",
+    "alfred": "Alfred: server, iOS client and TTS.",
+    "Kaset-iOS": "YTMusic+ iOS app.",
+    "metrolist": "Metrolist music app."
+  },
+  "hide": [
+    "mission-control"
+  ],
+  "papers": {
+    "projects/publications/cct/paper1-submission": {
+      "title": "CCT Paper 1",
+      "project": "cct-bayesian-validation"
+    },
+    "projects/publications/cct/paper2": {
+      "title": "CCT Paper 2",
+      "project": "cct-bayesian-validation"
+    },
+    "projects/publications/cct/paper3": {
+      "title": "CCT Paper 3",
+      "project": "cct-bayesian-validation"
+    },
+    "projects/publications/neurocascade-d2": {
+      "title": "NeuroCascade D2 manuscript",
+      "project": "neurocascade"
+    },
+    "projects/publications/tda/paper1-draft": {
+      "title": "TDA negative-result paper",
+      "project": "topologix"
+    },
+    "research/ai-agents-30d": {
+      "title": "AI agents: 30-day review"
+    },
+    "research/output/manuscript": {
+      "title": "Research manuscript (output/manuscript)"
+    },
+    "bmf": {
+      "title": "BMF unified framework"
+    }
+  }
+}
