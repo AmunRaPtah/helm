@@ -208,6 +208,7 @@ function watchTitle(c) {
 // ---------- history ----------
 const shownKinds = new Set(["user", "assistant", "assistant_delta", "tool_call", "error"]);
 const visibleCount = (evs) => evs.reduce((n, e) => n + (shownKinds.has(e.type) ? 1 : 0), 0);
+const cursorOf = (ev) => ev.seq_first || ev.seq; // merged deltas: page back from their first seq, or the edge repeats
 const pageURL = (c, before = 0) => `/sessions/${c.id}/events?tail=${PAGE}&compact=1${before ? `&before=${before}` : ""}`;
 
 /** Open at the bottom: the last page (more if it compacts to a few rows), then stream from there. */
@@ -223,7 +224,7 @@ async function loadInitial(c) {
   c.replaying = true;
   if (evs) for (const ev of evs) apply(c, ev);
   c.replaying = false;
-  c.oldest = evs && evs.length ? evs[0].seq : 0;
+  c.oldest = evs && evs.length ? cursorOf(evs[0]) : 0;
   c.hasMore = c.oldest > 1;
   c.loading = false;
   if (!c.turnStart && busy(c)) c.turnStart = lastUserTs(c) || Date.now();
@@ -254,16 +255,16 @@ async function loadOlder(c) {
   try {
     // A page that is all deltas of one long reply adds no rows; keep going a little.
     for (let i = 0; i < 4; i++) {
-      const page = await api("GET", pageURL(c, evs.length ? evs[0].seq : c.oldest));
+      const page = await api("GET", pageURL(c, evs.length ? cursorOf(evs[0]) : c.oldest));
       if (chat !== c) return;
       evs = page.concat(evs);
-      if (!page.length || page[0].seq <= 1 || visibleCount(evs) >= 12) break;
+      if (!page.length || cursorOf(page[0]) <= 1 || visibleCount(evs) >= 12) break;
     }
   } catch (e) { c.loadingOlder = false; if (chat === c) { renderTop(); fail(e); } return; }
   if (chat !== c) return;
   c.loadingOlder = false;
   if (!evs.length) { c.hasMore = false; renderTop(); return; }
-  c.oldest = evs[0].seq;
+  c.oldest = cursorOf(evs[0]);
   c.hasMore = c.oldest > 1;
   mergeOlder(c, evs);
   const s = ui.scroll;

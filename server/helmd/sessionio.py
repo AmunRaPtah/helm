@@ -225,13 +225,41 @@ def compact_event(ev: dict) -> dict:
     return out or ev
 
 
-def read_events_tail(sid: str, tail: int, before: int = 0) -> list:
+def read_events_tail(sid: str, tail: int, before: int = 0, skip_superseded: bool = False) -> list:
     """Last `tail` events (optionally only those with seq < before), oldest first.
-    Streams the file once and keeps a bounded window, so memory stays flat."""
+    Streams the file and keeps a bounded window, so memory stays flat.
+
+    skip_superseded drops assistant_delta events whose message also has a final
+    `assistant` event (same text, already complete). About 70% of a long chat's
+    events are such deltas; counting them made a page of history a few rows and
+    let a page edge cut one long reply into pieces the client couldn't join."""
     import collections
     p = config.events_path(sid)
     if not p.exists():
         return []
+    finals, skip = set(), set()
+    if skip_superseded:
+        # Older claude builds tagged every delta msg_id "stream": those count as
+        # superseded once a final assistant message lands in the same turn.
+        pending = []
+        with open(p, "r") as fh:
+            for line in fh:
+                if '"assistant' not in line and '"user"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                t = ev.get("type")
+                if t == "assistant":
+                    if ev.get("msg_id"):
+                        finals.add(ev["msg_id"])
+                    skip.update(pending)
+                    pending = []
+                elif t == "user":
+                    pending = []
+                elif t == "assistant_delta" and ev.get("msg_id") == "stream":
+                    pending.append(ev.get("seq"))
     win = collections.deque(maxlen=max(1, tail))
     with open(p, "r") as fh:
         for line in fh:
@@ -244,6 +272,8 @@ def read_events_tail(sid: str, tail: int, before: int = 0) -> list:
                 continue
             if before and ev.get("seq", 0) >= before:
                 break
+            if ev.get("type") == "assistant_delta" and (ev.get("msg_id") in finals or ev.get("seq") in skip):
+                continue
             win.append(ev)
     return list(win)
 
@@ -273,6 +303,9 @@ def coalesce_deltas(evs: list) -> list:
         if (prev is not None and ev.get("type") == "assistant_delta" and prev.get("type") == "assistant_delta"
                 and prev.get("msg_id") == ev.get("msg_id")):
             merged = dict(prev)
+            # seq of the first delta merged in: page back from here, or the
+            # older page re-sends the start of this run.
+            merged.setdefault("seq_first", prev.get("seq"))
             merged["text"] = (prev.get("text") or "") + (ev.get("text") or "")
             merged["seq"], merged["ts"] = ev.get("seq"), ev.get("ts")
             out[-1] = merged

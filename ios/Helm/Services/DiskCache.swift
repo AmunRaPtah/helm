@@ -81,6 +81,7 @@ enum DiskCache {
                     let text = (pendingText ?? last.text) + e.text
                     pendingText = text
                     o["text"] = .string(text)
+                    if o["seq_first"] == nil, let first = last.raw["seq"] { o["seq_first"] = first }
                     if let seq = e.raw["seq"] { o["seq"] = seq }
                     if let ts = e.raw["ts"] { o["ts"] = ts }
                     out[out.count - 1] = HelmEvent(raw: .object(o))

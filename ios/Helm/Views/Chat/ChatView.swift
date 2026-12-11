@@ -340,6 +340,14 @@ private struct HistoryTop: View {
             .buttonStyle(HelmPressStyle())
             .frame(maxWidth: .infinity)
             .onAppear(perform: onLoad)
+            // A lazy stack can keep this row alive off screen, so onAppear alone
+            // misses the user scrolling back up to it: also watch its position.
+            .background {
+                GeometryReader { g in
+                    let near = g.frame(in: .named(bottomFollowViewport)).maxY > -300
+                    Color.clear.onChange(of: near) { _, isNear in if isNear { onLoad() } }
+                }
+            }
         } else {
             StartedDivider(date: model.session.createdDate)
         }

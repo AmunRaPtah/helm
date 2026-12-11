@@ -307,7 +307,7 @@ def get_events(sid: str, after: int = 0, limit: int = 500, tail: int = 0, before
     check_auth(authorization)
     _require_session(sid)
     if tail > 0:
-        evs = sessionio.read_events_tail(sid, min(tail, 5000), before)
+        evs = sessionio.read_events_tail(sid, min(tail, 5000), before, skip_superseded=bool(compact))
     else:
         evs = sessionio.read_events(sid, after=after, limit=limit)
     if compact:

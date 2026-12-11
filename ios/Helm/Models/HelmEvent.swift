@@ -11,6 +11,10 @@ struct HelmEvent: Codable, Hashable {
     func encode(to encoder: Encoder) throws { try raw.encode(to: encoder) }
 
     var seq: Int? { raw["seq"]?.int }
+    /// First seq folded into a merged run of deltas (compact loads); page back from here.
+    var seqFirst: Int? { raw["seq_first"]?.int }
+    /// Where history before this event starts.
+    var pageCursor: Int? { seqFirst ?? seq }
     var ts: Double? { raw["ts"]?.double }
     var type: String { raw["type"]?.string ?? "" }
 

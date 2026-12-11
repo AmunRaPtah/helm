@@ -241,30 +241,39 @@ final class ChatModel {
         schedulePersist()
     }
 
-    /// Prepends the previous page. Returns false when there was nothing more.
+    /// Prepends older history: at least a screenful of rows, up to four pages.
+    /// Returns false when nothing was added.
     @discardableResult
     func loadOlder() async -> Bool {
-        guard hasOlder, !isLoadingOlder, let oldest = rawEvents.first?.seq else { return false }
+        guard hasOlder, !isLoadingOlder, var cursor = rawEvents.first?.pageCursor else { return false }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
+        // Old caches have no seq_first: the head may be a merged run whose seq is
+        // its last delta, so the older page repeats part of it. Drop those.
+        let legacyHead = rawEvents.first.flatMap { $0.type == "assistant_delta" && $0.seqFirst == nil ? $0.msgId : nil }
+        var older: [HelmEvent] = []
         do {
-            let fetched = try await api.eventsTail(session.id, tail: Self.pageSize, before: oldest)
-            var page = fetched.filter { ($0.seq ?? 0) < oldest }
-            guard !page.isEmpty else { hasOlder = false; return false }
-            // A compact page labels merged deltas with the seq of the last one,
-            // so the page boundary can split a message. Its earlier deltas would
-            // be appended twice; drop them from the older page.
-            if let head = rawEvents.first, head.type == "assistant_delta", let id = head.msgId {
-                page.removeAll { $0.type == "assistant_delta" && $0.msgId == id }
+            for _ in 0..<4 {
+                let fetched = try await api.eventsTail(session.id, tail: Self.pageSize, before: cursor)
+                var page = fetched.filter { ($0.seq ?? 0) < cursor }
+                guard let next = page.first?.pageCursor, next < cursor else { hasOlder = false; break }
+                cursor = next
+                hasOlder = next > 1
+                if older.isEmpty, let id = legacyHead {
+                    page.removeAll { $0.type == "assistant_delta" && $0.msgId == id }
+                }
+                older = page + older
+                let shown = older.reduce(0) { $0 + (["user", "assistant", "tool_call"].contains($1.type) ? 1 : 0) }
+                if !hasOlder || shown >= 12 { break }
             }
-            hasOlder = (fetched.first?.seq ?? 0) > 1
-            rawEvents = page + rawEvents
-            await rebuild()
-            return true
         } catch {
             if !(error is CancellationError) { banner = APIClient.describe(error) }
-            return false
+            if older.isEmpty { return false }
         }
+        guard !older.isEmpty else { return false }
+        rawEvents = older + rawEvents
+        await rebuild()
+        return true
     }
 
     /// Refolds the transcript from rawEvents off the main actor. Events that

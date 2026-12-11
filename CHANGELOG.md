@@ -10,6 +10,14 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.9.1 (2026-12-11)
+- Fix: **scrolling up through a chat's history works again.** Paging back could fetch the same page forever, so the chat stopped at the newest messages. Older history now keeps loading as you scroll up (each load adds at least a screenful) and reaches the first message.
+- Fix: a reply split across two history pages no longer loses its beginning or repeats a fragment.
+- Server (helmd): history pages skip streaming fragments that a finished message already covers, so each page carries about three times as many messages.
+
+## Windows 2.4.1 (2026-12-11)
+- Fix: a reply split across two history pages no longer repeats a fragment where the pages meet; older history pages are fuller (same helmd change as iOS 1.9.1).
+
 ## iOS 1.9.0 (2026-12-10)
 - Fix: **Helm no longer hangs when you open a long chat.** Opening a chat used to decode and replay its whole saved history on the main thread (1.6 MB on one chat), and while streaming it re-saved everything every 1.5 s. Chats now open with the newest 150 events and load older ones as you scroll up. The phone keeps the last 300 events per chat and saves in the background every 10 s at most.
 - Fix: streaming no longer redraws the whole chat per token. Only the live message redraws, and the scroll tracker, list poll and session merges no longer rebuild every row.
