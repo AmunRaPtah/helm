@@ -628,6 +628,19 @@ def needs_you_tasks():
     return out
 
 
+OPEN_STAGES = ("needs", "todo", "drafted", "overdue")
+
+
+def expired(item, today=None):
+    """Past its date and still open: a deadline nobody met or a to-do whose day has gone.
+    Submitted and closed items are kept, they still wait on an outcome."""
+    today = today or TODAY.isoformat()
+    when = item.get("deadline") if "stage" in item else item.get("due")
+    if not when or when >= today:
+        return False
+    return item.get("stage", "todo") in OPEN_STAGES and not item.get("dropped")
+
+
 def attention(data):
     """One ranked queue of what needs the user. Individual rows only for what is urgent;
     long tails (old misses, undated waiting items, low to-dos) collapse into one summary row each."""
@@ -647,7 +660,7 @@ def attention(data):
     if low_tasks:
         out.append({"kind": "task", "priority": "low", "title": "%d lower-priority to-dos" % low_tasks,
                     "due": None, "ref": "tasks"})
-    missed, waiting = 0, {}
+    waiting = {}
     for o in data["opps"]:
         if o.get("dropped") or o["stage"] in ("submitted", "closed"):
             continue
@@ -657,12 +670,9 @@ def attention(data):
                 days = (dt.date.fromisoformat(o["deadline"]) - TODAY).days
             except ValueError:
                 pass
-        if days is not None and days < -14:
-            missed += 1
+        if days is not None and days < 0:  # expired items are cleared in main(); never show them
             continue
-        if o["stage"] == "overdue" or (days is not None and days < 0):
-            pri = "high"
-        elif days is not None and days <= 14:
+        if days is not None and days <= 14:
             pri = "high" if days <= 7 else "medium"
         else:
             if o["stage"] == "needs":
@@ -675,10 +685,6 @@ def attention(data):
     for src, n in sorted(waiting.items()):
         out.append({"kind": src, "priority": "low", "title": "%d %s waiting on you" % (n, label.get(src, src)),
                     "due": None, "ref": "src:" + src})
-    if missed:
-        out.append({"kind": "checklist", "priority": "low",
-                    "title": "%d deadlines passed more than two weeks ago without a submission" % missed,
-                    "due": None, "ref": "missed"})
     far = "9999-12-31"
     out.sort(key=lambda a: (rank[a["priority"]], a.get("due") or far))
     for a in out:  # stable id so a dismissal or snooze in helmd survives rebuilds
@@ -712,6 +718,12 @@ def main():
         "papers": papers(tags),
         "health": f_health.result(),
     }
+    # Auto-clear stale items: past-deadline opportunities that were never submitted and
+    # to-dos whose due date has gone. They leave Mission entirely; only the counts remain.
+    n_opps, n_tasks = len(data["opps"]), len(data["tasks"])
+    data["opps"] = [o for o in data["opps"] if not expired(o)]
+    data["tasks"] = [t for t in data["tasks"] if not expired(t)]
+    data["cleared"] = {"opps": n_opps - len(data["opps"]), "tasks": n_tasks - len(data["tasks"])}
     try:
         from graph import build_graph
         data["graph"] = build_graph(data)

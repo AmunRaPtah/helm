@@ -10,6 +10,9 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## Server (helmd) 2026-12-17
+- Mission: **stale items clear themselves.** Open opportunities whose deadline has passed and Needs-you to-dos whose due date has gone are removed from Mission at build time and again at serve time, so they disappear at midnight rather than at the next rebuild. Submitted and closed items stay (they still wait on an outcome). The "N deadlines passed more than two weeks ago" row is gone; data.json records the cleared counts under `cleared`.
+
 ## iOS 1.9.1 (2026-12-11)
 - Fix: **scrolling up through a chat's history works again.** Paging back could fetch the same page forever, so the chat stopped at the newest messages. Older history now keeps loading as you scroll up (each load adds at least a screenful) and reaches the first message.
 - Fix: a reply split across two history pages no longer loses its beginning or repeats a fragment.

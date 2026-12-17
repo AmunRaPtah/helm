@@ -59,14 +59,27 @@ def building() -> bool:
     return r.stdout.strip() in ("activating", "active", "reloading")
 
 
+OPEN_STAGES = ("needs", "todo", "drafted", "overdue")
+
+
+def _fresh_opps(data: dict) -> list:
+    """Opportunities minus open ones whose deadline has passed. The build already clears
+    these; this repeats it at serve time so items vanish at midnight, not at the next build."""
+    today = dt.date.today().isoformat()
+    return [o for o in data.get("opps", [])
+            if not (o.get("deadline") and o["deadline"] < today and o.get("stage") in OPEN_STAGES)]
+
+
 def _attention(data: dict) -> tuple:
-    """Needs-you queue with dismissed and snoozed items taken out."""
+    """Needs-you queue with dismissed, snoozed and past-due items taken out."""
     st = _state()
     today = dt.date.today().isoformat()
     dismissed = st.get("dismissed", {})
     snoozed = {k: v for k, v in st.get("snoozed", {}).items() if v > today}
     shown, hidden = [], 0
     for a in data.get("attention", []):
+        if a.get("due") and a["due"] < today:  # stale: auto-cleared, not counted as hidden
+            continue
         if a.get("id") in dismissed or a.get("id") in snoozed:
             hidden += 1
             continue
@@ -86,7 +99,7 @@ def summary() -> dict:
     """Small payload for the Mission home screen and the tab badge."""
     d = _load()
     att, hidden = _attention(d)
-    opps = d.get("opps", [])
+    opps = _fresh_opps(d)
     projects = d.get("projects", [])
     week = time.time() - 7 * 86400
     return {
@@ -112,6 +125,7 @@ def full(graph: bool = False) -> dict:
     d = dict(_load())
     att, hidden = _attention(d)
     d["attention"], d["attention_hidden"] = att, hidden
+    d["opps"] = _fresh_opps(d)
     if not graph:
         d.pop("graph", None)
     d.update(_meta(d))
