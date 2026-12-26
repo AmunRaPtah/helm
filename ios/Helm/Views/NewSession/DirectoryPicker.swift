@@ -98,7 +98,7 @@ struct DirectoryPicker: View {
                 }
             } header: {
                 HStack(spacing: HelmSpace.sm) {
-                    if pc { MonoTag(text: "PC", systemImage: "desktopcomputer") }
+                    if pc { HelmTag(text: "PC", systemImage: "desktopcomputer") }
                     Text(path)
                         .font(HelmFont.mono(.caption, weight: .medium))
                         .foregroundStyle(HelmColor.muted)

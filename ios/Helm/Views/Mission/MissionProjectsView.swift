@@ -173,7 +173,7 @@ struct LiveBadges: View {
         } else {
             VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 ForEach(live, id: \.self) { l in
-                    MonoTag(text: l, systemImage: Self.icon(Self.kind(l)), tint: HelmColor.lime)
+                    HelmTag(text: l, systemImage: Self.icon(Self.kind(l)), tint: HelmColor.lime)
                 }
             }
         }
@@ -254,8 +254,8 @@ private struct ProjectHeaderCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: HelmSpace.md) {
             HStack(spacing: 6) {
-                MonoTag(text: project.theme, tint: HelmColor.textSecondary)
-                if !project.live.isEmpty { StatusChip(text: "live", tint: HelmColor.lime) }
+                HelmTag(text: project.theme, tint: HelmColor.textSecondary)
+                if !project.live.isEmpty { HelmTag(text: "live", tint: HelmColor.lime) }
             }
             if !project.desc.isEmpty {
                 Text(project.desc)

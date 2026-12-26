@@ -196,22 +196,6 @@ struct StatTile: View {
     }
 }
 
-/// Small coloured status capsule ("running", "failed"...).
-struct StatusChip: View {
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        Text(text)
-            .font(HelmFont.mono(.caption2, weight: .medium))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(tint.opacity(0.12)))
-            .lineLimit(1)
-    }
-}
-
 /// Generic, searchable, auto-refreshing log/output viewer.
 struct LogView: View {
     let title: String
@@ -327,7 +311,7 @@ struct CommandOutputSheet: View {
                             ProgressView().controlSize(.small)
                             Text("Running…").font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary)
                         } else if let r = result {
-                            StatusChip(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.success : HelmColor.danger)
+                            HelmTag(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.success : HelmColor.danger)
                             if let duration {
                                 Text(String(format: "%.1fs", duration))
                                     .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)

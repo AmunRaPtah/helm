@@ -228,9 +228,9 @@ struct MissionTaskSheet: View {
                         .font(HelmFont.headline)
                         .foregroundStyle(HelmColor.textPrimary)
                     HStack(spacing: 6) {
-                        StatusChip(text: priority.title.lowercased(), tint: MissionStyle.priorityTint(priority))
+                        HelmTag(text: priority.title.lowercased(), tint: MissionStyle.priorityTint(priority))
                         if let due {
-                            StatusChip(text: "due \(MissionDate.label(due))",
+                            HelmTag(text: "due \(MissionDate.label(due))",
                                        tint: MissionStyle.dueTint(MissionDate.daysFromToday(due)))
                         }
                     }

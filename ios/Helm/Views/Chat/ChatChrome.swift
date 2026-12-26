@@ -83,8 +83,8 @@ struct EmptyChatHeader: View {
                 }
             }
             HStack(spacing: 6) {
-                MonoTag(text: session.id, systemImage: "number")
-                MonoTag(text: session.permission, systemImage: "lock.open")
+                HelmTag(text: session.id, systemImage: "number")
+                HelmTag(text: session.permission, systemImage: "lock.open")
             }
             Text("Started \(HelmDates.full(session.createdDate))")
                 .font(HelmFont.mono(.caption2))

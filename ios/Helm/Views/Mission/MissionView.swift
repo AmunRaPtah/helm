@@ -175,7 +175,7 @@ private struct MissionHeaderSection: View {
                     .foregroundStyle(isStale(ctx.date) ? HelmColor.warning : HelmColor.textSecondary)
                 Spacer()
                 if isStale(ctx.date) && !busy {
-                    StatusChip(text: "stale", tint: HelmColor.warning)
+                    HelmTag(text: "stale", tint: HelmColor.warning)
                 }
             }
         }

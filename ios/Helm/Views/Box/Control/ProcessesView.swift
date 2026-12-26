@@ -94,8 +94,8 @@ struct ProcessesView: View {
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
                     Text("\(p.pid)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
-                    if p.stat.hasPrefix("D") { StatusChip(text: "D-state", tint: HelmColor.danger) }
-                    if p.stat.hasPrefix("Z") { StatusChip(text: "zombie", tint: HelmColor.warning) }
+                    if p.stat.hasPrefix("D") { HelmTag(text: "D-state", tint: HelmColor.danger) }
+                    if p.stat.hasPrefix("Z") { HelmTag(text: "zombie", tint: HelmColor.warning) }
                 }
                 Text(p.args)
                     .font(HelmFont.mono(.caption2))

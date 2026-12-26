@@ -236,6 +236,7 @@ struct HelmSecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(tint)
             .padding(.vertical, 8)
             .padding(.horizontal, 14)
+            .frame(minHeight: 44)
             .background(Capsule().fill(HelmColor.raised))
             .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
             .modifier(PressEffect(isPressed: configuration.isPressed))
@@ -319,28 +320,6 @@ struct StatePill: View {
         .helmAnimation(HelmMotion.smooth, value: state)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.rawValue)
-    }
-}
-
-/// Small mono metadata tag.
-struct MonoTag: View {
-    let text: String
-    var systemImage: String? = nil
-    var tint: Color = HelmColor.textSecondary
-
-    var body: some View {
-        HStack(spacing: HelmSpace.xs) {
-            if let systemImage {
-                Image(systemName: systemImage).imageScale(.small)
-            }
-            Text(text).lineLimit(1)
-        }
-        .font(HelmFont.mono(.caption2, weight: .medium))
-        .foregroundStyle(tint)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
-        .background(RoundedRectangle(cornerRadius: HelmRadius.tail, style: .continuous).fill(HelmColor.fill))
-        .overlay(RoundedRectangle(cornerRadius: HelmRadius.tail, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
     }
 }
 

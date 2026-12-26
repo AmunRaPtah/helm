@@ -122,7 +122,7 @@ struct CronView: View {
                                 .foregroundStyle(j.enabled ? HelmColor.lime : HelmColor.muted)
                             Text(describeSchedule(j.schedule)).font(.caption2).foregroundStyle(HelmColor.muted)
                             Spacer()
-                            if !j.enabled { StatusChip(text: "off", tint: HelmColor.muted) }
+                            if !j.enabled { HelmTag(text: "off", tint: HelmColor.muted) }
                         }
                         Text(j.command)
                             .font(HelmFont.mono(.caption2))

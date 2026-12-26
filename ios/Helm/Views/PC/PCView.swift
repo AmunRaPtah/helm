@@ -97,19 +97,19 @@ struct PCView: View {
                     if checking {
                         ProgressView().controlSize(.small)
                     } else {
-                        StatusChip(text: s.online ? "online" : "offline", tint: s.online ? HelmColor.lime : HelmColor.danger)
+                        HelmTag(text: s.online ? "online" : "offline", tint: s.online ? HelmColor.lime : HelmColor.danger)
                     }
                 }
                 if s.online {
                     HStack(spacing: HelmSpace.sm) {
                         if let ms = s.latencyMs {
-                            MonoTag(text: "\(ms) ms", systemImage: "bolt.horizontal", tint: ms > 400 ? HelmColor.warning : HelmColor.textSecondary)
+                            HelmTag(text: "\(ms) ms", systemImage: "bolt.horizontal", tint: ms > 400 ? HelmColor.warning : HelmColor.textSecondary)
                         }
                         if let c = s.claude, !c.isEmpty {
-                            MonoTag(text: claudeShort(c), systemImage: "sparkle", tint: HarnessStyle.of("pc").color)
+                            HelmTag(text: claudeShort(c), systemImage: "sparkle", tint: HarnessStyle.of("pc").color)
                         }
                         if let sys = system {
-                            MonoTag(text: "up " + Fmt.duration(sys.uptime), systemImage: "clock")
+                            HelmTag(text: "up " + Fmt.duration(sys.uptime), systemImage: "clock")
                         }
                     }
                 } else {

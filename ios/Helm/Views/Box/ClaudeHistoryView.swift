@@ -49,7 +49,7 @@ struct ClaudeHistoryView: View {
                 .foregroundStyle(s.summary.isEmpty ? HelmColor.muted : HelmColor.textPrimary)
                 .lineLimit(2)
             HStack(spacing: 6) {
-                MonoTag(text: s.projectLabel, systemImage: "folder")
+                HelmTag(text: s.projectLabel, systemImage: "folder")
                 Spacer()
                 Text(relative(s.modified))
                     .font(HelmFont.mono(.caption2))

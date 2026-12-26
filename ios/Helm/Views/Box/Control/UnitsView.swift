@@ -111,7 +111,7 @@ struct UnitRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            StatusChip(text: unit.sub, tint: unitColor(unit.active))
+            HelmTag(text: unit.sub, tint: unitColor(unit.active))
         }
     }
 }

@@ -77,7 +77,7 @@ private struct PaperRow: View {
                     if !paper.project.isEmpty { Text(paper.project).lineLimit(1) }
                     Text("\(paper.files) files")
                     Text(MissionStyle.ago(paper.last))
-                    if paper.inferred { MonoTag(text: "stage inferred", tint: HelmColor.muted) }
+                    if paper.inferred { HelmTag(text: "stage inferred", tint: HelmColor.muted) }
                 }
                 .font(HelmFont.mono(.caption2))
                 .foregroundStyle(HelmColor.muted)

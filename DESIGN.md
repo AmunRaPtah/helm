@@ -109,6 +109,27 @@ Rules:
   content loads. Nothing else loops.
 - Use native buttons and system push and pop, so edge swipe and VoiceOver keep working.
 
+## Shared controls
+
+`ios/Helm/Theme/HelmControls.swift` and `HelmToast.swift`. Use these before writing a new one.
+
+| Control | Use |
+|---|---|
+| `HelmConfirm` + `.helmConfirm($pending)` | every destructive action (delete, stop, restart, kill). Asks with a system sheet and gives the warning haptic |
+| `HelmErrorCard` | a refresh failed but older content is on screen: message and Retry |
+| `HelmLoadFailed` | nothing could be loaded: replaces the placeholders, message and Retry |
+| `HelmEmptyState(systemImage:)` | loaded, and there is nothing |
+| `HelmTag` | a state or fact. System font, not tappable |
+| `HelmFilterChip` | a filter in a scrolling row. `lime` text only when selected |
+| `HelmSegmented` | two to four choices, sliding indicator |
+| `HelmRing`, `HelmBar` | progress. `lime` while moving, `success` when done, else neutral |
+| `HelmNavRow`, `HelmIconTile` | a row that opens something. Icons are neutral |
+| `HelmToast.success/.error/.info` | the result of an action. Never for something that needs an answer |
+
+- Every list has four states: skeleton, content, empty, error. A skeleton never stays up after
+  a failure.
+- An action that fails says so. No `try?` on something the user asked for.
+
 ## App shell
 
 `ios/Helm/App/TabShell.swift`.

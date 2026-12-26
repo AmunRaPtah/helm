@@ -215,11 +215,11 @@ private struct OppTags: View {
 
     var body: some View {
         HStack(spacing: HelmSpace.xs) {
-            MonoTag(text: MissionStyle.sourceTitle(opp.src).lowercased())
-            if !opp.stage.isEmpty { MonoTag(text: opp.stage, tint: stageTint) }
-            if !opp.fit.isEmpty { MonoTag(text: opp.fit.lowercased(), tint: HelmColor.textSecondary) }
+            HelmTag(text: MissionStyle.sourceTitle(opp.src).lowercased())
+            if !opp.stage.isEmpty { HelmTag(text: opp.stage, tint: stageTint) }
+            if !opp.fit.isEmpty { HelmTag(text: opp.fit.lowercased(), tint: HelmColor.textSecondary) }
             ForEach(opp.flags.prefix(2), id: \.self) { f in
-                MonoTag(text: f)
+                HelmTag(text: f)
             }
             if opp.folder != nil {
                 Image(systemName: "folder").font(.system(.caption2)).foregroundStyle(HelmColor.muted)
