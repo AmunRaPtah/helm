@@ -47,10 +47,23 @@ enum ChatRow: Identifiable {
         }
     }
 
-    /// Rows whose id survives older history being loaded above them.
-    var isStableAnchor: Bool {
-        if case .item = self { return true }
-        return false
+    /// What to scroll back to after older history is loaded above. A card is
+    /// found by one of its steps, because its own id changes once the start
+    /// of its turn is known.
+    var anchor: String? {
+        switch self {
+        case .item(let i): return i.id
+        case .activity(let turn): return turn.steps.last?.id
+        case .system, .date: return nil
+        }
+    }
+
+    func contains(anchor: String) -> Bool {
+        switch self {
+        case .item(let i): return i.id == anchor
+        case .activity(let turn): return turn.steps.contains { $0.id == anchor }
+        case .system, .date: return false
+        }
     }
 
     /// - Parameters:
@@ -80,8 +93,9 @@ private struct RowBuilder {
         var card: TurnCard
         /// Where the card goes: right after the last tool call.
         var slot: Int?
-        /// Thinking since the last step; joins the next one.
-        var thinking: [ChatItem] = []
+        /// Thinking since the last step, with the row it came before. Joins
+        /// the next step, or becomes rows of its own when there is none.
+        var thinking: [(item: ChatItem, at: Int)] = []
         var closed = false
         var closedAt: Double?
         var errorAtEnd = false
@@ -120,7 +134,7 @@ private struct RowBuilder {
         case .thinking:
             ensureOpen(item)
             if groupTools, turn?.card.steps.isEmpty == false {
-                turn?.thinking.append(item)
+                turn?.thinking.append((item, rows.count))
             } else {
                 appendRow(.item(item), for: item)
             }
@@ -150,7 +164,7 @@ private struct RowBuilder {
     private mutating func addStep(_ item: ChatItem, _ call: ToolCallItem) {
         guard var t = turn else { return }
         t.card.steps.append(ActivityStep(id: item.id, number: t.card.steps.count + 1, call: call,
-                                         thoughts: t.thinking.compactMap(Self.thought), ts: item.ts))
+                                         thoughts: t.thinking.compactMap { Self.thought($0.item) }, ts: item.ts))
         t.thinking = []
         t.proseAtEnd = false
         turn = t
@@ -190,7 +204,8 @@ private struct RowBuilder {
     }
 
     private mutating func open(id: String, ts: Double?, partial: Bool) {
-        turn = Turn(card: TurnCard(id: "turn-" + id, startedAt: ts, endedAt: ts,
+        // A partial turn's first loaded item says nothing about when it began.
+        turn = Turn(card: TurnCard(id: "turn-" + id, startedAt: partial ? nil : ts, endedAt: ts,
                                    isPartial: partial, showsSteps: groupTools))
         isFirstTurn = false
     }
@@ -225,14 +240,17 @@ private struct RowBuilder {
             t.card.phase = .stopped
         } else if t.errorAtEnd || brokeOnStep {
             t.card.phase = .failed
+        } else if !t.closed && !t.proseAtEnd
+                    && t.card.steps.contains(where: { $0.call.output == nil && !$0.call.isError }) {
+            // The agent went away mid-step without saying how the turn ended.
+            t.card.phase = .stopped
         }
         let hasSteps = groupTools && !t.card.steps.isEmpty
         let needsCard = t.card.phase == .live || (isLast && t.card.phase == .failed)
         guard hasSteps || needsCard else { return }
-        let at = t.slot ?? rows.count
-        var block: [ChatRow] = [.activity(t.card)]
-        for thought in t.thinking { block.append(.item(thought)) }
-        rows.insert(contentsOf: block, at: at)
+        // Back to front, so earlier positions stay valid. The card's slot comes first of all.
+        for thought in t.thinking.reversed() { rows.insert(.item(thought.item), at: thought.at) }
+        rows.insert(.activity(t.card), at: t.slot ?? rows.count)
     }
 
     private static func thought(_ item: ChatItem) -> String? {

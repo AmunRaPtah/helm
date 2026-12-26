@@ -302,14 +302,20 @@ final class ChatModel {
 
     /// Fetches a tool payload that a compact load trimmed.
     func loadFull(seq: Int) async {
-        guard !expanding.contains(seq) else { return }
+        if let failure = await fetchFull(seq: seq) { banner = failure }
+    }
+
+    /// Same, but hands back what went wrong for the caller to show.
+    func fetchFull(seq: Int) async -> String? {
+        guard !expanding.contains(seq) else { return nil }
         expanding.insert(seq)
         defer { expanding.remove(seq) }
         do {
             let full = try await api.event(session.id, seq: seq)
             transcript.applyFull(full)
+            return nil
         } catch {
-            banner = APIClient.describe(error)
+            return APIClient.describe(error)
         }
     }
 

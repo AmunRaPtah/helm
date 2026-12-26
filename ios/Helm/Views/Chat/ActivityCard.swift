@@ -33,13 +33,14 @@ struct ActivityCard: View {
     }
 
     private var steps: some View {
-        let folded = foldedCount
-        let hidden = max(0, folded - revealed)
+        let folded = foldable
+        let hidden = folded.prefix(max(0, folded.count - revealed))
+        let hiddenIds = Set(hidden.map(\.id))
         return VStack(alignment: .leading, spacing: 0) {
-            if folded > 0 {
-                FoldButton(title: foldTitle(hidden: hidden), isOpen: hidden == 0) { toggleFold(hidden: hidden) }
+            if !folded.isEmpty {
+                FoldButton(title: foldTitle(hidden), isOpen: hidden.isEmpty) { toggleFold(open: !hidden.isEmpty) }
             }
-            ForEach(turn.steps.dropFirst(hidden)) { step in
+            ForEach(turn.steps.filter { !hiddenIds.contains($0.id) }) { step in
                 StepRow(step: step, state: state(of: step), isLast: step.number == turn.steps.count,
                         isLive: turn.phase == .live) { onShowOutput(step.id) }
                     .transition(HelmMotion.appear)
@@ -50,24 +51,21 @@ struct ActivityCard: View {
     }
 
     /// Older finished steps fold away; anything still running stays visible.
-    private var foldedCount: Int {
-        let n = turn.steps.count
-        guard n > Self.foldAbove else { return 0 }
-        let older = n - Self.keepVisible
-        guard turn.phase == .live, let open = turn.steps.firstIndex(where: { state(of: $0) == .running }) else { return older }
-        return min(older, open)
+    private var foldable: [ActivityStep] {
+        guard turn.steps.count > Self.foldAbove else { return [] }
+        return turn.steps.dropLast(Self.keepVisible).filter { state(of: $0) != .running }
     }
 
-    private func foldTitle(hidden: Int) -> String {
-        guard hidden > 0 else { return "Show fewer" }
-        let failed = turn.steps.prefix(hidden).filter(\.call.isError).count
-        let base = "+ \(hidden) earlier step\(hidden == 1 ? "" : "s")"
+    private func foldTitle(_ hidden: ArraySlice<ActivityStep>) -> String {
+        guard !hidden.isEmpty else { return "Show fewer" }
+        let failed = hidden.filter(\.call.isError).count
+        let base = "+ \(hidden.count) earlier step\(hidden.count == 1 ? "" : "s")"
         return failed == 0 ? base : base + ", \(failed) failed"
     }
 
-    private func toggleFold(hidden: Int) {
+    private func toggleFold(open: Bool) {
         Haptics.tap()
-        withHelmAnimation(HelmMotion.smooth) { revealed = hidden > 0 ? revealed + Self.batch : 0 }
+        withHelmAnimation(HelmMotion.smooth) { revealed = open ? revealed + Self.batch : 0 }
     }
 
     private func state(of step: ActivityStep) -> StepState {
@@ -142,7 +140,7 @@ private struct ActivityHeader: View {
                 .foregroundStyle(HelmColor.textPrimary)
                 .contentTransition(.opacity)
             if let steps { Text(" \u{00B7} " + steps).font(HelmFont.subhead) }
-            if turn.phase == .live {
+            if turn.phase == .live && !turn.isPartial {
                 Text(" \u{00B7} ").font(HelmFont.subhead)
                 TimelineView(.periodic(from: start, by: 1)) { context in
                     clock(context.date.timeIntervalSince(start))
@@ -183,7 +181,7 @@ private struct ActivityHeader: View {
         switch turn.phase {
         case .live:
             if turn.isPartial { return "\(n)+ steps" }
-            let current = turn.steps.first { $0.call.output == nil && !$0.call.isError }?.number ?? n
+            let current = turn.steps.last { $0.call.output == nil && !$0.call.isError }?.number ?? n
             return "step \(current) of \(n)"
         case .failed:
             return nil

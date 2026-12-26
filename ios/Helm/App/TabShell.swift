@@ -66,6 +66,18 @@ struct FloatingTabBar: View {
     static func gap(safeBottom: CGFloat) -> CGFloat { safeBottom > 0 ? -10 : HelmSpace.md }
 
     var body: some View {
+        // Taken out of the tree when hidden, so VoiceOver can't reach it either.
+        ZStack {
+            if isVisible {
+                bar.transition(HelmMotion.reduced ? .opacity : .offset(y: Self.height + 60))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.height)
+        .animation(HelmMotion.reduced ? HelmMotion.standard : HelmMotion.smooth, value: isVisible)
+    }
+
+    private var bar: some View {
         HStack(spacing: 0) {
             ForEach(items) { tab($0) }
         }
@@ -82,11 +94,6 @@ struct FloatingTabBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
         .padding(.horizontal, HelmSpace.md)
-        .offset(y: isVisible || HelmMotion.reduced ? 0 : Self.height + 60)
-        .opacity(isVisible || !HelmMotion.reduced ? 1 : 0)
-        .animation(HelmMotion.reduced ? HelmMotion.standard : HelmMotion.smooth, value: isVisible)
-        .allowsHitTesting(isVisible)
-        .accessibilityHidden(!isVisible)
     }
 
     private func tab(_ item: HelmTabItem) -> some View {

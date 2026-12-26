@@ -18,7 +18,7 @@ struct ANSIText: Sendable {
     static func parse(_ raw: String) -> ANSIText {
         var out = ANSIText()
         var style = Style()
-        var text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        var text = raw.replacingOccurrences(of: "\r+\n", with: "\n", options: .regularExpression)
         while text.hasSuffix("\n") { text.removeLast() }
         for (i, piece) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let (line, width) = parseLine(piece, &style)
@@ -31,7 +31,12 @@ struct ANSIText: Sendable {
     /// The text without any escape codes, for copying.
     static func plain(_ raw: String) -> String {
         guard raw.contains("\u{1B}") else { return raw }
-        return raw.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        var out = String.UnicodeScalarView()
+        var it = raw.unicodeScalars.makeIterator()
+        while let c = it.next() {
+            if c == "\u{1B}" { _ = skipEscape(&it) } else { out.append(c) }
+        }
+        return String(out)
     }
 
     // MARK: Parsing
@@ -43,49 +48,67 @@ struct ANSIText: Sendable {
         var underline = false
     }
 
+    /// Reads past one escape sequence. Returns the parameters of a colour code, else nil.
+    private static func skipEscape<I: IteratorProtocol>(_ it: inout I) -> String? where I.Element == Unicode.Scalar {
+        guard let next = it.next() else { return nil }
+        switch next {
+        case "[":
+            var params = ""
+            while let p = it.next() {
+                if (0x40...0x7E).contains(p.value) { return p == "m" ? params : nil }
+                params.unicodeScalars.append(p)
+            }
+        case "]":
+            // Window titles and links: skip to the terminator.
+            while let p = it.next() {
+                if p == "\u{07}" { break }
+                if p == "\u{1B}" { _ = it.next(); break }
+            }
+        case "(", ")", "*", "+", "#":
+            // Character set choice: one more character names the set.
+            _ = it.next()
+        default: break
+        }
+        return nil
+    }
+
     private static func parseLine(_ piece: Substring, _ style: inout Style) -> (AttributedString, Int) {
         var result = AttributedString()
         var width = 0
         var run = ""
+        var redraws = false
         func flush(_ s: Style) {
             guard !run.isEmpty else { return }
             result += styled(run, s)
             run = ""
         }
+        func restart() {
+            guard redraws else { return }
+            redraws = false
+            result = AttributedString()
+            run = ""
+            width = 0
+        }
         var it = piece.unicodeScalars.makeIterator()
         while let c = it.next() {
             switch c {
             case "\u{1B}":
-                guard let next = it.next() else { break }
-                if next == "[" {
-                    var params = ""
-                    var final: Unicode.Scalar?
-                    while let p = it.next() {
-                        if (0x40...0x7E).contains(p.value) { final = p; break }
-                        params.unicodeScalars.append(p)
-                    }
-                    if final == "m" {
-                        flush(style)
-                        apply(params, to: &style)
-                    }
-                } else if next == "]" {
-                    // Window titles and links: skip to the terminator.
-                    while let p = it.next() {
-                        if p == "\u{07}" { break }
-                        if p == "\u{1B}" { _ = it.next(); break }
-                    }
+                if let params = skipEscape(&it) {
+                    flush(style)
+                    apply(params, to: &style)
                 }
             case "\r":
-                // A progress bar redrawing its line: keep the last state only.
-                result = AttributedString()
-                run = ""
-                width = 0
+                // A progress bar redraws its line: keep the last state, but only
+                // drop the old one when something is written over it.
+                redraws = true
             case "\t":
+                restart()
                 let n = 8 - width % 8
                 if width < maxColumns { run += String(repeating: " ", count: n) }
                 width += n
             default:
                 guard c.value >= 0x20, c.value != 0x7F else { continue }
+                restart()
                 if width < maxColumns { run.unicodeScalars.append(c) }
                 width += c.value < 0x1100 ? 1 : 2
             }

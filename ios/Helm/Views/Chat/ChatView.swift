@@ -233,7 +233,8 @@ private struct ChatScroll: View {
         Task { @MainActor in
             guard await model.loadOlder(), let anchor else { return }
             await Task.yield()
-            proxy.scrollTo(anchor, anchor: .top)
+            let row = TranscriptStack.rows(model, showToolDetails: showToolDetails).first { $0.contains(anchor: anchor) }
+            proxy.scrollTo(row?.id ?? anchor, anchor: .top)
         }
     }
 }
@@ -246,13 +247,18 @@ private struct TranscriptStack: View {
     let showToolDetails: Bool
     var onReachTop: (String?) -> Void
 
+    static func rows(_ model: ChatModel, showToolDetails: Bool) -> [ChatRow] {
+        ChatRow.build(model.transcript.items, groupTools: !showToolDetails,
+                      live: model.isRunning && !model.isReconnecting,
+                      liveSince: model.transcript.stateChangedAt, hasOlder: model.hasOlder)
+    }
+
     var body: some View {
         let running = model.isRunning
         let waiting = model.isReconnecting
-        let rows = ChatRow.build(model.transcript.items, groupTools: !showToolDetails, live: running && !waiting,
-                                 liveSince: model.transcript.stateChangedAt, hasOlder: model.hasOlder)
+        let rows = Self.rows(model, showToolDetails: showToolDetails)
         LazyVStack(alignment: .leading, spacing: HelmSpace.lg) {
-            HistoryTop(model: model) { onReachTop(rows.first(where: \.isStableAnchor)?.id) }
+            HistoryTop(model: model) { onReachTop(rows.lazy.compactMap(\.anchor).first) }
             ForEach(rows) { row in
                 ChatRowView(model: model, row: row, accent: accent, liveId: model.live.itemId, running: running)
                     .id(row.id)

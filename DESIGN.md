@@ -98,7 +98,7 @@ Timed curves are for plain fades and progress only: `micro` 150ms, `standard` 25
 | Collapse | `Collapse(isExpanded:) { ... }` |
 | Shimmer | `SkeletonBlock`, `SkeletonRow`, `SkeletonList` |
 | Pop | `.transition(HelmMotion.pop)` for badges and checks |
-| Haptics | `Haptics.tap` state change, `.send` send or stop, `.success` done or copied, `.warning` error or before a destructive confirm, `.selection` segmented controls and swipe thresholds |
+| Haptics | `Haptics.tap` state change, `.send` send or stop, `.success` done or copied, `.error` a turn that failed, `.warning` an action that did not go through or before a destructive confirm, `.selection` segmented controls and swipe thresholds |
 
 Rules:
 

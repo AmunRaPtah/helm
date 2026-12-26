@@ -908,6 +908,8 @@ def norm(path: str | None) -> str:
     p = (path or HOME).replace("\\", "/")
     if p == "~" or p.startswith("~/"):
         p = HOME + p[1:]
+    if p == "/root" or p.startswith("/root/"):
+        p = HOME + p[5:]  # the app's shortcuts point at the real server's home
     if is_pc(p):
         p = p.rstrip("/")
         return p + "/" if len(p) == 2 else p

@@ -63,6 +63,20 @@ struct Transcript {
 
     var isEmpty: Bool { items.isEmpty }
 
+    /// Whether the turn this item belongs to is over: a new message, the
+    /// end-of-turn mark or an interruption came after it.
+    func turnEnded(after id: String) -> Bool {
+        for item in items.reversed() {
+            if item.id == id { return false }
+            switch item.kind {
+            case .user: return true
+            case .system(let s) where s.style == .usage || s.text.lowercased().hasPrefix("interrupted"): return true
+            default: continue
+            }
+        }
+        return false
+    }
+
     static func messageKey(_ e: HelmEvent) -> String {
         "msg-\(e.msgId ?? "seq-\(e.seq ?? 0)")"
     }

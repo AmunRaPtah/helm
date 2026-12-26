@@ -56,10 +56,33 @@ enum DiskCache {
     static func saveEventTail(_ id: String, events: [HelmEvent], lastSeq: Int, limit: Int) {
         guard let url = eventsURL(id) else { return }
         queue.async {
-            let log = EventLog(lastSeq: lastSeq, events: Array(compactEvents(events).suffix(limit)))
+            let log = EventLog(lastSeq: lastSeq, events: compactEvents(events).suffix(limit).map(trimmed))
             guard let data = try? JSONEncoder().encode(log) else { return }
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    private static let trimAbove = 6_000
+    private static let trimKeep = 2_000
+
+    /// Cuts a long tool payload to its start and end, in the same shape the
+    /// server uses for history, so opening it fetches the whole text again.
+    private static func trimmed(_ e: HelmEvent) -> HelmEvent {
+        let key: String
+        switch e.type {
+        case "tool_result": key = "output"
+        case "tool_call": key = "input"
+        default: return e
+        }
+        guard e.fullLength == nil, e.seq != nil, case .object(var o) = e.raw,
+              case .string(let text)? = o[key], text.utf8.count > trimAbove else { return e }
+        let n = text.count
+        guard n > trimAbove else { return e }
+        let note = "\n\n\u{2026} \(n - 2 * trimKeep) characters trimmed \u{2026}\n\n"
+        o[key] = .string(String(text.prefix(trimKeep)) + note + String(text.suffix(trimKeep)))
+        o["truncated"] = .bool(true)
+        o["full_len"] = .number(Double(n))
+        return HelmEvent(raw: .object(o))
     }
 
     /// Drops deltas a final `assistant` superseded and merges runs of deltas of

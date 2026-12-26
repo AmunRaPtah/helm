@@ -13,11 +13,14 @@ struct OutputSheet: View {
 
     private enum Tab: String, CaseIterable { case output = "Output", input = "Input" }
     @State private var tab = Tab.output
+    /// Why the full output could not be fetched.
+    @State private var loadError: String?
 
     var body: some View {
         VStack(spacing: 0) {
             if let item = model.transcript.items.first(where: { $0.id == stepId }), case .tool(let call) = item.kind {
                 let running = call.output == nil && !call.isError && model.isRunning
+                    && !model.transcript.turnEnded(after: stepId)
                 let input = StepText.details(call)
                 OutputHeader(call: call, running: running)
                 if input != nil {
@@ -25,10 +28,19 @@ struct OutputSheet: View {
                         ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: tab) { _, _ in Haptics.selection() }
                     .padding(.horizontal, HelmSpace.lg)
                     .padding(.bottom, HelmSpace.md)
                 }
                 Rectangle().fill(HelmColor.line).frame(height: 1)
+                if let loadError {
+                    Text("Couldn't load the full output. \(loadError)")
+                        .font(HelmFont.caption)
+                        .foregroundStyle(HelmColor.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, HelmSpace.lg)
+                        .padding(.vertical, HelmSpace.sm)
+                }
                 if tab == .input, let input {
                     ConsoleText(text: input, isError: false)
                 } else {
@@ -46,6 +58,8 @@ struct OutputSheet: View {
             }
         }
         .background(HelmColor.well)
+        // Without this the sheet's identifier replaces those of its children.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("output-sheet")
     }
 
@@ -72,8 +86,13 @@ struct OutputSheet: View {
 
     /// History loads trim big payloads; opening the sheet asks for the rest.
     private func loadAll(_ call: ToolCallItem) {
-        if call.outputFullLength != nil, let seq = call.resultSeq { Task { await model.loadFull(seq: seq) } }
-        if call.inputFullLength != nil, let seq = call.callSeq { Task { await model.loadFull(seq: seq) } }
+        let seqs = [call.outputFullLength != nil ? call.resultSeq : nil,
+                    call.inputFullLength != nil ? call.callSeq : nil].compactMap { $0 }
+        guard !seqs.isEmpty else { return }
+        loadError = nil
+        for seq in seqs {
+            Task { if let failure = await model.fetchFull(seq: seq) { loadError = failure } }
+        }
     }
 }
 
@@ -220,10 +239,9 @@ enum StepResult {
         let head = output.prefix(40).lowercased()
         if head.hasPrefix("exit code ") { return leadingInt(head.dropFirst(10)) }
         if let r = output.suffix(24).range(of: "[exit ") { return leadingInt(output[r.upperBound...]) }
-        // These two agents flag every non-zero exit, so no flag means zero.
-        let flagsFailures = call.name == "Bash" || call.name == "command_execution"
-        let inBackground = call.input.contains("run_in_background")
-        return flagsFailures && !call.isError && !inBackground ? 0 : nil
+        // Codex results are flagged from the real exit code, so no flag means
+        // zero. Claude's Bash leaves some non-zero exits (grep, diff) unflagged.
+        return call.name == "command_execution" && !call.isError ? 0 : nil
     }
 
     private static func leadingInt<S: StringProtocol>(_ s: S) -> Int? {

@@ -143,7 +143,9 @@ final class ScreenTour: XCTestCase {
 
         app = launch(chat: "demo-output")
         let show = app.buttons["show-output-1"]
-        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["step-1"].waitForExistence(timeout: 10))
+        if !show.exists { app.buttons["step-1"].tap() }
+        XCTAssertTrue(show.waitForExistence(timeout: 4))
         show.tap()
         let text = any(app, "output-text")
         XCTAssertTrue(text.waitForExistence(timeout: 8))
