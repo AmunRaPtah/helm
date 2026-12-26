@@ -61,20 +61,23 @@ final class BottomFollower {
     /// How close to the bottom (in points) still counts as "at the bottom".
     static let slack: CGFloat = 24
 
-    /// Returns true when the content's height changed (so a following view should
-    /// scroll). Shrinking counts: lazy rows that measure smaller than estimated
-    /// can leave the view parked past the end, showing nothing.
+    /// Returns true when a following view should scroll: the content grew, or it
+    /// shrank and left the view parked past the end, showing nothing (lazy rows
+    /// can measure smaller than estimated). Any other shrink is left alone, so
+    /// it can't fight a drag or set off another scroll.
     @discardableResult
     func update(_ m: BottomFollowMetrics?, viewport: CGFloat) -> Bool {
         guard let m else { return false }
         defer { last = m; lastViewport = viewport }
         guard let last else { return false }
-        let resized = abs(m.contentHeight - last.contentHeight) > 0.5
+        let grew = m.contentHeight > last.contentHeight + 0.5
+        let strandedByShrink = m.contentHeight < last.contentHeight - 0.5
+            && m.bottomInViewport < viewport - Self.slack
         // Content or viewport size changed: that's layout, not the user, so
         // keep whatever mode we were in.
         guard abs(last.contentHeight - m.contentHeight) < 0.5,
               abs(lastViewport - viewport) < 0.5 else {
-            return resized
+            return grew || strandedByShrink
         }
         let distance = m.bottomInViewport - viewport
         if distance <= Self.slack {

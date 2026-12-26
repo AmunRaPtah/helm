@@ -190,7 +190,7 @@ private struct ChatScroll: View {
                 .onUserDrag { follower.cancelJump() }
                 .opacity(ready ? 1 : 0)
                 .onPreferenceChange(BottomFollowKey.self) { m in
-                    // Content changed height: stay pinned if following.
+                    // Content grew, or shrank from under the view: stay pinned if following.
                     if follower.update(m, viewport: outer.size.height), follower.following {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }

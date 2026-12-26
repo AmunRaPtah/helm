@@ -73,8 +73,10 @@ final class ChatModel {
     /// Newest seq applied (deltas included; Transcript.maxSeq skips live deltas).
     @ObservationIgnored private var seenSeq = 0
     @ObservationIgnored private var isSendingHeld = false
-    /// Events were skipped when the chat opened, and an echo may be among them.
-    @ObservationIgnored private var skippedEvents = false
+    /// Times events were skipped when the chat opened (an echo may be among
+    /// them), and how many of those have been looked through.
+    @ObservationIgnored private var skips = 0
+    @ObservationIgnored private var skipsChecked = 0
     @ObservationIgnored private var isCheckingSkipped = false
     /// Messages handed to the server whose answer isn't in yet.
     @ObservationIgnored private var inFlight: Set<UUID> = []
@@ -185,7 +187,7 @@ final class ChatModel {
         if rawEvents.isEmpty, session.lastSeq > Self.pageSize {
             // The page didn't load: still only tail the newest part.
             hasOlder = true
-            skippedEvents = true
+            skips += 1
             stream.start(after: session.lastSeq - Self.pageSize)
         } else {
             stream.start(after: seenSeq)
@@ -269,7 +271,7 @@ final class ChatModel {
         // overlap, the cache is close enough and the stream fills the gap.
         guard rawEvents.isEmpty || first > seenSeq else { return }
         rawEvents = page
-        skippedEvents = true
+        skips += 1
         hasOlder = first > 1
         await rebuild()
         seenSeq = max(seenSeq, page.compactMap(\.seq).max() ?? 0)
@@ -479,20 +481,29 @@ final class ChatModel {
 
     /// Opening a chat after a long absence skips to its newest page. What
     /// happened to our messages in between is looked up here, once connected.
+    /// Keeps trying while the chat is connected; a new connection starts it again.
     private func checkSkipped() async {
-        guard skippedEvents, !isCheckingSkipped else { return }
-        guard let since = pending.compactMap(\.sinceSeq).min() else {
-            skippedEvents = false
-            return
-        }
+        guard !isCheckingSkipped else { return }
         isCheckingSkipped = true
         defer { isCheckingSkipped = false }
-        // On failure the next connection tries again.
-        guard let events = await eventsSince(since) else { return }
-        skippedEvents = false
-        // Events the stream brought while the pages loaded count too.
-        restoreQueue(from: events + rawEvents)
-        dropDelivered(events + rawEvents)
+        var delay: UInt64 = 2
+        while skipsChecked != skips, stream.isRunning, !stream.isOffline, store?.owns(self) == true {
+            // More may be skipped while the pages load; that gets its own pass.
+            let target = skips
+            guard let since = pending.compactMap(\.sinceSeq).min() else {
+                skipsChecked = target
+                return
+            }
+            guard let events = await eventsSince(since) else {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+                delay = min(delay * 2, 60)
+                continue
+            }
+            skipsChecked = target
+            // Events the stream brought while the pages loaded count too.
+            restoreQueue(from: events + rawEvents)
+            dropDelivered(events + rawEvents)
+        }
     }
 
     /// Clears every message whose echo (or cancellation) arrived with a page of
@@ -608,15 +619,12 @@ final class ChatModel {
                 // so ask it first; the stream may not have replayed the echo yet.
                 guard let recent = await eventsSince(msg.sinceSeq ?? Int.max - 1) else { return false }
                 if landed(msg, in: recent) {
-                    // The stream brings the message itself.
-                    pending.removeAll { $0.id == msg.id }
-                    saveOutbox()
+                    settle(msg, from: recent + rawEvents)
                     continue
                 }
             }
             if landed(msg, in: rawEvents) {
-                pending.removeAll { $0.id == msg.id }
-                saveOutbox()
+                settle(msg, from: rawEvents)
                 continue
             }
             // Cancelled, or the chat ended, while asking.
@@ -630,6 +638,14 @@ final class ChatModel {
 
     private func landed(_ msg: PendingMessage, in events: [HelmEvent]) -> Bool {
         events.contains { $0.clientId == msg.clientId && ($0.type == "user" || $0.type == "queued") }
+    }
+
+    /// The server has this one: drop our bubble, unless it still waits in the
+    /// server's queue, where it must stay visible and can be cancelled.
+    private func settle(_ msg: PendingMessage, from events: [HelmEvent]) {
+        pending.removeAll { $0.id == msg.id }
+        restoreQueue(from: events)
+        saveOutbox()
     }
 
     /// Resends a failed message as-is, without touching whatever is in the composer.
