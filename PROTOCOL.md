@@ -116,7 +116,7 @@ that only emits final `assistant` events is valid.
 | GET | `/sessions` | | `[Session]` sorted by `updated` desc |
 | POST | `/sessions` | `{harness, profile?, model?, cwd?, permission?, text?}` | `Session` (creates tmux session; if `text` given, sends it as first message) |
 | GET | `/sessions/{id}` | | `Session` |
-| PATCH | `/sessions/{id}` | `{title?, model?, category?, pinned?, archived?}` | `Session`. `model` must be one of the harness's `models` (`""` = harness default); 400 for an unknown model or a fixed-model harness. Claude with a live runner switches in place (`/model X`); other long-lived harnesses restart the runner (409 while a turn is running); otherwise it applies from the next message, noted by a `system` event |
+| PATCH | `/sessions/{id}` | `{title?, model?}` | `Session`. `model` must be one of the harness's `models` (`""` = harness default); 400 for an unknown model or a fixed-model harness. Claude with a live runner switches in place (`/model X`); other long-lived harnesses restart the runner (409 while a turn is running); otherwise it applies from the next message, noted by a `system` event |
 | DELETE | `/sessions/{id}` | | `{"ok":true}` (kills tmux, keeps files unless `?purge=1`) |
 | GET | `/sessions/{id}/events?after=N&limit=500` | | `[Event]` |
 | POST | `/sessions/{id}/messages` | `{text, attachments?: [path], client_id?}` | `{"ok":true,"queued":bool,"revived":bool}`; sent mid-turn it is queued, not rejected. `revived` means the chat's runner was dead and was restarted to take this message (a `status` event `state:"starting"`, detail `"runner was not running; restarted on send"`, is streamed first, so clients can show "Reconnecting…") |
@@ -343,13 +343,6 @@ Session object additions:
 - `created` is when the chat was made, and `updated` is when it last had activity. Show both:
   group the list by `updated` (Today / Yesterday / Previous 7 days / Earlier this month /
   by month), and show `created` with date and time in the chat header or info.
-- `pinned`, `archived`: booleans set with `PATCH /sessions/{id}`; absent means false. Changing
-  only these leaves `updated` alone. `GET /sessions` still returns archived chats and the
-  client hides them. Sending a message to an archived chat clears the flag.
-- `preview` (list only): the last thing said, as one plain line of up to 160 characters, with
-  "You: " in front of the user's own messages. May be absent.
-- `step` (list only, while `running`): `{"name", "input"}` of the newest tool call when nothing
-  has been said since. `input` is a string like in `tool_call` events, with long values cut.
 - `GET /sessions` no longer includes `commands` (that was ~90% of the payload). Use
   `GET /sessions/{id}/commands`.
 
