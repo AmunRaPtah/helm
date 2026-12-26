@@ -4,11 +4,13 @@ import UniformTypeIdentifiers
 
 struct ComposerView: View {
     @Bindable var model: ChatModel
-    let accent: Color
 
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @FocusState private var focused: Bool
+    /// When the last message went out. The button turns into Stop right after,
+    /// so a double tap must not stop the run it just started.
+    @State private var sentAt = Date.distantPast
 
     var body: some View {
         VStack(spacing: HelmSpace.sm) {
@@ -37,27 +39,33 @@ struct ComposerView: View {
                 Menu {
                     Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     Button { DocumentPicker.pickFiles(attachFiles) } label: { Label("Files", systemImage: "folder") }
+                    Divider()
+                    Button { startDraft("/") } label: { Label("Slash command", systemImage: "command") }
+                    Button { startDraft("!") } label: { Label("Shell command", systemImage: "terminal") }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(.body, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        .background(HelmColor.fill, in: Circle())
-                        .foregroundStyle(.secondary)
+                        .font(HelmFont.headline)
+                        .frame(width: 44, height: 44)
+                        .background(HelmColor.raised, in: Circle())
+                        .overlay(Circle().strokeBorder(HelmColor.line, lineWidth: 1))
+                        .foregroundStyle(HelmColor.textPrimary)
                 }
                 .disabled(model.isExited)
                 .accessibilityLabel("Attach")
 
                 TextField(placeholder, text: $model.draft, axis: .vertical)
-                    .lineLimit(1...8)
+                    .lineLimit(1...5)
                     .focused($focused)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, HelmSpace.lg)
                     .padding(.vertical, HelmSpace.sm)
-                    .frame(minHeight: 36)
-                    .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous).strokeBorder(HelmColor.line))
+                    .frame(minHeight: 44)
+                    // Half the one-line height: a pill that stays tidy when it grows.
+                    .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
                     .disabled(model.isExited)
+                    .accessibilityIdentifier("composer-field")
 
-                actionButton
+                ComposerActionButton(mode: mode) { act() }
             }
         }
         .padding(.horizontal, HelmSpace.md)
@@ -79,7 +87,8 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        model.isExited ? "Session exited" : model.isRunning ? "Queue a message\u{2026}" : "Message, /command or !shell"
+        model.isExited ? "Session exited" : model.isRunning ? "Queue a follow-up\u{2026}"
+            : "Message \(HarnessStyle.of(model.session.harness).shortName)\u{2026}"
     }
 
     /// `/` completes the harness's slash commands; `!` runs a shell command on the box.
@@ -89,7 +98,7 @@ struct ComposerView: View {
         if d.hasPrefix("!") {
             Label("Runs in a shell on the box in \(model.session.cwd)", systemImage: "terminal")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HelmColor.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,9 +113,11 @@ struct ComposerView: View {
                         } label: {
                             Text("/\(c)")
                                 .font(.caption.monospaced())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(HelmColor.fill, in: Capsule())
+                                .foregroundStyle(HelmColor.textPrimary)
+                                .padding(.horizontal, HelmSpace.md)
+                                .padding(.vertical, HelmSpace.sm)
+                                .background(HelmColor.raised, in: Capsule())
+                                .frame(minHeight: 44)
                         }
                         .buttonStyle(.pressable)
                     }
@@ -123,40 +134,27 @@ struct ComposerView: View {
         return Array((starts + contains).prefix(40))
     }
 
-    @ViewBuilder
-    private var actionButton: some View {
-        HStack(spacing: 6) {
-            if model.isRunning { stopButton }
-            sendButton
-        }
+    private var mode: ComposerActionButton.Mode {
+        if model.isRunning && !model.hasDraft && !model.isExited { return .stop }
+        return model.canSend ? .send(queues: model.isRunning) : .disabled
     }
 
-    private var stopButton: some View {
-        Button {
+    private func act() {
+        switch mode {
+        case .stop:
+            guard Date().timeIntervalSince(sentAt) > 0.6 else { return }
             Task { await model.interrupt() }
-        } label: {
-            Image(systemName: "stop.fill")
-                .font(.system(.subheadline, weight: .bold))
-                .frame(width: 36, height: 36)
-                .background(HelmColor.lime, in: Circle())
-                .foregroundStyle(HelmColor.onLime)
+        case .send:
+            sentAt = Date()
+            Task { await model.send() }
+        case .disabled:
+            break
         }
-        .accessibilityLabel("Stop")
-        .transition(.scale.combined(with: .opacity))
     }
 
-    private var sendButton: some View {
-        Button {
-            Task { await model.send() }
-        } label: {
-            Image(systemName: "arrow.up")
-                .font(.system(.callout, weight: .bold))
-                .frame(width: 36, height: 36)
-                .background(model.canSend ? HelmColor.lime : HelmColor.raised, in: Circle())
-                .foregroundStyle(model.canSend ? HelmColor.onLime : HelmColor.muted)
-        }
-        .disabled(!model.canSend)
-        .accessibilityLabel(model.isRunning ? "Queue message" : "Send")
+    private func startDraft(_ prefix: String) {
+        if !model.draft.hasPrefix(prefix) { model.draft = prefix + model.draft }
+        focused = true
     }
 
     /// Picked files are Helm temp copies (DocumentPicker); read each, then drop the copy.
@@ -179,6 +177,54 @@ struct ComposerView: View {
             await model.upload(data: jpeg, filename: "image-\(stamp).jpg", mimeType: "image/jpeg")
         } else {
             await model.upload(data: data, filename: "file-\(stamp)", mimeType: "application/octet-stream")
+        }
+    }
+}
+
+/// The one primary button: Stop while a run is going and nothing is typed,
+/// Send as soon as there is something to send. Icons crossfade and turn.
+struct ComposerActionButton: View {
+    enum Mode: Equatable {
+        case stop, send(queues: Bool), disabled
+    }
+
+    let mode: Mode
+    var action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isStop = mode == .stop
+        let isOn = mode != .disabled
+        Button(action: action) {
+            ZStack {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 18, weight: .bold))
+                    .opacity(isStop ? 0 : 1)
+                    .scaleEffect(isStop ? 0.5 : 1)
+                    .rotationEffect(.degrees(isStop && !reduceMotion ? 90 : 0))
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .frame(width: 14, height: 14)
+                    .opacity(isStop ? 1 : 0)
+                    .scaleEffect(isStop ? 1 : 0.5)
+                    .rotationEffect(.degrees(isStop || reduceMotion ? 0 : -90))
+            }
+            .foregroundStyle(isOn ? HelmColor.onLime : HelmColor.muted)
+            .frame(width: 44, height: 44)
+            .background(isOn ? HelmColor.lime : HelmColor.raised, in: Circle())
+            .animation(reduceMotion ? HelmMotion.micro : HelmMotion.snappy, value: mode)
+        }
+        .buttonStyle(.pressable)
+        .disabled(!isOn)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("composer-action")
+    }
+
+    private var label: String {
+        switch mode {
+        case .stop: return "Stop"
+        case .send(let queues): return queues ? "Queue message" : "Send"
+        case .disabled: return "Send"
         }
     }
 }

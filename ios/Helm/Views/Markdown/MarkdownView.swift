@@ -18,7 +18,7 @@ struct MarkdownView: View, Equatable {
                     .equatable()
             }
         }
-        .foregroundStyle(HelmColor.textPrimary)
+        .foregroundStyle(HelmColor.prose)
         .tint(HelmColor.lime)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

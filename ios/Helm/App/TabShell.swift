@@ -195,11 +195,12 @@ private struct NavigationProbe: UIViewControllerRepresentable {
 }
 
 private final class ProbeController: UIViewController {
-    private let tab: Int
+    /// Not `tab`: UIViewController has one since iOS 18.
+    private let tabID: Int
     private var tick: Int
 
     init(tab: Int, tick: Int) {
-        self.tab = tab
+        self.tabID = tab
         self.tick = tick
         super.init(nibName: nil, bundle: nil)
     }
@@ -217,14 +218,14 @@ private final class ProbeController: UIViewController {
         super.viewWillAppear(animated)
         // During an edge swipe, wait until the finger lifts: the swipe may be cancelled.
         if let c = transitionCoordinator, c.isInteractive {
-            c.notifyWhenInteractionChanges { [tab] context in
+            c.notifyWhenInteractionChanges { [tabID] context in
                 let cancelled = context.isCancelled
                 MainActor.assumeIsolated {
-                    if !cancelled { TabShell.shared.setPushed(false, tab: tab) }
+                    if !cancelled { TabShell.shared.setPushed(false, tab: tabID) }
                 }
             }
         } else {
-            TabShell.shared.setPushed(false, tab: tab)
+            TabShell.shared.setPushed(false, tab: tabID)
         }
     }
 
@@ -232,7 +233,7 @@ private final class ProbeController: UIViewController {
         super.viewWillDisappear(animated)
         // A tab switch leaves one controller on the stack; a push leaves two or more.
         let count = navigationController?.viewControllers.count ?? 1
-        TabShell.shared.setPushed(count > 1, tab: tab)
+        TabShell.shared.setPushed(count > 1, tab: tabID)
     }
 
     func update(tick: Int) {

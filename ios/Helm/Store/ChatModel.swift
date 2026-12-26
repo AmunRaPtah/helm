@@ -112,6 +112,21 @@ final class ChatModel {
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachments.contains { $0.path != nil })
     }
 
+    /// Something is in the composer, even if it can't be sent yet.
+    var hasDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+    }
+
+    /// The conversation stopped on an error and nothing has happened since.
+    var endedInError: Bool {
+        guard !isRunning else { return false }
+        for item in transcript.items.reversed() {
+            guard case .system(let s) = item.kind else { return false }
+            if s.style == .error { return true }
+        }
+        return false
+    }
+
     /// What the current turn is doing, for the status card.
     var activity: TurnActivity { transcript.activity() }
 
@@ -470,7 +485,7 @@ final class ChatModel {
     }
 
     func interrupt() async {
-        Haptics.tap()
+        Haptics.send()
         if await stream.sendFrame(.object(["type": .string("interrupt")])) { return }
         do { try await api.interrupt(session.id) } catch { banner = APIClient.describe(error) }
     }

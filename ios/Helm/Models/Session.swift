@@ -122,6 +122,32 @@ struct Session: Codable, Identifiable, Hashable {
         return name.isEmpty ? cwd : name
     }
 
+    /// Working directory with the home folder shortened: "~/projects/helm".
+    var shortCwd: String {
+        guard let r = cwd.range(of: #"^(/root|/home/[^/]+|/Users/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=$|[\\/])"#,
+                                options: .regularExpression) else { return cwd }
+        return "~" + cwd[r.upperBound...]
+    }
+
+    /// Agent and model as people say them: "Claude Opus 5.6", "Codex gpt-5.4".
+    var agentLabel: String {
+        let agent = HarnessStyle.of(harness).shortName
+        guard var m = model?.trimmingCharacters(in: .whitespaces), !m.isEmpty, m.lowercased() != "default" else { return agent }
+        guard ["claude", "pc"].contains(harness.lowercased()) else { return "\(agent) \(m)" }
+        if let bracket = m.firstIndex(of: "[") { m = String(m[..<bracket]) }
+        var words: [String] = []
+        var version: [String] = []
+        for part in m.split(separator: "-") where part.lowercased() != "claude" {
+            if part.allSatisfy(\.isNumber) {
+                if part.count < 5 { version.append(String(part)) } // longer is a release date
+            } else {
+                words.append(part.prefix(1).uppercased() + part.dropFirst())
+            }
+        }
+        if !version.isEmpty { words.append(version.joined(separator: ".")) }
+        return ([agent] + words).joined(separator: " ")
+    }
+
     var updatedDate: Date { Date(timeIntervalSince1970: updated) }
     var createdDate: Date { Date(timeIntervalSince1970: created > 0 ? created : updated) }
     var categoryName: String { category ?? "General" }

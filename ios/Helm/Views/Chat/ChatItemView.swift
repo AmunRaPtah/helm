@@ -43,41 +43,43 @@ struct UserBubble: View {
     var dimmed = false
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 6) {
-                if !attachments.isEmpty {
-                    ForEach(attachments, id: \.self) { a in
-                        Label((a as NSString).lastPathComponent, systemImage: "paperclip")
-                            .font(HelmFont.mono(.caption2, weight: .medium))
-                            .foregroundStyle(HelmColor.textSecondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(HelmColor.surface))
-                            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
-                    }
-                }
-                if !text.isEmpty {
-                    Text(InlineText.attributed(text))
-                        .foregroundStyle(HelmColor.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background {
-                            UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
-                                                   bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
-                                .fill(HelmColor.raised)
-                        }
-                        .overlay {
-                            UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
-                                                   bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
-                                .stroke(HelmColor.line, lineWidth: 1)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .trailing, spacing: 6) {
+            if !attachments.isEmpty {
+                ForEach(attachments, id: \.self) { a in
+                    Label((a as NSString).lastPathComponent, systemImage: "paperclip")
+                        .font(HelmFont.mono(.caption2, weight: .medium))
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(HelmColor.surface))
+                        .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
                 }
             }
-            .opacity(dimmed ? 0.6 : 1)
+            if !text.isEmpty {
+                Text(InlineText.attributed(text))
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background {
+                        UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
+                                               bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
+                            .fill(HelmColor.raised)
+                    }
+                    .overlay {
+                        UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
+                                               bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
+                            .stroke(HelmColor.line, lineWidth: 1)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .opacity(dimmed ? 0.6 : 1)
+        // At most 80% of the column, so it reads as "from me".
+        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in
+            max(0, width - 2 * HelmSpace.lg) * 0.8
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
@@ -97,27 +99,27 @@ struct PendingBubble: View {
                 HStack(spacing: HelmSpace.md) {
                     Label("Not sent", systemImage: "exclamationmark.circle.fill").foregroundStyle(HelmColor.danger)
                     Button("Retry") { Haptics.tap(); onRetry() }
-                        .foregroundStyle(HelmColor.lime)
+                        .foregroundStyle(HelmColor.textPrimary)
+                        .frame(minWidth: 44, minHeight: 44)
                     Button("Discard", role: .destructive, action: onDiscard)
                         .foregroundStyle(HelmColor.textSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .font(.system(.caption, weight: .medium))
                 .buttonStyle(.borderless)
             } else if message.queueId != nil {
                 HStack(spacing: HelmSpace.md) {
-                    HStack(spacing: 5) {
-                        PulseDot(color: HelmColor.warning, size: 5, isActive: true)
-                        Text("QUEUED").font(.system(.caption2, design: .monospaced, weight: .semibold)).tracking(0.6)
-                    }
-                    .foregroundStyle(HelmColor.warning)
+                    Label("Queued", systemImage: "clock")
+                        .foregroundStyle(HelmColor.textSecondary)
                     Button("Cancel", role: .destructive, action: onCancel)
                         .foregroundStyle(HelmColor.textSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .font(.system(.caption, weight: .medium))
                 .buttonStyle(.borderless)
             } else {
                 Text(reconnecting ? "Sending\u{2026} waiting for the runner" : "Sending\u{2026}")
-                    .font(HelmFont.mono(.caption2))
+                    .font(HelmFont.caption)
                     .foregroundStyle(HelmColor.muted)
             }
         }
@@ -130,81 +132,146 @@ struct ThinkingBlock: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 Haptics.tap()
-                withHelmAnimation { expanded.toggle() }
+                expanded.toggle()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "brain")
-                        .imageScale(.small)
-                    Text("THINKING")
-                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                        .tracking(0.8)
-                    Image(systemName: "chevron.right")
-                        .font(.system(.caption2, weight: .bold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Spacer()
+                HStack(spacing: HelmSpace.sm) {
+                    Image(systemName: "brain").imageScale(.small)
+                    Text(expanded ? "Thinking" : preview).lineLimit(1)
+                    DisclosureChevron(isExpanded: expanded)
+                    Spacer(minLength: 0)
                 }
+                .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.muted)
-                .contentShape(Rectangle())
+                .frame(minHeight: 28)
+                .contentShape(Rectangle().inset(by: -HelmSpace.sm))
             }
             .buttonStyle(.pressable)
+            .accessibilityLabel(expanded ? "Thinking" : "Thinking: \(preview)")
+            .accessibilityHint(expanded ? "Collapse" : "Expand")
 
-            Group {
-                if expanded {
-                    Text(text)
-                        .font(.footnote)
-                        .italic()
-                        .foregroundStyle(HelmColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity)
-                } else if let first = text.split(separator: "\n").first {
-                    Text(first)
-                        .font(.footnote)
-                        .foregroundStyle(HelmColor.muted)
-                        .lineLimit(1)
-                        .transition(.opacity)
-                }
-            }
-            .padding(.leading, 10)
-            .overlay(alignment: .leading) {
-                Rectangle().fill(HelmColor.line).frame(width: 1.5)
+            Collapse(isExpanded: expanded) {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(HelmColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, HelmSpace.xs)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(expanded ? "Collapse" : "Expand")
+    }
+
+    private var preview: String {
+        text.split(separator: "\n").first.map(String.init) ?? "Thinking"
     }
 }
 
+/// Points down when closed, up when open.
+struct DisclosureChevron: View {
+    let isExpanded: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.down")
+            .font(.system(.caption2, weight: .semibold))
+            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            .helmAnimation(HelmMotion.smooth, value: isExpanded)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Errors in the timeline. They never fold away.
 struct SystemLineView: View {
     let item: SystemItem
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbol)
-            Text(item.text)
-                .multilineTextAlignment(.center)
-        }
-        .font(HelmFont.mono(.caption2, weight: item.style == .error ? .medium : .regular))
-        .foregroundStyle(item.style == .error ? HelmColor.danger : HelmColor.muted)
-        .padding(.horizontal, item.style == .error ? 10 : 0)
-        .padding(.vertical, item.style == .error ? 6 : 0)
-        .background {
-            if item.style == .error {
-                RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.danger.opacity(0.10))
-                RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.danger.opacity(0.3), lineWidth: 0.75)
+        Label(item.text, systemImage: "exclamationmark.circle")
+            .font(.footnote)
+            .foregroundStyle(HelmColor.danger)
+            .padding(.horizontal, HelmSpace.md)
+            .padding(.vertical, HelmSpace.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .helmCard(radius: HelmRadius.chip, stroke: HelmColor.danger.opacity(0.3))
+    }
+}
+
+/// Consecutive runner events as one quiet line: "Runner + session started".
+struct SystemGroupView: View {
+    let items: [ChatItem]
+    @State private var expanded = false
+
+    var body: some View {
+        let texts = items.map(\.copyText)
+        let summary = SystemSummary.line(texts)
+        VStack(spacing: 0) {
+            if texts.count == 1, summary.caseInsensitiveCompare(texts[0]) == .orderedSame {
+                Text(summary)
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+                    .multilineTextAlignment(.center)
+            } else {
+                Button {
+                    Haptics.tap()
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: HelmSpace.xs) {
+                        Text(summary).lineLimit(1)
+                        DisclosureChevron(isExpanded: expanded)
+                    }
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle().inset(by: -HelmSpace.sm))
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint(expanded ? "Collapse" : "Shows each event")
+                .accessibilityIdentifier("system-events")
+                Collapse(isExpanded: expanded) {
+                    VStack(spacing: HelmSpace.xs) {
+                        ForEach(items) { item in
+                            HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
+                                if let ts = item.ts {
+                                    Text(HelmDates.short(Date(timeIntervalSince1970: ts))).monospacedDigit()
+                                }
+                                Text(item.copyText).multilineTextAlignment(.leading)
+                            }
+                        }
+                    }
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, HelmSpace.xs)
+                }
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var symbol: String {
-        switch item.style {
-        case .info: return "info.circle"
-        case .status: return "circle.dashed"
-        case .usage: return "gauge.with.dots.needle.33percent"
-        case .error: return "exclamationmark.triangle.fill"
+        .contextMenu {
+            Button {
+                UIPasteboard.general.string = texts.joined(separator: "\n")
+                Haptics.tap()
+            } label: { Label("Copy", systemImage: "doc.on.doc") }
         }
+    }
+}
+
+enum SystemSummary {
+    /// ["runner started", "session started (model=opus)"] -> "Runner + session started".
+    static func line(_ texts: [String]) -> String {
+        var starts: [String] = []
+        var others: [String] = []
+        for t in texts {
+            let bare = t.replacingOccurrences(of: #"\s*\([^)]*\)\s*$"#, with: "", options: .regularExpression)
+            if bare.hasSuffix(" started"), bare.split(separator: " ").count == 2 {
+                let subject = String(bare.dropLast(" started".count)).lowercased()
+                if !starts.contains(subject) { starts.append(subject) }
+            } else if !others.contains(bare) {
+                others.append(bare.isEmpty ? t : bare)
+            }
+        }
+        var parts: [String] = []
+        if !starts.isEmpty { parts.append(starts.joined(separator: " + ") + " started") }
+        parts.append(contentsOf: others)
+        let shown = parts.prefix(2).map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " \u{00B7} ")
+        return parts.count > 2 ? "\(shown) \u{00B7} \(parts.count - 2) more" : shown
     }
 }

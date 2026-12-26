@@ -83,4 +83,41 @@ final class ScreenTour: XCTestCase {
         app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
         shoot("36-shell-drop-keyboard", after: 2)
     }
+
+    /// Composer button states, collapsed system events, the scroll pill, a live turn.
+    func testChatThread() {
+        var app = launch(chat: "demo-running")
+        let action = app.buttons["composer-action"]
+        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        let toStop = expectation(for: NSPredicate(format: "label == 'Stop'"), evaluatedWith: action)
+        wait(for: [toStop], timeout: 8)
+        app.descendants(matching: .any)["composer-field"].firstMatch.tap()
+        app.typeText("Then run the tests")
+        XCTAssertNotEqual(action.label, "Stop", "button does not change once there is text")
+        shoot("40-thread-composer", after: 1)
+
+        app = launch(chat: "demo-done")
+        let system = app.descendants(matching: .any)["system-events"].firstMatch
+        XCTAssertTrue(system.waitForExistence(timeout: 10))
+        system.tap()
+        shoot("41-thread-system", after: 1)
+
+        app = launch(chat: "demo-long")
+        XCTAssertTrue(app.buttons["composer-action"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        let jump = app.buttons["jump-to-bottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 4))
+        shoot("42-thread-scrolled", after: 1)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "pill stays after jumping down")
+
+        app = launch(chat: "demo-live")
+        app.descendants(matching: .any)["composer-field"].firstMatch.tap()
+        app.typeText("Plan it")
+        app.buttons["composer-action"].tap()
+        shoot("43-thread-live-start", after: 2)
+        shoot("44-thread-live-steps", after: 3)
+        shoot("45-thread-live-done", after: 9)
+    }
 }

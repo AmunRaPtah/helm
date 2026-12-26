@@ -14,7 +14,7 @@ struct LiveMarkdownView: View {
             }
             LiveTail(live: live)
         }
-        .foregroundStyle(HelmColor.textPrimary)
+        .foregroundStyle(HelmColor.prose)
         .tint(HelmColor.lime)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -102,7 +102,7 @@ enum LiveInk {
             guard len > 0 else { continue }
             let end = chars.index(cursor, offsetBy: len)
             var seg = AttributedString(styled[cursor..<end])
-            seg.foregroundColor = HelmColor.textPrimary.opacity(0.8 - Double(k) * 0.2)
+            seg.foregroundColor = HelmColor.prose.opacity(0.8 - Double(k) * 0.2)
             out.append(seg)
             cursor = end
         }

@@ -122,3 +122,18 @@ Rules:
 - Root screens use the large title, which collapses to the small centred one. Pushed screens
   use the system push, so edge swipe back always works.
 - Tab labels do not grow with Dynamic Type, like the system tab bar. Long-press shows them large.
+
+## Chat thread
+
+`ios/Helm/Views/Chat/`.
+
+- Header: title on one line, then a `StateDot`, the model and the short folder path.
+  The dot is `lime` running, `muted` idle, `danger` after an error.
+- Agent text has no bubble and uses `prose` (text at 90%). User bubbles are `raised` with a
+  1px `line` border, radius 20 with a 6 tail, at most 80% wide.
+- Days are split by a caption between two hairlines. System events in a row become one muted
+  line that expands with `Collapse`.
+- The thread follows new content only when it is already near the bottom. Otherwise a
+  floating pill says "New activity".
+- The composer has one round action button: Stop (running, empty), Send (has text), muted
+  (idle, empty). It grows to five lines, then scrolls.

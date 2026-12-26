@@ -23,6 +23,8 @@ enum HelmColor {
 
     // Text.
     static let textPrimary = Color(hex: Hex.text)
+    /// Long-form agent text: slightly softer than titles.
+    static let prose = Color(hex: Hex.text, opacity: 0.9)
     static let textSecondary = Color.white.opacity(0.7)
     static let muted = Color(hex: Hex.muted)
 

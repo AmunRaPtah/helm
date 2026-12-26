@@ -169,5 +169,23 @@ enum HelmDates {
         return yearDayTime.string(from: date)
     }
 
+    private static let weekday = formatter("EEEE")
+    private static let dayMonth = formatter("EEE d MMM")
+    private static let dayMonthYear = formatter("d MMM yyyy")
+
+    /// "Today 19:06", "Yesterday 08:12", "Tuesday 14:41", "Tue 9 Dec 14:41".
+    static func divider(_ date: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: now)).day ?? 0
+        let day: String
+        switch days {
+        case 0: day = "Today"
+        case 1: day = "Yesterday"
+        case 2...6: day = weekday.string(from: date)
+        default: day = (cal.isDate(date, equalTo: now, toGranularity: .year) ? dayMonth : dayMonthYear).string(from: date)
+        }
+        return "\(day) \(time.string(from: date))"
+    }
+
     static func full(_ date: Date) -> String { fullFormat.string(from: date) }
 }

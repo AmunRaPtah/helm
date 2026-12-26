@@ -22,14 +22,15 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .environment(model)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(HelmColor.bg.opacity(0.85), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Button {
                         Haptics.tap()
                         showInfo = true
                     } label: {
-                        ChatTitle(session: model.session, state: model.state, phase: model.stream.phase)
+                        ChatTitle(session: model.session, state: model.state, phase: model.stream.phase,
+                                  failed: model.endedInError)
                     }
                     .buttonStyle(.pressable)
                     .accessibilityHint("Shows chat info")
@@ -82,7 +83,7 @@ struct ChatView: View {
                 ErrorBanner(text: banner) { model.banner = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            ComposerView(model: model, accent: accent)
+            ComposerView(model: model)
         }
         .helmAnimation(HelmMotion.smooth, value: model.isExited)
         .helmAnimation(HelmMotion.smooth, value: model.banner)
@@ -123,9 +124,13 @@ struct ChatView: View {
             Divider()
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .foregroundStyle(HelmColor.textSecondary)
+            Image(systemName: "ellipsis")
+                .font(HelmFont.headline)
+                .foregroundStyle(HelmColor.textPrimary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("Chat options")
     }
 }
 
@@ -182,8 +187,8 @@ private struct ChatScroll: View {
                             follower.jump()
                             withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }
-                        .padding(.bottom, 10)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        .padding(.bottom, HelmSpace.md)
+                        .transition(HelmMotion.appear)
                     }
                 }
                 .helmAnimation(HelmMotion.smooth, value: follower.following)
@@ -232,7 +237,7 @@ private struct TranscriptStack: View {
         let running = model.isRunning
         let activeActivity = running ? ChatRow.trailingActivityId(rows) : nil
         let showCard = running || model.finishedTurn != nil
-        LazyVStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: HelmSpace.lg) {
             HistoryTop(model: model) { onReachTop(rows.first?.id) }
             ForEach(rows) { row in
                 ChatRowView(row: row, accent: accent, live: model.live, liveId: model.live.itemId,
@@ -274,6 +279,10 @@ private struct ChatRowView: View {
             } else {
                 ChatItemView(item: item, accent: accent, isLive: running)
             }
+        case .system(_, let items):
+            SystemGroupView(items: items)
+        case .date(_, let date):
+            DateDivider(date: date)
         case .activity(let id, let items):
             ToolActivityGroup(items: items, accent: accent, isActive: id == activeActivity)
         }
@@ -325,17 +334,16 @@ private struct HistoryTop: View {
             Button(action: onLoad) {
                 HStack(spacing: 6) {
                     if model.isLoadingOlder {
-                        ProgressView().controlSize(.small).tint(HelmColor.lime)
+                        ProgressView().controlSize(.small).tint(HelmColor.muted)
                     } else {
                         Image(systemName: "arrow.up.circle")
                     }
                     Text(model.isLoadingOlder ? "Loading earlier messages\u{2026}" : "Earlier messages")
                 }
-                .font(HelmFont.mono(.caption, weight: .medium))
+                .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.textSecondary)
-                .padding(.horizontal, HelmSpace.md)
-                .padding(.vertical, 7)
-                .helmCard()
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressableStyle())
             .frame(maxWidth: .infinity)
@@ -349,59 +357,91 @@ private struct HistoryTop: View {
                 }
             }
         } else {
-            StartedDivider(date: model.session.createdDate)
+            DateDivider(date: model.session.createdDate)
         }
     }
 }
 
-/// A chat-list row: a plain item, or (when tool details are hidden) a run of
-/// consecutive tool calls and the thinking between them, shown as one group.
+/// A chat-list row: a plain item, a run of system events, a date divider, or
+/// (when tool details are hidden) a run of consecutive tool calls and the
+/// thinking between them, shown as one group.
 enum ChatRow: Identifiable {
     case item(ChatItem)
+    case system(id: String, items: [ChatItem])
+    case date(id: String, Date)
     case activity(id: String, items: [ChatItem])
 
     var id: String {
         switch self {
         case .item(let i): return i.id
-        case .activity(let id, _): return id
+        case .system(let id, _), .date(let id, _), .activity(let id, _): return id
         }
     }
 
+    /// A quiet stretch longer than this gets a new date divider.
+    private static let dateGap: Double = 3600
+
     static func build(_ items: [ChatItem], groupTools: Bool) -> [ChatRow] {
-        guard groupTools else { return items.map { .item($0) } }
         var rows: [ChatRow] = []
         var run: [ChatItem] = []
         var pendingThinking: [ChatItem] = []
+        var events: [ChatItem] = []
+        var lastTs: Double?
 
-        func flush() {
+        // Groups are keyed by their first item, so a row keeps its identity as it grows.
+        func flushTools() {
             if run.contains(where: { if case .tool = $0.kind { return true } else { return false } }) {
-                // Key by the first item so the row keeps its identity as the run grows.
                 rows.append(.activity(id: "activity-" + run[0].id, items: run))
             } else {
                 rows.append(contentsOf: run.map { .item($0) })
             }
             run = []
+            rows.append(contentsOf: pendingThinking.map { .item($0) })
+            pendingThinking = []
+        }
+        func flushEvents() {
+            if !events.isEmpty { rows.append(.system(id: "events-" + events[0].id, items: events)) }
+            events = []
         }
 
         for item in items {
+            if let ts = item.ts {
+                if let last = lastTs, needsDivider(from: last, to: ts) {
+                    flushTools()
+                    flushEvents()
+                    rows.append(.date(id: "date-" + item.id, Date(timeIntervalSince1970: ts)))
+                }
+                lastTs = ts
+            }
+            // Errors stay on their own line; every other system event folds.
+            if case .system(let s) = item.kind, s.style != .error {
+                flushTools()
+                events.append(item)
+                continue
+            }
+            flushEvents()
             switch item.kind {
-            case .tool:
+            case .tool where groupTools:
                 run.append(contentsOf: pendingThinking)
                 pendingThinking = []
                 run.append(item)
-            case .thinking:
+            case .thinking where groupTools:
                 // Thinking inside a run of tools folds into it; before any tool it stands alone.
                 if run.isEmpty { rows.append(.item(item)) } else { pendingThinking.append(item) }
             default:
-                flush()
-                rows.append(contentsOf: pendingThinking.map { .item($0) })
-                pendingThinking = []
+                flushTools()
                 rows.append(.item(item))
             }
         }
-        flush()
-        rows.append(contentsOf: pendingThinking.map { .item($0) })
+        flushTools()
+        flushEvents()
         return rows
+    }
+
+    private static func needsDivider(from a: Double, to b: Double) -> Bool {
+        if b - a > dateGap { return true }
+        guard b > a else { return false }
+        return !Calendar.current.isDate(Date(timeIntervalSince1970: a), inSameDayAs: Date(timeIntervalSince1970: b))
     }
 
     /// The activity row the agent is still inside: the last one, with only thinking after it.
@@ -412,6 +452,7 @@ enum ChatRow: Identifiable {
             case .item(let i):
                 if case .thinking = i.kind { continue }
                 return nil
+            case .system, .date: return nil
             }
         }
         return nil

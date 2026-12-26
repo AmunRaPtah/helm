@@ -4,55 +4,57 @@ struct ChatTitle: View {
     let session: Session
     let state: SessionState
     let phase: SessionStream.Phase
+    var failed = false
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: HelmSpace.xxs) {
             // Crossfades when the auto-title (or a rename) lands.
             Text(session.displayTitle)
-                .font(.system(.subheadline, weight: .semibold))
-                .tracking(-0.1)
+                .font(HelmFont.headline)
                 .foregroundStyle(HelmColor.textPrimary)
                 .lineLimit(1)
                 .id(session.displayTitle)
-                .transition(.blurReplace)
-            HStack(spacing: 5) {
-                StateDot(state: displayState)
+                .transition(.opacity)
+            HStack(spacing: 6) {
+                PulseDot(color: dotColor, size: 6, isActive: isLive)
                 Text(subtitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .contentTransition(.opacity)
             }
-            .font(HelmFont.mono(.caption2))
-            .foregroundStyle(subtitleColor)
+            .font(HelmFont.caption)
+            .foregroundStyle(HelmColor.textSecondary)
             .helmAnimation(HelmMotion.smooth, value: subtitle)
+            .helmAnimation(HelmMotion.smooth, value: dotColor)
         }
-        .frame(maxWidth: 240)
-        .helmAnimation(HelmMotion.page, value: session.displayTitle)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: 240, minHeight: 44)
+        // The bar has a fixed height; let the title grow a little, then stop.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .helmAnimation(HelmMotion.smooth, value: session.displayTitle)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(session.displayTitle), \(spokenState), \(subtitle)")
     }
 
-    private var displayState: SessionState {
+    private var isLive: Bool { phase == .live && state == .running }
+
+    private var dotColor: Color {
         switch phase {
-        case .connecting, .waiting: return .starting
-        case .idle, .live: return state
+        case .connecting, .waiting: return HelmColor.warning
+        case .idle, .live:
+            if state == .running { return HelmColor.lime }
+            return failed ? HelmColor.danger : HelmColor.muted
         }
     }
 
-    private var subtitleColor: Color {
-        switch phase {
-        case .waiting: return HelmColor.warning
-        default: return HelmColor.textSecondary
-        }
-    }
+    private var spokenState: String { failed ? "stopped on an error" : state.label }
 
     private var subtitle: String {
         switch phase {
         case .connecting: return "Connecting\u{2026}"
         case .waiting(let s): return "Offline, retrying in \(s)s"
         case .idle, .live:
-            let h = HarnessStyle.of(session.harness).shortName
-            let p = session.profile.map { " (\($0))" } ?? ""
-            return session.cwd.isEmpty ? h + p : "\(h)\(p) \u{00B7} \(session.cwdBasename)"
+            let agent = session.agentLabel + (session.profile.map { " (\($0))" } ?? "")
+            return session.cwd.isEmpty ? agent : "\(agent) \u{00B7} \(session.shortCwd)"
         }
     }
 }
@@ -64,12 +66,8 @@ struct EmptyChatHeader: View {
     var body: some View {
         let style = HarnessStyle.of(session.harness)
         VStack(spacing: 14) {
-            ZStack {
-                RadialGradient(colors: [style.color.opacity(0.22), .clear], center: .center, startRadius: 0, endRadius: 70)
-                    .frame(width: 150, height: 150)
-                HarnessBadge(harness: session.harness, size: 60)
-            }
-            .frame(height: 96)
+            HarnessBadge(harness: session.harness, size: 60)
+                .padding(.bottom, HelmSpace.xs)
             VStack(spacing: 6) {
                 Text(style.shortName)
                     .font(.system(.title3, weight: .bold))
@@ -100,7 +98,7 @@ struct EmptyChatHeader: View {
     }
 }
 
-/// Shown when the user has scrolled up: an arrow, or "New output" once
+/// Shown when the user has scrolled up: a round arrow, or "New activity" once
 /// something arrived below.
 struct JumpToBottomButton: View {
     var hasNew = false
@@ -110,45 +108,40 @@ struct JumpToBottomButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down")
-                    .font(.system(.footnote, weight: .bold))
                 if hasNew {
-                    Text("New output")
-                        .font(.system(.footnote, weight: .semibold))
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    Text("New activity").transition(.opacity)
                 }
             }
-            .foregroundStyle(hasNew ? HelmColor.onLime : HelmColor.textPrimary)
-            .padding(.horizontal, hasNew ? 14 : 0)
-            .frame(minWidth: 38, minHeight: 38)
-            .background {
-                if hasNew {
-                    Capsule().fill(HelmColor.lime)
-                } else {
-                    Capsule().fill(HelmColor.raised)
-                }
-            }
+            .font(HelmFont.subhead.weight(.semibold))
+            .foregroundStyle(HelmColor.textPrimary)
+            .padding(.horizontal, hasNew ? HelmSpace.lg : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(HelmColor.bg.opacity(0.72), in: Capsule())
+            .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
         }
-        .buttonStyle(PressableStyle())
-        .accessibilityLabel(hasNew ? "New output, jump to bottom" : "Jump to bottom")
+        .buttonStyle(.pressable)
+        .accessibilityLabel(hasNew ? "New activity, jump to bottom" : "Jump to bottom")
+        .accessibilityIdentifier("jump-to-bottom")
     }
 }
 
-/// "Started Tue 9 Dec 2026, 14:41" above the first message.
-struct StartedDivider: View {
+/// "Today 19:06" between two hairlines.
+struct DateDivider: View {
     let date: Date
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: HelmSpace.md) {
             Rectangle().fill(HelmColor.line).frame(height: 1)
-            Text("Started \(HelmDates.full(date))")
-                .font(HelmFont.mono(.caption2, weight: .medium))
+            Text(HelmDates.divider(date))
+                .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.muted)
                 .fixedSize()
             Rectangle().fill(HelmColor.line).frame(height: 1)
         }
         .padding(.vertical, HelmSpace.xs)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -219,7 +212,7 @@ struct ErrorBanner: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: HelmSpace.sm) {
+        HStack(spacing: HelmSpace.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(HelmColor.warning)
             Text(text)
@@ -228,13 +221,15 @@ struct ErrorBanner: View {
             Spacer()
             Button(action: onDismiss) {
                 Image(systemName: "xmark").font(.caption.weight(.bold))
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.pressable)
             .foregroundStyle(HelmColor.textSecondary)
             .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, HelmSpace.lg)
-        .padding(.vertical, 10)
+        .padding(.leading, HelmSpace.lg)
+        .padding(.trailing, HelmSpace.xs)
+        .padding(.vertical, HelmSpace.xs)
         .background(HelmColor.warning.opacity(0.10))
         .background(HelmColor.surface)
         .overlay(alignment: .leading) { Rectangle().fill(HelmColor.warning).frame(width: 2) }
