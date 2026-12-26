@@ -49,7 +49,8 @@ final class AppStore {
             sessions = []
             gone = []
             stopped = []
-            outbox = [:]
+            // The outbox stays: the new address is often the same server, and a
+            // message only goes out if its chat is in that server's list.
             DiskCache.clearAll()
             MissionStore.shared.reset()
         }

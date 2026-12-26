@@ -93,7 +93,12 @@ final class BottomFollower {
     }
 
     /// The user took over: scrolling up counts again, even mid-jump.
-    func cancelJump() { jumpEnds = .distantPast }
+    func cancelJump() {
+        guard Date() < jumpEnds else { return }
+        jumpEnds = .distantPast
+        // Stopped on the way down: stay here until they reach the bottom.
+        if !isAtBottom { following = false }
+    }
 
     func noteNew() {
         if !following, !hasUnseen { hasUnseen = true }

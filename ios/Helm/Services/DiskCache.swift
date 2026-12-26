@@ -8,6 +8,7 @@ enum DiskCache {
     }
 
     private static let queue = DispatchQueue(label: "org.zyco.helm.diskcache", qos: .utility)
+    private static let outboxQueue = DispatchQueue(label: "org.zyco.helm.outbox", qos: .userInitiated)
 
     private static var root: URL? = {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
@@ -28,7 +29,7 @@ enum DiskCache {
         return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    static func save<T: Encodable>(_ value: T, to url: URL?) {
+    static func save<T: Encodable>(_ value: T, to url: URL?, on queue: DispatchQueue = DiskCache.queue) {
         guard let url else { return }
         queue.async {
             guard let data = try? JSONEncoder().encode(value) else { return }
@@ -44,7 +45,14 @@ enum DiskCache {
 
     /// Messages written without a connection, by chat id.
     static func loadOutbox() -> [String: [PendingMessage]] { load([String: [PendingMessage]].self, from: url("outbox.json")) ?? [:] }
-    static func saveOutbox(_ o: [String: [PendingMessage]]) { save(o, to: url("outbox.json")) }
+    /// On its own queue: a big chat being cached must not hold up a message.
+    static func saveOutbox(_ o: [String: [PendingMessage]]) { save(o, to: url("outbox.json"), on: outboxQueue) }
+    /// Returns once every `saveOutbox` so far has been written.
+    static func outboxWritten() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            outboxQueue.async { done.resume() }
+        }
+    }
 
     static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
     static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
@@ -126,6 +134,7 @@ enum DiskCache {
         queue.async { try? FileManager.default.removeItem(at: u) }
     }
 
+    /// Everything that can be fetched again. Unsent messages stay.
     static func clearAll() {
         guard let r = root else { return }
         queue.async {
@@ -133,7 +142,6 @@ enum DiskCache {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("sessions.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
-            try? FileManager.default.removeItem(at: r.appendingPathComponent("outbox.json"))
             try? FileManager.default.createDirectory(at: r.appendingPathComponent("events"), withIntermediateDirectories: true)
         }
     }

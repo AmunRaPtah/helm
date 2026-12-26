@@ -10,6 +10,9 @@ struct PendingMessage: Identifiable, Equatable, Codable {
     var held = false
     /// Set once the runner has queued it behind the running turn.
     var queueId: String?
+    /// Tried before without an answer, so the server may already have it.
+    /// Optional so an outbox saved by an older version still loads.
+    var maybeLanded: Bool?
     var clientId: String { id.uuidString }
 }
 
@@ -450,11 +453,17 @@ final class ChatModel {
         }
     }
 
-    /// A message kept as "Not sent" may have landed after all: its echo says so.
+    /// Clears every message whose echo (or cancellation) arrived with a page of
+    /// history instead of the live stream.
     private func dropDelivered() {
-        guard pending.contains(where: \.failed) else { return }
-        let landed = Set(rawEvents.filter { $0.type == "user" }.compactMap(\.clientId))
-        pending.removeAll { $0.failed && landed.contains($0.clientId) }
+        guard !pending.isEmpty else { return }
+        let done = rawEvents.filter { $0.type == "user" || $0.type == "dequeued" }
+        let ids = Set(done.compactMap(\.clientId)), queueIds = Set(done.compactMap(\.queueId))
+        let left = pending.filter { p in
+            !ids.contains(p.clientId) && !(p.queueId.map(queueIds.contains) ?? false)
+        }
+        guard left.count != pending.count else { return }
+        pending = left
         saveOutbox()
     }
 
@@ -469,19 +478,18 @@ final class ChatModel {
         await deliver(PendingMessage(text: text, attachments: paths))
     }
 
+    /// Everything goes through the queue in `sendHeld`, one at a time, so
+    /// messages reach the server in the order they were written.
     private func deliver(_ msg: PendingMessage) async {
-        // Behind a message that is still waiting, this one waits too: order matters.
-        let wait = stream.isOffline || pending.contains(where: \.held)
+        var msg = msg
+        msg.held = true
         pending.append(msg)
         Haptics.send()
-        if wait {
-            hold(msg.id)
-            if !stream.isOffline { await sendHeld() }
-        } else if await !attempt(msg) {
-            // The stream still thought it was connected; make it find out, and
-            // send this once it is back.
-            if stream.isRunning { stream.reconnectNow() } else { start() }
-        }
+        saveOutbox()
+        guard !stream.isOffline, await !sendHeld() else { return }
+        // The stream still thought it was connected; make it find out, and
+        // send this once it is back.
+        if stream.isRunning { stream.reconnectNow() } else { start() }
     }
 
     /// Sends one message. False only when it certainly never reached the server,
@@ -489,6 +497,13 @@ final class ChatModel {
     private func attempt(_ msg: PendingMessage) async -> Bool {
         inFlight.insert(msg.id)
         saveOutbox()
+        // On disk as "Not sent" before the server can have it: if the app dies
+        // from here on, the message is neither lost nor sent again by itself.
+        await DiskCache.outboxWritten()
+        guard store?.owns(self) == true else {
+            inFlight.remove(msg.id)
+            return true
+        }
         do {
             try await api.send(session.id, text: msg.text, attachments: msg.attachments, clientId: msg.clientId)
             inFlight.remove(msg.id)
@@ -502,10 +517,12 @@ final class ChatModel {
         } catch {
             inFlight.remove(msg.id)
             // Already echoed or queued: it did land, only the answer was lost.
-            if let i = pending.firstIndex(where: { $0.id == msg.id && $0.queueId == nil }) { pending[i].failed = true }
+            if let i = pending.firstIndex(where: { $0.id == msg.id && $0.queueId == nil }) {
+                pending[i].failed = true
+                banner = APIClient.describe(error)
+                Haptics.warning()
+            }
             saveOutbox()
-            banner = APIClient.describe(error)
-            Haptics.warning()
         }
         return true
     }
@@ -520,7 +537,7 @@ final class ChatModel {
     /// "Not sent": if the app dies before the answer, the message comes back
     /// with Retry instead of going out a second time.
     private func saveOutbox() {
-        // After a server change this chat is gone, and so is its outbox.
+        // Deleted, or replaced after a server change: no longer ours to write.
         guard store?.owns(self) == true else { return }
         let out = pending.compactMap { p -> PendingMessage? in
             if p.held || p.failed { return p }
@@ -533,31 +550,52 @@ final class ChatModel {
         store?.setOutbox(out, for: session.id)
     }
 
-    /// Sends what was written offline, oldest first. Called when the stream is
-    /// back, and by the chat list once the server answers it (`reachable`).
-    func sendHeld(reachable: Bool = false) async {
-        guard !isSendingHeld, !isExited, reachable || !stream.isOffline else { return }
+    /// Sends what is waiting, oldest first. Called for every new message, when
+    /// the stream is back, and by the chat list once the server answers it
+    /// (`reachable`). False when the server turned out to be unreachable.
+    @discardableResult
+    func sendHeld(reachable: Bool = false) async -> Bool {
+        guard !isSendingHeld, reachable || !stream.isOffline else { return true }
         isSendingHeld = true
         defer { isSendingHeld = false }
-        while store?.owns(self) == true, let i = pending.firstIndex(where: \.held) {
-            let msg = pending[i]
-            if rawEvents.contains(where: { $0.clientId == msg.clientId && ($0.type == "user" || $0.type == "queued") }) {
-                pending.remove(at: i)
+        // Checked for each message: the chat can end, or go away, in between.
+        while !isExited, store?.owns(self) == true, let msg = pending.first(where: \.held) {
+            if msg.maybeLanded == true {
+                // An earlier try got no answer. The server doesn't spot repeats,
+                // so ask it first; the stream may not have replayed the echo yet.
+                guard let recent = try? await api.eventsTail(session.id, tail: Self.pageSize) else { return false }
+                if landed(msg, in: recent) {
+                    // The stream brings the message itself.
+                    pending.removeAll { $0.id == msg.id }
+                    saveOutbox()
+                    continue
+                }
+            }
+            if landed(msg, in: rawEvents) {
+                pending.removeAll { $0.id == msg.id }
                 saveOutbox()
                 continue
             }
+            // Cancelled, or the chat ended, while asking.
+            guard !isExited, let i = pending.firstIndex(where: { $0.id == msg.id && $0.held }) else { continue }
             pending[i].held = false
-            guard await attempt(msg) else { return }
+            guard await attempt(msg) else { return false }
         }
+        return true
+    }
+
+    private func landed(_ msg: PendingMessage, in events: [HelmEvent]) -> Bool {
+        events.contains { $0.clientId == msg.clientId && ($0.type == "user" || $0.type == "queued") }
     }
 
     /// Resends a failed message as-is, without touching whatever is in the composer.
     /// Keeps the id, so if the first attempt did land its echo still clears this bubble.
+    /// In a chat that has ended it waits for Resume.
     func retry(_ p: PendingMessage) async {
-        guard !isExited else { return }
+        // A second tap finds it already on its way.
+        guard pending.contains(where: { $0.id == p.id && $0.failed }) else { return }
         pending.removeAll { $0.id == p.id }
-        saveOutbox()
-        await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments))
+        await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments, maybeLanded: true))
     }
 
     /// "Retry" on a failed turn: sends the last message again.
