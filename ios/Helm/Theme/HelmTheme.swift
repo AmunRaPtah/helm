@@ -185,11 +185,6 @@ extension View {
     func helmRow() -> some View {
         listRowBackground(HelmColor.surface)
     }
-
-    /// Animation that is dropped when Reduce Motion is on.
-    func helmAnimation<V: Equatable>(_ animation: Animation = HelmMotion.smooth, value: V) -> some View {
-        modifier(HelmAnimationModifier(animation: animation, value: value))
-    }
 }
 
 struct HelmCardModifier: ViewModifier {
@@ -204,16 +199,6 @@ struct HelmCardModifier: ViewModifier {
             .overlay {
                 shape.strokeBorder(stroke ?? HelmColor.line, lineWidth: 1)
             }
-    }
-}
-
-struct HelmAnimationModifier<V: Equatable>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let animation: Animation
-    let value: V
-
-    func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : animation, value: value)
     }
 }
 
