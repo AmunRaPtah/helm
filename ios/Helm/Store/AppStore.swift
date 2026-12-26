@@ -11,6 +11,13 @@ final class AppStore {
     private(set) var lastSync: Date?
     private(set) var isRefreshing = false
 
+    /// Why the last pin, archive, delete or duplicate did not go through.
+    var actionError: String?
+
+    /// Local changes so far, and those still on their way. A list that was
+    /// requested before a change landed would undo it on screen, so it is dropped.
+    @ObservationIgnored private var edits = 0
+    @ObservationIgnored private var editsInFlight = 0
     @ObservationIgnored private var chats: [String: ChatModel] = [:]
 
     init() {
@@ -41,11 +48,13 @@ final class AppStore {
         guard config.isConfigured, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
+        let before = edits
         do {
             let list = try await api.sessions()
             // Observation fires on every assignment, equal or not.
             if listError != nil { listError = nil }
             lastSync = Date()
+            guard edits == before, editsInFlight == 0 else { return }
             // Polled every few seconds: only touch observers and disk on change.
             if list != sessions {
                 sessions = list
@@ -68,38 +77,107 @@ final class AppStore {
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
-    func upsert(_ s: Session) {
-        if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.insert(s, at: 0) }
+    func upsert(_ session: Session) {
+        var s = session
+        if let i = sessions.firstIndex(where: { $0.id == s.id }) {
+            // Single-session answers carry no preview or step; keep the list's.
+            if s.preview == nil { s.preview = sessions[i].preview }
+            if s.step == nil, s.state == .running { s.step = sessions[i].step }
+            sessions[i] = s
+        } else { sessions.insert(s, at: 0) }
         sessions.sort { $0.updated > $1.updated }
         DiskCache.saveSessions(sessions)
     }
 
     func create(_ n: APIClient.NewSession) async throws -> Session {
         let s = try await api.createSession(n)
+        edits += 1
         upsert(s)
         if let cwd = n.cwd { Recents.add(cwd) }
         return s
     }
 
+    /// Removes the chat and its history from the server for good.
     func delete(_ id: String) async {
-        let backup = sessions
-        sessions.removeAll { $0.id == id }
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let removed = sessions.remove(at: index)
+        edits += 1
+        editsInFlight += 1
+        defer { editsInFlight -= 1; edits += 1 }
         do {
-            try await api.delete(id)
+            try await api.delete(id, purge: true)
             chats[id]?.stop()
             chats[id] = nil
             DiskCache.deleteEvents(id)
             DiskCache.saveSessions(sessions)
         } catch {
-            sessions = backup
-            listError = APIClient.describe(error)
+            upsert(removed)
+            actionError = APIClient.describe(error)
         }
     }
 
     func rename(_ id: String, to title: String) async throws {
-        let s = try await api.rename(id, title: title)
+        try await edit(id, \.title, to: title) { try await self.api.rename(id, title: title) }
+    }
+
+    func setPinned(_ id: String, _ on: Bool) async {
+        do { try await edit(id, \.pinned, to: on) { try await self.api.setFlag(id, .pinned, on) } }
+        catch { actionError = APIClient.describe(error) }
+    }
+
+    func setArchived(_ id: String, _ on: Bool) async {
+        do { try await edit(id, \.archived, to: on) { try await self.api.setFlag(id, .archived, on) } }
+        catch { actionError = APIClient.describe(error) }
+    }
+
+    /// Stops the current turn; the chat stays.
+    func interrupt(_ id: String) async {
+        do {
+            try await api.interrupt(id)
+            await refresh()
+        } catch { actionError = APIClient.describe(error) }
+    }
+
+    /// A new, empty chat with the same agent, model, folder and permissions.
+    func duplicate(_ s: Session) async -> Session? {
+        do {
+            return try await create(.init(harness: s.harness, profile: s.profile, model: s.model,
+                                          cwd: s.cwd, permission: s.permission, text: nil))
+        } catch {
+            actionError = APIClient.describe(error)
+            return nil
+        }
+    }
+
+    /// Shows a change at once, then confirms it with the server or takes it back.
+    private func edit<V>(_ id: String, _ key: WritableKeyPath<Session, V>, to value: V,
+                         _ call: () async throws -> Session) async throws {
+        guard var s = session(id) else {
+            // Open chat that the list does not know (yet).
+            let fresh = try await call()
+            upsert(fresh)
+            chats[id]?.mergeSession(fresh)
+            return
+        }
+        let old = s[keyPath: key]
+        s[keyPath: key] = value
+        edits += 1
+        editsInFlight += 1
+        defer { editsInFlight -= 1; edits += 1 }
         upsert(s)
         chats[id]?.mergeSession(s)
+        do {
+            let fresh = try await call()
+            upsert(fresh)
+            chats[id]?.mergeSession(fresh)
+        } catch {
+            if var back = session(id) {
+                back[keyPath: key] = old
+                upsert(back)
+                chats[id]?.mergeSession(back)
+            }
+            throw error
+        }
     }
 
     func chat(for session: Session) -> ChatModel {

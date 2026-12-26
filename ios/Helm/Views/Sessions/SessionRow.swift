@@ -1,74 +1,121 @@
 import SwiftUI
 
+/// One chat: avatar, title over what was said last (or the live step), and on
+/// the right when and where. At accessibility text sizes the right column moves below.
 struct SessionRow: View {
     let session: Session
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var exited: Bool { session.state == .exited }
 
     var body: some View {
-        let exited = session.state == .exited
         HStack(alignment: .top, spacing: HelmSpace.md) {
             HarnessBadge(harness: session.harness, size: 40)
                 .saturation(exited ? 0.35 : 1)
-                .overlay(alignment: .bottomTrailing) {
-                    if session.state.isLive {
-                        PulseDot(color: session.state.tint, size: 8, isActive: true)
-                            .padding(2)
-                            .background(Circle().fill(HelmColor.bg))
-                            .offset(x: 3, y: 3)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: HelmSpace.xs) {
+                    title
+                    secondLine
+                    HStack(spacing: HelmSpace.sm) { time; project }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: HelmSpace.xs) {
+                    HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
+                        title
+                        Spacer(minLength: 0)
+                        time
+                    }
+                    HStack(spacing: HelmSpace.sm) {
+                        secondLine
+                        Spacer(minLength: 0)
+                        project
                     }
                 }
-            VStack(alignment: .leading, spacing: 5) {
-                titleLine(exited: exited)
-                metaLine(exited: exited)
             }
         }
         .padding(.vertical, HelmSpace.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityValue(stateText)
     }
 
-    private func titleLine(exited: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
-            // Crossfades when the auto-title replaces the first-line placeholder.
-            Text(session.displayTitle)
-                .font(HelmFont.headline)
-                .tracking(-0.2)
-                .foregroundStyle(exited ? HelmColor.textSecondary : HelmColor.textPrimary)
-                .lineLimit(1)
-                .id(session.displayTitle)
-                .transition(.blurReplace)
-            Spacer(minLength: 6)
-            Text(HelmDates.short(session.updatedDate))
-                .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.muted)
-                .monospacedDigit()
+    private var stateText: String {
+        switch session.state {
+        case .running: return "Running"
+        case .starting: return "Starting"
+        case .exited: return "Ended"
+        case .idle, .unknown: return ""
         }
-        .helmAnimation(HelmMotion.page, value: session.displayTitle)
     }
 
-    private func metaLine(exited: Bool) -> some View {
-        let style = HarnessStyle.of(session.harness)
-        return HStack(spacing: 6) {
-            CategoryChip(category: session.categoryName, compact: true)
-            if !session.cwd.isEmpty {
-                Text(session.cwdBasename)
-                    .font(HelmFont.mono(.caption2, weight: .medium))
-                    .foregroundStyle(HelmColor.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(-1)
+    private var title: some View {
+        // Crossfades when the auto-title replaces the first-line placeholder.
+        Text(session.displayTitle)
+            .font(HelmFont.headline)
+            .foregroundStyle(exited ? HelmColor.textSecondary : HelmColor.textPrimary)
+            .lineLimit(1)
+            .id(session.displayTitle)
+            .transition(.opacity)
+            .helmAnimation(HelmMotion.page, value: session.displayTitle)
+    }
+
+    private var secondLine: some View {
+        HStack(spacing: HelmSpace.sm) {
+            if session.state.isLive {
+                PulseDot(color: session.state.tint, size: 8)
+                    .padding(.leading, HelmSpace.xxs)
             }
-            Text("\u{00B7}").foregroundStyle(HelmColor.muted)
-            Text(session.profile.flatMap { $0.isEmpty ? nil : "\(style.shortName) (\($0))" } ?? style.shortName)
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(style.color.opacity(exited ? 0.6 : 1))
+            Text(line)
+                .font(HelmFont.subhead)
+                .foregroundStyle(session.state.isLive ? HelmColor.textSecondary : HelmColor.muted)
                 .lineLimit(1)
-            if session.isPC {
-                MonoTag(text: "PC", systemImage: "desktopcomputer")
+                .contentTransition(.opacity)
+                .helmAnimation(HelmMotion.micro, value: line)
+        }
+    }
+
+    private var line: String {
+        if session.state == .starting { return "Starting\u{2026}" }
+        if session.state == .running, let step = session.step {
+            return StepText.title(ToolCallItem(name: step.name, input: step.input, output: nil, isError: false), running: true)
+        }
+        if let preview = session.preview { return preview }
+        if session.state == .running { return "Working\u{2026}" }
+        let name = HarnessStyle.of(session.harness).shortName
+        guard let profile = session.profile, !profile.isEmpty else { return name }
+        return "\(name) (\(profile))"
+    }
+
+    private var time: some View {
+        TimelineView(.everyMinute) { ctx in
+            Text(HelmDates.relative(session.updatedDate, now: max(ctx.date, Date())))
+                .font(HelmFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(HelmColor.muted)
+                .accessibilityLabel(HelmDates.full(session.updatedDate))
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder private var project: some View {
+        if session.isPC || !session.cwd.isEmpty {
+            HStack(spacing: HelmSpace.xs) {
+                if session.isPC {
+                    Image(systemName: "desktopcomputer").accessibilityLabel("On the PC")
+                }
+                if !session.cwd.isEmpty {
+                    Text(ToolSummary.clip(session.cwdBasename, 16))
+                        .lineLimit(1)
+                        .accessibilityLabel("Project \(session.cwdBasename)")
+                }
             }
-            Spacer(minLength: 4)
-            if session.state != .idle {
-                StatePill(state: session.state, compact: !session.state.isLive && session.state != .exited)
-            }
+            .font(HelmFont.caption)
+            .foregroundStyle(HelmColor.textSecondary)
+            .padding(.horizontal, HelmSpace.sm)
+            .padding(.vertical, HelmSpace.xxs)
+            .background(HelmColor.fill, in: RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous))
+            .fixedSize()
         }
     }
 }
@@ -185,6 +232,24 @@ enum HelmDates {
         default: day = (cal.isDate(date, equalTo: now, toGranularity: .year) ? dayMonth : dayMonthYear).string(from: date)
         }
         return "\(day) \(time.string(from: date))"
+    }
+
+    private static let shortWeekday = formatter("EEE")
+    private static let shortDay = formatter("d MMM")
+
+    /// "now", "5m", "2h", "Yesterday", "Tue", "9 Dec", "9 Dec 2025".
+    static func relative(_ date: Date, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m" }
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return "\(Int(seconds / 3600))h"
+        case 1: return "Yesterday"
+        case 2...6: return shortWeekday.string(from: date)
+        default: return (cal.isDate(date, equalTo: now, toGranularity: .year) ? shortDay : dayMonthYear).string(from: date)
+        }
     }
 
     static func full(_ date: Date) -> String { fullFormat.string(from: date) }

@@ -59,6 +59,18 @@ struct APIClient {
         try decodeSession(try await request("PATCH", "/sessions/\(id)", body: .object(["title": .string(title)])))
     }
 
+    /// Sets `pinned` or `archived`. A helmd from before these existed ignores them,
+    /// so the answer is checked rather than trusted.
+    func setFlag(_ id: String, _ flag: Session.CodingKeys, _ on: Bool) async throws -> Session {
+        let s = try decodeSession(try await request("PATCH", "/sessions/\(id)", body: .object([flag.rawValue: .bool(on)])))
+        guard (flag == .pinned ? s.pinned : s.archived) == on else { throw FlagUnsupported() }
+        return s
+    }
+
+    struct FlagUnsupported: LocalizedError {
+        var errorDescription: String? { "The server needs an update before chats can be pinned or archived." }
+    }
+
     func delete(_ id: String, purge: Bool = false) async throws {
         _ = try await request("DELETE", "/sessions/\(id)", query: purge ? [URLQueryItem(name: "purge", value: "1")] : [])
     }

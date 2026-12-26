@@ -205,6 +205,10 @@ final class ChatModel {
     }
 
     func mergeSession(_ s: Session) {
+        // Only the list shows these, and they change with every step.
+        var s = s
+        s.preview = nil
+        s.step = nil
         serverUpdated = s.updated
         guard s != session else { return }
         let wasExited = session.state == .exited

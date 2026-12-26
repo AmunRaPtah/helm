@@ -31,6 +31,12 @@ enum PermissionMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// The tool call a running chat is on.
+struct SessionStep: Codable, Hashable {
+    var name: String
+    var input: String
+}
+
 /// Session object from PROTOCOL.md. Only `id` is required; every other field
 /// falls back to a sensible default if missing or mistyped.
 struct Session: Codable, Identifiable, Hashable {
@@ -53,6 +59,12 @@ struct Session: Codable, Identifiable, Hashable {
     var category: String?
     /// "auto" (model-written), "fallback", "user" (renamed by hand) or nil.
     var titleSource: String?
+    var pinned: Bool
+    var archived: Bool
+    /// Last thing said, one plain line. Only the list endpoint sends it.
+    var preview: String?
+    /// What a running chat is doing. Only the list endpoint sends it.
+    var step: SessionStep?
 
     init?(json: JSONValue) {
         guard let id = json["id"]?.string, !id.isEmpty else { return nil }
@@ -73,6 +85,10 @@ struct Session: Codable, Identifiable, Hashable {
         let cat = json["category"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
         category = (cat?.isEmpty ?? true) ? nil : cat
         titleSource = json["title_source"]?.string
+        pinned = json["pinned"] == .bool(true)
+        archived = json["archived"] == .bool(true)
+        preview = json["preview"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        step = json["step"]?["name"]?.string.map { SessionStep(name: $0, input: json["step"]?["input"]?.string ?? "") }
     }
 
     init(from decoder: Decoder) throws {
@@ -85,6 +101,7 @@ struct Session: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux, host, category
+        case pinned, archived, preview, step
         case titleSource = "title_source"
         case lastSeq = "last_seq"
         case nativeSessionId = "native_session_id"
@@ -108,7 +125,14 @@ struct Session: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(host, forKey: .host)
         try c.encodeIfPresent(category, forKey: .category)
         try c.encodeIfPresent(titleSource, forKey: .titleSource)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encode(archived, forKey: .archived)
+        try c.encodeIfPresent(preview, forKey: .preview)
+        try c.encodeIfPresent(step, forKey: .step)
     }
+
+    /// Said before every delete: it cannot be undone.
+    static let deleteWarning = "This permanently removes the chat and its history from the server. Project files are kept."
 
     var isPC: Bool { host == "pc" || harness == "pc" }
 

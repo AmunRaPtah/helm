@@ -460,21 +460,22 @@ extension HelmEmptyState where Actions == EmptyView {
     }
 }
 
-/// Mono uppercase section label, e.g. for Form/List section headers.
+/// Quiet section label, e.g. for Form/List section headers.
 struct HelmSectionHeader: View {
     let title: String
     var trailing: String? = nil
 
     var body: some View {
         HStack {
-            Text(title.uppercased())
-                .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                .tracking(1.0)
-                .foregroundStyle(HelmColor.muted)
+            Text(title)
+                .font(HelmFont.subhead)
+                .foregroundStyle(HelmColor.textSecondary)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             if let trailing {
                 Text(trailing)
-                    .font(HelmFont.mono(.caption2))
+                    .font(HelmFont.caption)
+                    .monospacedDigit()
                     .foregroundStyle(HelmColor.muted)
             }
         }

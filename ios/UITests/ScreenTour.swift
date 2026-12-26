@@ -159,4 +159,44 @@ final class ScreenTour: XCTestCase {
         XCTAssertTrue(any(app, "activity-header").waitForExistence(timeout: 10))
         shoot("56-activity-running", after: 1)
     }
+
+    /// Chats tab: groups, swipes, the long-press menu, archive, delete, search, new chat.
+    func testChatList() {
+        let app = launch(tab: .chats)
+        let row = { (id: String) in app.buttons["chat-demo-\(id)"] }
+        XCTAssertTrue(row("running").waitForExistence(timeout: 10))
+        XCTAssertFalse(row("output").exists, "an archived chat is in the main list")
+
+        row("done").swipeRight()
+        shoot("60-list-swipe-pin", after: 1)
+        app.buttons["Unpin"].firstMatch.tap()
+        shoot("61-list-unpinned", after: 2)
+
+        row("running").swipeLeft()
+        shoot("62-list-swipe-stop", after: 1)
+        app.buttons["Stop"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Stop this chat?"].waitForExistence(timeout: 3), "stop does not ask first")
+        shoot("63-list-stop-confirm", after: 1)
+        app.terminate()
+
+        let again = launch(tab: .chats)
+        let failed = again.buttons["chat-demo-failed"]
+        XCTAssertTrue(again.buttons["new-chat"].waitForExistence(timeout: 10))
+        for _ in 0..<3 where !(failed.exists && failed.isHittable) { again.swipeUp(velocity: .slow) }
+        failed.press(forDuration: 1.2)
+        XCTAssertTrue(again.buttons["Duplicate"].waitForExistence(timeout: 3))
+        shoot("64-list-menu", after: 1)
+        again.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(failed.waitForNonExistence(timeout: 5), "archived chat stays in the list")
+
+        let toggle = again.buttons["archived-toggle"]
+        for _ in 0..<4 where !toggle.isHittable { again.swipeUp() }
+        toggle.tap()
+        XCTAssertTrue(failed.waitForExistence(timeout: 3), "archived chat cannot be found again")
+        shoot("65-list-archived", after: 1)
+
+        again.buttons["new-chat"].tap()
+        XCTAssertTrue(again.buttons["harness-claude"].waitForExistence(timeout: 5))
+        shoot("66-new-chat", after: 1)
+    }
 }

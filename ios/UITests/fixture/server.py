@@ -297,7 +297,7 @@ class State:
                 "permission": "bypass", "state": state, "created": log.ev[0]["ts"], "updated": log.t,
                 "last_seq": len(log.ev), "native_session_id": f"native-{sid}", "tmux": f"hx-{sid}",
                 "host": "pc" if pc else "box", "category": cat, "title_source": "auto",
-                "pinned": sid == "demo-done", "archived": False,
+                "pinned": sid == "demo-done", "archived": sid == "demo-output",
             }
             self.events[sid] = log.ev
             self.queues[sid] = []
@@ -685,9 +685,23 @@ async def quota():
 
 
 @app.get("/sessions")
-async def sessions(archived: int = 0):
-    rows = [m for m in S.sessions.values() if archived or not m["archived"]]
+async def sessions():
+    rows = [{**m, **last_words(m)} for m in S.sessions.values()]
     return sorted(rows, key=lambda m: m["updated"], reverse=True)
+
+
+def last_words(meta):
+    """`preview` and `step`, as helmd/previews.py adds them to the list."""
+    out = {}
+    for ev in reversed(S.events[meta["id"]]):
+        if ev["type"] == "tool_call" and "step" not in out and meta["state"] == "running":
+            raw = ev["input"]
+            out["step"] = {"name": ev["name"], "input": raw if isinstance(raw, str) else json.dumps(raw)}
+        elif ev["type"] in ("assistant", "user") and ev.get("text"):
+            text = " ".join(ev["text"].replace("**", "").replace("`", "").split())[:160]
+            out["preview"] = ("You: " if ev["type"] == "user" else "") + text
+            break
+    return out
 
 
 @app.post("/sessions")
@@ -804,6 +818,7 @@ async def event(sid: str, seq: int):
 async def message(sid: str, request: Request):
     session(sid)
     b = await body(request)
+    S.sessions[sid]["archived"] = False
     queued = S.post(sid, b.get("text") or "", b.get("attachments"), b.get("client_id"))
     return {"ok": True, "queued": queued, "revived": False}
 

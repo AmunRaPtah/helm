@@ -123,6 +123,20 @@ Rules:
   use the system push, so edge swipe back always works.
 - Tab labels do not grow with Dynamic Type, like the system tab bar. Long-press shows them large.
 
+## Chats list
+
+- Groups in this order: Running, Pinned, Today, Earlier. A chat is in the first one that fits.
+  Running is ordered by when the chat was created, so rows don't swap on every step. Archived
+  chats sit behind a row at the end; one that starts working shows under Running.
+- Row: avatar, title, and under it the last thing said. While running, a live dot and the
+  current step instead. On the right a relative time over the project chip. Ended chats are dimmer.
+- Swipe left: Stop while running, else Archive; then Delete. Swipe right: Pin. Everything is
+  also in the long-press menu. Swipe tints are `raised`; only Delete is `danger`.
+- Stop and Delete ask first, with a warning haptic. Delete is permanent and says so.
+- Pin, archive and rename show at once and are taken back if the server refuses.
+- "New chat" floats bottom right. With no chats, the empty state has the button instead.
+- Section headers are subhead, sentence case, `textSecondary`.
+
 ## Chat thread
 
 `ios/Helm/Views/Chat/`.

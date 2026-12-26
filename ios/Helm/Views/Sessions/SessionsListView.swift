@@ -7,17 +7,35 @@ struct SessionsListView: View {
     @State private var path: [String] = []
     @State private var showNew = false
     @State private var showSettings = false
-    @State private var pendingDelete: Session?
+    @State private var pending: PendingAction?
+    @State private var renaming: Session?
+    @State private var renameText = ""
+    @State private var duplicating = false
     @State private var query = ""
     /// Selected category filter; empty means all.
     @AppStorage("helm.chats.category") private var category = ""
+    @State private var showArchived = false
     /// Grouped, filtered rows. Rebuilt only when the sessions, filter or
     /// search change, not on every render (the list polls every 4 s).
     @State private var groups: [SessionGroup] = []
+    @State private var archived: [Session] = []
+
+    /// Actions that ask first.
+    private enum PendingAction {
+        case stop(Session), delete(Session)
+
+        var title: String {
+            switch self {
+            case .stop: return "Stop this chat?"
+            case .delete: return "Delete this chat?"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             list
+                .overlay(alignment: .bottomTrailing) { newChatButton }
                 .navigationTitle("Chats")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
@@ -26,12 +44,7 @@ struct SessionsListView: View {
                             .tint(HelmColor.textSecondary)
                             .accessibilityLabel("Settings")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { Haptics.tap(); showNew = true } label: { Image(systemName: "square.and.pencil") }
-                            .accessibilityLabel("New chat")
-                    }
                 }
-                .safeAreaInset(edge: .bottom) { newChatButton }
                 .helmTabRoot(HelmTab.chats)
                 .navigationDestination(for: String.self) { id in
                     ChatScreen(sessionId: id)
@@ -50,13 +63,33 @@ struct SessionsListView: View {
         .onChange(of: CertInbox.shared.pending != nil, initial: true) { _, has in
             if has && !showNew { showSettings = true }
         }
-        .confirmationDialog("Delete this chat?", isPresented: Binding(
-            get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
-        ), titleVisibility: .visible, presenting: pendingDelete) { s in
-            Button("Delete", role: .destructive) { Task { await store.delete(s.id) } }
-        } message: { _ in
-            Text("Kills the tmux session on the server. Files on the box are kept.")
+        .confirmationDialog(pending?.title ?? "", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { action in
+            switch action {
+            case .stop(let s):
+                Button("Stop", role: .destructive) { Task { await store.interrupt(s.id) } }
+            case .delete(let s):
+                Button("Delete", role: .destructive) { Task { await store.delete(s.id) } }
+            }
+        } message: { action in
+            switch action {
+            case .stop: Text("The agent stops what it is doing. The chat stays and you can carry on.")
+            case .delete: Text(Session.deleteWarning)
+            }
         }
+        .alert("Rename chat", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+        ), presenting: renaming) { s in
+            TextField("Title", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { saveRename(s) }
+        }
+        .alert("That didn\u{2019}t work", isPresented: Binding(
+            get: { store.actionError != nil }, set: { if !$0 { store.actionError = nil } }
+        ), presenting: store.actionError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text($0) }
         // A chat created elsewhere (Mission > Project > New chat here) opens here.
         .onChange(of: HelmRouter.shared.chatRequest, initial: true) { _, id in
             guard let id else { return }
@@ -87,37 +120,60 @@ struct SessionsListView: View {
         store.sessions.isEmpty && store.listError == nil && store.lastSync == nil
     }
 
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
     private func regroup() {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = search
         let filtered = store.sessions.filter { s in
             (category.isEmpty || s.categoryName == category)
                 && (q.isEmpty || s.displayTitle.lowercased().contains(q) || s.cwd.lowercased().contains(q)
                     || s.categoryName.lowercased().contains(q))
         }
-        let next = SessionGroup.build(filtered)
-        if next.map(\.signature) != groups.map(\.signature) || next.map(\.sessions) != groups.map(\.sessions) {
-            groups = next
+        let next = SessionGroup.build(filtered.filter { !$0.isPutAway })
+        if next != groups { groups = next }
+        let away = filtered.filter(\.isPutAway).sorted { $0.updated > $1.updated }
+        if away != archived { archived = away }
+    }
+
+    private func saveRename(_ s: Session) {
+        let t = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t != s.title else { return }
+        Task {
+            do { try await store.rename(s.id, to: t) }
+            catch { store.actionError = APIClient.describe(error) }
         }
     }
 
-    @ViewBuilder
+    private func ask(_ action: PendingAction) {
+        Haptics.warning()
+        pending = action
+    }
+
+    private func duplicate(_ s: Session) {
+        guard !duplicating else { return }
+        Haptics.tap()
+        duplicating = true
+        Task {
+            defer { duplicating = false }
+            if let copy = await store.duplicate(s) { path = [copy.id] }
+        }
+    }
+
+    // MARK: List
+
     private var list: some View {
         List {
-            if let err = store.listError {
+            if let err = store.listError, !store.sessions.isEmpty {
                 OfflineBanner(message: err, lastSync: store.lastSync)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .plainRow(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     .transition(HelmMotion.appear)
             }
             if !store.sessions.isEmpty {
-                CategoryFilterBar(sessions: store.sessions, selected: $category)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                CategoryFilterBar(sessions: store.sessions.filter { !$0.isPutAway }, selected: $category)
+                    .plainRow(EdgeInsets())
             }
             if isFirstLoad {
-                ForEach(0..<5, id: \.self) { _ in
+                ForEach(0..<6, id: \.self) { _ in
                     SkeletonRow()
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(HelmColor.line)
@@ -125,56 +181,129 @@ struct SessionsListView: View {
             }
             ForEach(groups) { group in
                 Section {
-                    ForEach(group.sessions) { s in row(s) }
+                    ForEach(group.sessions) { row($0) }
                 } header: {
                     HelmSectionHeader(title: group.title, trailing: "\(group.sessions.count)")
                 }
             }
+            if !archived.isEmpty {
+                Section {
+                    archivedToggle
+                    if showArchived || !search.isEmpty {
+                        ForEach(archived) { row($0) }
+                    }
+                }
+            }
             // Room for the floating New chat button.
             Color.clear
-                .frame(height: 8)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .frame(height: 56)
+                .plainRow(EdgeInsets())
+                .accessibilityHidden(true)
         }
         .listStyle(.plain)
         .helmScreen()
-        .searchable(text: $query, prompt: "Search titles and projects")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                    prompt: "Search titles and projects")
         .refreshable { await store.refresh() }
         .onChange(of: store.sessions, initial: true) { regroup() }
         .onChange(of: category) { regroup() }
         .onChange(of: query) { regroup() }
         .onChange(of: scenePhase) { if scenePhase == .active { regroup() } }
-        .helmAnimation(HelmMotion.smooth, value: groups.map(\.signature))
+        .helmAnimation(HelmMotion.smooth, value: groups.map(\.signature) + archived.map(\.id))
         .helmAnimation(HelmMotion.smooth, value: store.listError)
-        .overlay { emptyOverlay(hasResults: !groups.isEmpty) }
+        .overlay { emptyOverlay }
     }
 
     @ViewBuilder
-    private func emptyOverlay(hasResults: Bool) -> some View {
-        if store.sessions.isEmpty && store.listError == nil && !isFirstLoad {
-            HelmEmptyState(title: "No chats yet",
-                           message: "Start a session with Claude Code, Codex or any harness on your box.")
-        } else if !store.sessions.isEmpty && !hasResults {
+    private var emptyOverlay: some View {
+        if store.sessions.isEmpty {
+            if let err = store.listError {
+                HelmEmptyState(title: "Can\u{2019}t load your chats", message: err, systemImage: "wifi.exclamationmark") {
+                    Button("Retry") { Haptics.tap(); Task { await store.refresh() } }
+                        .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
+                }
+            } else if !isFirstLoad {
+                HelmEmptyState(title: "No sessions yet",
+                               message: "Start one with Claude Code, Codex or any agent on your server or PC.",
+                               systemImage: "bubble.left.and.bubble.right") {
+                    Button("Start a session") { Haptics.tap(); showNew = true }
+                        .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
+                }
+            }
+        } else if groups.isEmpty && archived.isEmpty {
             HelmEmptyState(title: "No matching chats",
-                           message: query.isEmpty ? "Nothing in \(category) yet." : "Nothing matches \u{201C}\(query)\u{201D}.")
+                           message: search.isEmpty ? "Nothing in \(category) yet." : "Nothing matches \u{201C}\(query)\u{201D}.",
+                           systemImage: "magnifyingglass")
         }
     }
 
+    private var archivedToggle: some View {
+        let open = showArchived || !search.isEmpty
+        return Button {
+            Haptics.tap()
+            withHelmAnimation(HelmMotion.smooth) { showArchived.toggle() }
+        } label: {
+            HStack(spacing: HelmSpace.md) {
+                Image(systemName: "archivebox").frame(width: 40)
+                Text("Archived")
+                Spacer()
+                Text("\(archived.count)").monospacedDigit().foregroundStyle(HelmColor.muted)
+                Image(systemName: "chevron.down")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(HelmFont.subhead)
+            .foregroundStyle(HelmColor.textSecondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .disabled(!search.isEmpty)
+        .plainRow(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("archived-toggle")
+    }
+
+    // MARK: Row
+
     private func row(_ s: Session) -> some View {
-        NavigationLink(value: s.id) {
+        Button {
+            // Replaces rather than appends, so a double tap cannot open two screens.
+            path = [s.id]
+        } label: {
             SessionRow(session: s)
         }
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("chat-\(s.id)")
         .listRowBackground(Color.clear)
         .listRowSeparatorTint(HelmColor.line)
         .alignmentGuide(.listRowSeparatorLeading) { _ in 52 }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) { pendingDelete = s } label: {
-                Label("Delete", systemImage: "trash")
+            // The first one is what a full swipe does.
+            if s.state.isLive {
+                Button { ask(.stop(s)) } label: { Label("Stop", systemImage: "stop.fill") }
+                    .tint(HelmColor.raised)
+            } else {
+                archiveButton(s).tint(HelmColor.raised)
             }
-            .tint(HelmColor.danger)
+            Button { ask(.delete(s)) } label: { Label("Delete", systemImage: "trash") }
+                .tint(HelmColor.danger)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            pinButton(s).tint(HelmColor.raised)
         }
         .contextMenu {
-            Button { UIPasteboard.general.string = s.tmuxAttachCommand } label: {
+            Button { renameText = s.title; renaming = s } label: { Label("Rename", systemImage: "pencil") }
+            pinButton(s)
+            Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            if s.state.isLive {
+                Button { ask(.stop(s)) } label: { Label("Stop", systemImage: "stop") }
+            } else {
+                archiveButton(s)
+            }
+            Divider()
+            Button { UIPasteboard.general.string = s.tmuxAttachCommand; Haptics.success() } label: {
                 Label("Copy tmux attach", systemImage: "terminal")
             }
             Button {
@@ -183,30 +312,59 @@ struct SessionsListView: View {
             } label: {
                 Label("Show \(s.categoryName)", systemImage: ChatCategory.symbol(s.categoryName))
             }
-            Button(role: .destructive) { pendingDelete = s } label: {
-                Label("Delete", systemImage: "trash")
-            }
+            Divider()
+            Button(role: .destructive) { ask(.delete(s)) } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
-    private var newChatButton: some View {
+    private func pinButton(_ s: Session) -> some View {
         Button {
             Haptics.tap()
-            showNew = true
+            Task { await store.setPinned(s.id, !s.pinned) }
         } label: {
-            Label("New chat", systemImage: "plus")
-        }
-        .buttonStyle(HelmPrimaryButtonStyle())
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, HelmSpace.sm)
-        .background {
-            LinearGradient(colors: [HelmColor.bg.opacity(0), HelmColor.bg.opacity(0.92)],
-                           startPoint: .top, endPoint: .center)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            Label(s.pinned ? "Unpin" : "Pin", systemImage: s.pinned ? "pin.slash" : "pin")
         }
     }
+
+    private func archiveButton(_ s: Session) -> some View {
+        Button {
+            Haptics.tap()
+            Task { await store.setArchived(s.id, !s.archived) }
+        } label: {
+            Label(s.archived ? "Unarchive" : "Archive", systemImage: s.archived ? "tray.and.arrow.up" : "archivebox")
+        }
+    }
+
+    @ViewBuilder private var newChatButton: some View {
+        // The empty state has its own button, and the keyboard needs the room.
+        if !store.sessions.isEmpty && !TabShell.shared.keyboardUp {
+            Button {
+                Haptics.tap()
+                showNew = true
+            } label: {
+                Label("New chat", systemImage: "plus")
+            }
+            .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
+            .padding(.trailing, HelmSpace.lg)
+            .padding(.bottom, HelmSpace.md)
+            .transition(HelmMotion.pop)
+            .accessibilityIdentifier("new-chat")
+        }
+    }
+}
+
+private extension View {
+    /// A list row with no separator or background of its own.
+    func plainRow(_ insets: EdgeInsets) -> some View {
+        listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(insets)
+    }
+}
+
+private extension Session {
+    /// Archived and quiet. A chat that is working is always shown.
+    var isPutAway: Bool { archived && !state.isLive }
 }
 
 private struct OfflineBanner: View {
@@ -217,71 +375,41 @@ private struct OfflineBanner: View {
         HStack(alignment: .top, spacing: HelmSpace.sm) {
             Image(systemName: "wifi.exclamationmark")
                 .foregroundStyle(HelmColor.warning)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message).font(.footnote.weight(.medium)).foregroundStyle(HelmColor.textPrimary)
-                if let lastSync {
-                    Text("Showing cached chats from \(lastSync.formatted(.relative(presentation: .named)))")
-                        .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textSecondary)
-                } else {
-                    Text("Showing cached chats").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textSecondary)
-                }
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+                Text(message).font(HelmFont.subhead).foregroundStyle(HelmColor.textPrimary)
+                Text(lastSync.map { "Showing chats from \($0.formatted(.relative(presentation: .named)))" } ?? "Showing saved chats")
+                    .font(HelmFont.caption).foregroundStyle(HelmColor.textSecondary)
             }
             Spacer(minLength: 0)
         }
         .padding(HelmSpace.md)
         .helmCard(radius: HelmRadius.chip, fill: HelmColor.warning.opacity(0.08), stroke: HelmColor.warning.opacity(0.25))
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Chats bucketed by last activity: Today, Yesterday, Previous 7 days,
-/// Earlier this month, then one group per month.
-struct SessionGroup: Identifiable {
+/// Running, Pinned, Today, Earlier. A chat is in the first one that fits.
+struct SessionGroup: Identifiable, Equatable {
     let title: String
     let sessions: [Session]
     var id: String { title }
     /// Changes when membership or order changes (drives list animation).
     var signature: String { title + ":" + sessions.map(\.id).joined(separator: ",") }
 
-    private static let monthFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("LLLL")
-        return f
-    }()
-
-    private static let monthYearFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("LLLL yyyy")
-        return f
-    }()
-
     static func build(_ sessions: [Session], now: Date = Date()) -> [SessionGroup] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: now)
-        let yesterday = cal.date(byAdding: .day, value: -1, to: today) ?? today
-        let week = cal.date(byAdding: .day, value: -7, to: today) ?? today
-        let month = cal.date(from: cal.dateComponents([.year, .month], from: now)) ?? today
-        var order: [String] = []
-        var buckets: [String: [Session]] = [:]
+        let today = Calendar.current.startOfDay(for: now)
+        var running: [Session] = [], pinned: [Session] = [], recent: [Session] = [], earlier: [Session] = []
         for s in sessions.sorted(by: { $0.updated > $1.updated }) {
-            let d = s.updatedDate
-            let key: String
-            if d >= today {
-                key = "Today"
-            } else if d >= yesterday {
-                key = "Yesterday"
-            } else if d >= week {
-                key = "Previous 7 days"
-            } else if d >= month {
-                key = "Earlier this month"
-            } else if cal.isDate(d, equalTo: now, toGranularity: .year) {
-                key = monthFormatter.string(from: d)
-            } else {
-                key = monthYearFormatter.string(from: d)
-            }
-            if buckets[key] == nil { order.append(key) }
-            buckets[key, default: []].append(s)
+            if s.state.isLive { running.append(s) }
+            else if s.pinned { pinned.append(s) }
+            else if s.updatedDate >= today { recent.append(s) }
+            else { earlier.append(s) }
         }
-        return order.map { SessionGroup(title: $0, sessions: buckets[$0] ?? []) }
+        // Several agents at work would swap places on every step.
+        running.sort { $0.created > $1.created }
+        return [("Running", running), ("Pinned", pinned), ("Today", recent), ("Earlier", earlier)]
+            .filter { !$0.1.isEmpty }
+            .map { SessionGroup(title: $0.0, sessions: $0.1) }
     }
 }
 
@@ -295,38 +423,39 @@ private struct CategoryFilterBar: View {
         let names = Set(counts.keys).union(selected.isEmpty ? [String]() : [selected])
             .sorted { (counts[$0] ?? 0, $1) > (counts[$1] ?? 0, $0) }
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                chip(title: "All", count: sessions.count, tint: HelmColor.lime, symbol: "tray.full", value: "")
+            HStack(spacing: HelmSpace.sm) {
+                chip(title: "All", count: sessions.count, symbol: "tray.full", value: "")
                 ForEach(names, id: \.self) { name in
-                    chip(title: name, count: counts[name] ?? 0, tint: ChatCategory.color(name),
-                         symbol: ChatCategory.symbol(name), value: name)
+                    chip(title: name, count: counts[name] ?? 0, symbol: ChatCategory.symbol(name), value: name)
                 }
             }
             .padding(.horizontal, HelmSpace.lg)
-            .padding(.vertical, 2)
         }
     }
 
-    private func chip(title: String, count: Int, tint: Color, symbol: String, value: String) -> some View {
+    private func chip(title: String, count: Int, symbol: String, value: String) -> some View {
         let on = selected == value
         return Button {
-            Haptics.tap()
+            Haptics.selection()
             withHelmAnimation(HelmMotion.snappy) { selected = value }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(.caption2, weight: .semibold))
-                Text(title).font(.system(.caption, weight: .semibold)).lineLimit(1)
+            HStack(spacing: HelmSpace.xs) {
+                Image(systemName: symbol)
+                Text(title).lineLimit(1)
                 Text("\(count)")
-                    .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(on ? tint.opacity(0.9) : HelmColor.muted)
+                    .monospacedDigit()
+                    .foregroundStyle(HelmColor.muted)
             }
-            .foregroundStyle(on ? tint : HelmColor.textSecondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(on ? tint.opacity(0.16) : HelmColor.fill))
-            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : HelmColor.line, lineWidth: 1))
+            .font(HelmFont.subhead)
+            .foregroundStyle(on ? HelmColor.lime : HelmColor.textSecondary)
+            .padding(.horizontal, HelmSpace.md)
+            .padding(.vertical, HelmSpace.sm)
+            .background(Capsule().fill(on ? HelmColor.raised : .clear))
+            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(.pressable)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

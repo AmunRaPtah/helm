@@ -42,7 +42,7 @@ struct NewSessionSheet: View {
                         .foregroundStyle(HelmColor.textPrimary)
                     }
                 } header: {
-                    HelmSectionHeader(title: "Harness")
+                    HelmSectionHeader(title: "Agent")
                 } footer: {
                     if let h = harness, !h.available {
                         Label(h.note ?? "\(h.name) is unavailable right now.", systemImage: "exclamationmark.circle")

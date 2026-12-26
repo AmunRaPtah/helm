@@ -83,7 +83,7 @@ struct ChatView: View {
                     }
                 }
             } message: {
-                Text("Kills tmux session \(model.session.tmux). Files on the box are kept.")
+                Text(Session.deleteWarning)
             }
     }
 
