@@ -13,6 +13,8 @@ struct PendingMessage: Identifiable, Equatable, Codable {
     /// Tried before without an answer, so the server may already have it.
     /// Optional so an outbox saved by an older version still loads.
     var maybeLanded: Bool?
+    /// Newest event known when it was first sent: its echo comes after this.
+    var sinceSeq: Int?
     var clientId: String { id.uuidString }
 }
 
@@ -71,6 +73,9 @@ final class ChatModel {
     /// Newest seq applied (deltas included; Transcript.maxSeq skips live deltas).
     @ObservationIgnored private var seenSeq = 0
     @ObservationIgnored private var isSendingHeld = false
+    /// Events were skipped when the chat opened, and an echo may be among them.
+    @ObservationIgnored private var skippedEvents = false
+    @ObservationIgnored private var isCheckingSkipped = false
     /// Messages handed to the server whose answer isn't in yet.
     @ObservationIgnored private var inFlight: Set<UUID> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -91,7 +96,10 @@ final class ChatModel {
         // The disk cache is read off the main actor in start(), not here: a
         // big chat decoded synchronously here froze the app on open.
         stream.onEvents = { [weak self] batch in self?.ingest(batch) }
-        stream.onLive = { [weak self] in Task { await self?.sendHeld() } }
+        stream.onLive = { [weak self] in
+            Task { await self?.sendHeld() }
+            Task { await self?.checkSkipped() }
+        }
         pending = store.outbox[session.id] ?? []
     }
 
@@ -177,6 +185,7 @@ final class ChatModel {
         if rawEvents.isEmpty, session.lastSeq > Self.pageSize {
             // The page didn't load: still only tail the newest part.
             hasOlder = true
+            skippedEvents = true
             stream.start(after: session.lastSeq - Self.pageSize)
         } else {
             stream.start(after: seenSeq)
@@ -260,6 +269,7 @@ final class ChatModel {
         // overlap, the cache is close enough and the stream fills the gap.
         guard rawEvents.isEmpty || first > seenSeq else { return }
         rawEvents = page
+        skippedEvents = true
         hasOlder = first > 1
         await rebuild()
         seenSeq = max(seenSeq, page.compactMap(\.seq).max() ?? 0)
@@ -432,13 +442,14 @@ final class ChatModel {
         if let i = pending.firstIndex(where: { $0.clientId == e.clientId }) {
             // The server has it, whatever became of the answer to our request.
             pending[i].queueId = e.queueId
+            if pending[i].sinceSeq == nil { pending[i].sinceSeq = e.seq }
             pending[i].failed = false
             pending[i].held = false
             saveOutbox()
         } else if !pending.contains(where: { $0.queueId == e.queueId }) {
             // Queued from another device, or before the app was relaunched.
             pending.append(PendingMessage(id: UUID(uuidString: e.clientId ?? "") ?? UUID(),
-                                          text: e.text, attachments: e.attachments, queueId: e.queueId))
+                                          text: e.text, attachments: e.attachments, queueId: e.queueId, sinceSeq: e.seq))
         }
     }
 
@@ -453,11 +464,42 @@ final class ChatModel {
         }
     }
 
+    /// Every event after `seq`, oldest first. Nil when a page didn't load.
+    private func eventsSince(_ seq: Int) async -> [HelmEvent]? {
+        var all: [HelmEvent] = []
+        var cursor: Int?
+        while !Task.isCancelled {
+            guard let page = try? await api.eventsTail(session.id, tail: 500, before: cursor) else { return nil }
+            all = page + all
+            guard let next = page.first?.pageCursor, next > seq + 1, next < (cursor ?? Int.max) else { return all }
+            cursor = next
+        }
+        return nil
+    }
+
+    /// Opening a chat after a long absence skips to its newest page. What
+    /// happened to our messages in between is looked up here, once connected.
+    private func checkSkipped() async {
+        guard skippedEvents, !isCheckingSkipped else { return }
+        guard let since = pending.compactMap(\.sinceSeq).min() else {
+            skippedEvents = false
+            return
+        }
+        isCheckingSkipped = true
+        defer { isCheckingSkipped = false }
+        // On failure the next connection tries again.
+        guard let events = await eventsSince(since) else { return }
+        skippedEvents = false
+        // Events the stream brought while the pages loaded count too.
+        restoreQueue(from: events + rawEvents)
+        dropDelivered(events + rawEvents)
+    }
+
     /// Clears every message whose echo (or cancellation) arrived with a page of
     /// history instead of the live stream.
-    private func dropDelivered() {
+    private func dropDelivered(_ events: [HelmEvent]? = nil) {
         guard !pending.isEmpty else { return }
-        let done = rawEvents.filter { $0.type == "user" || $0.type == "dequeued" }
+        let done = (events ?? rawEvents).filter { $0.type == "user" || $0.type == "dequeued" }
         let ids = Set(done.compactMap(\.clientId)), queueIds = Set(done.compactMap(\.queueId))
         let left = pending.filter { p in
             !ids.contains(p.clientId) && !(p.queueId.map(queueIds.contains) ?? false)
@@ -494,6 +536,7 @@ final class ChatModel {
 
     /// Sends one message. False only when it certainly never reached the server,
     /// and then it is held again; any other failure marks it failed, so nothing is ever sent twice unasked.
+    /// Later messages don't wait for a failed one: what happens to it is the user's call.
     private func attempt(_ msg: PendingMessage) async -> Bool {
         inFlight.insert(msg.id)
         saveOutbox()
@@ -563,7 +606,7 @@ final class ChatModel {
             if msg.maybeLanded == true {
                 // An earlier try got no answer. The server doesn't spot repeats,
                 // so ask it first; the stream may not have replayed the echo yet.
-                guard let recent = try? await api.eventsTail(session.id, tail: Self.pageSize) else { return false }
+                guard let recent = await eventsSince(msg.sinceSeq ?? Int.max - 1) else { return false }
                 if landed(msg, in: recent) {
                     // The stream brings the message itself.
                     pending.removeAll { $0.id == msg.id }
@@ -579,6 +622,7 @@ final class ChatModel {
             // Cancelled, or the chat ended, while asking.
             guard !isExited, let i = pending.firstIndex(where: { $0.id == msg.id && $0.held }) else { continue }
             pending[i].held = false
+            if msg.sinceSeq == nil { pending[i].sinceSeq = max(seenSeq, session.lastSeq) }
             guard await attempt(msg) else { return false }
         }
         return true
@@ -595,7 +639,8 @@ final class ChatModel {
         // A second tap finds it already on its way.
         guard pending.contains(where: { $0.id == p.id && $0.failed }) else { return }
         pending.removeAll { $0.id == p.id }
-        await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments, maybeLanded: true))
+        await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments,
+                                     maybeLanded: true, sinceSeq: p.sinceSeq))
     }
 
     /// "Retry" on a failed turn: sends the last message again.
