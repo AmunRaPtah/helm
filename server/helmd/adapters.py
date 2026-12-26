@@ -36,6 +36,10 @@ from pathlib import Path
 
 from . import config
 
+# Most of a tool's output kept per call. History replies trim it further
+# (sessionio.compact_event); the app asks for the rest when it is opened.
+TOOL_OUTPUT_MAX = 40_000
+
 CODEX_BIN = shutil.which("codex") or os.path.expanduser(
     "~/.nvm/versions/node/v24.18.0/bin/codex")
 
@@ -223,7 +227,7 @@ def claude_parse(obj):
                 out = block.get("content")
                 if isinstance(out, list):
                     out = "".join(b.get("text", "") for b in out if isinstance(b, dict))
-                out = str(out or "")[:4000]
+                out = str(out or "")[:TOOL_OUTPUT_MAX]
                 events.append({"type": "tool_result", "call_id": block.get("tool_use_id", "?"),
                                 "output": out, "is_error": bool(block.get("is_error"))})
     elif t == "result":
@@ -319,7 +323,7 @@ def agy_parse(obj, turn_n=0):
                             "name": su.get("name", "tool"), "input": text})
         elif step_type in ("tool_result",) and text:
             events.append({"type": "tool_result", "call_id": str(su.get("step_index", "?")),
-                            "output": text[:4000], "is_error": False})
+                            "output": text[:TOOL_OUTPUT_MAX], "is_error": False})
         elif step_type == "error_message":
             # confirmed shape (quota-exhaustion run): the human-readable
             # error actually comes on a separate top-level "error:" stderr
@@ -392,7 +396,7 @@ def codex_parse(obj):
             cmdtext = item.get("command") or item.get("text") or json.dumps(item)[:500]
             events.append({"type": "tool_call", "call_id": call_id, "name": it or "tool", "input": str(cmdtext)})
             out = item.get("aggregated_output") or item.get("output") or ""
-            events.append({"type": "tool_result", "call_id": call_id, "output": str(out)[:4000],
+            events.append({"type": "tool_result", "call_id": call_id, "output": str(out)[:TOOL_OUTPUT_MAX],
                             "is_error": bool(item.get("exit_code"))})
     elif t == "turn.completed":
         usage = obj.get("usage", {}) or {}

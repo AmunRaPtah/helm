@@ -137,6 +137,40 @@ def rename(src: str, dst: str) -> Path:
     return d
 
 
+def copy(src: str, dst: str) -> Path:
+    """Same checks as rename. Symlinks are copied as symlinks, never followed."""
+    s, d = abs_path(src), abs_path(dst)
+    if not s.exists() and not s.is_symlink():
+        raise FsError(404, "source not found")
+    is_tree = s.is_dir() and not s.is_symlink()
+    if is_tree and d.resolve().is_relative_to(s.resolve()) and d.resolve() != s.resolve():
+        raise FsError(400, "cannot copy a folder into itself")
+    if d.exists() or d.is_symlink():
+        raise FsError(409, "destination already exists")
+    if not is_tree and not s.is_symlink() and not s.is_file():
+        raise FsError(400, "not a regular file or folder")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    # Built under a temporary name so a failed copy never looks like a finished one.
+    tmp = unique(d.parent / f".helm-copy-{os.getpid()}-{time.time_ns()}")
+    try:
+        if is_tree:
+            shutil.copytree(s, tmp, symlinks=True)
+        else:
+            shutil.copy2(s, tmp, follow_symlinks=False)
+        if d.exists() or d.is_symlink():
+            raise FsError(409, "destination already exists")
+        os.rename(tmp, d)
+    except BaseException as e:
+        if tmp.is_dir() and not tmp.is_symlink():
+            shutil.rmtree(tmp, ignore_errors=True)
+        else:
+            tmp.unlink(missing_ok=True)
+        if isinstance(e, shutil.Error):
+            raise FsError(500, "some files in the folder could not be copied") from e
+        raise
+    return d
+
+
 def trash(path: str) -> Path:
     p = abs_path(path)
     if p == Path("/") or p == Path.home() or len(p.parts) < 3:
