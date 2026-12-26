@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Hidden page that demos every motion primitive (DESIGN.md, "Motion").
+/// Hidden page that demos every motion primitive (ios/DESIGN.md, "Motion").
 /// Open it from Settings with a long press on the version number.
 struct MotionDemoView: View {
     @State private var moved = false

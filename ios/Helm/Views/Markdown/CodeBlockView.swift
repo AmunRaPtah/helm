@@ -39,8 +39,7 @@ struct CodeBlockView: View {
     private var header: some View {
         HStack(spacing: HelmSpace.sm) {
             Text(language.isEmpty ? "code" : language.lowercased())
-                .font(HelmFont.mono(.caption2, weight: .medium))
-                .tracking(0.6)
+                .font(HelmFont.caption.weight(.medium))
                 .foregroundStyle(HelmColor.muted)
             Spacer()
             Button {

@@ -76,7 +76,7 @@ struct SettingsView: View {
             } header: {
                 HelmSectionHeader(title: "Server")
             } footer: {
-                Text("Over WireGuard: http://10.66.66.1:3340. Without it: https://helm.178-18-250-254.sslip.io plus the client certificate below. The token is in Bitwarden as \u{201C}Helm Token\u{201D} and is stored in the iOS Keychain.")
+                Text("With WireGuard on, use the box's VPN address. Without it, use its public https address plus the client certificate below. The token is in Bitwarden as \u{201C}Helm Token\u{201D} and is stored in the iOS Keychain.")
                     .foregroundStyle(HelmColor.muted)
             }
             .helmRow()

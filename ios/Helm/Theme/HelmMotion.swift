@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Motion tokens and primitives. Rules are in /DESIGN.md, "Motion".
+// Motion tokens and primitives. Rules are in ios/DESIGN.md, "Motion".
 // Demo of every primitive: Settings, long-press the version number.
 
 enum HelmMotion {
@@ -10,6 +10,11 @@ enum HelmMotion {
     static let smooth = Animation.spring(Spring(mass: 1, stiffness: 300, damping: 30))
     /// Sheets and page transitions.
     static let gentle = Animation.spring(Spring(mass: 1, stiffness: 180, damping: 24))
+
+    /// A button or icon turning into another one.
+    static let morph = Animation.spring(response: 0.28, dampingFraction: 0.78)
+    /// Content moving inside a sheet as it opens or changes height.
+    static let sheet = Animation.spring(response: 0.45, dampingFraction: 0.9)
 
     // Timed curves, only where a spring makes no sense (fades, progress).
     static let micro = curve(0.15)
@@ -85,15 +90,20 @@ struct PressEffect: ViewModifier {
 
 /// `.buttonStyle(.pressable)`: scale 0.97, opacity 0.85, snappy spring back.
 struct PressableStyle: ButtonStyle {
+    var haptic = false
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
             .modifier(PressEffect(isPressed: configuration.isPressed))
+            .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in haptic && pressed }
     }
 }
 
 extension ButtonStyle where Self == PressableStyle {
     static var pressable: PressableStyle { PressableStyle() }
+    /// For cards and rows whose action plays no haptic of its own.
+    static var pressableCard: PressableStyle { PressableStyle(haptic: true) }
 }
 
 // MARK: - FadeSlideIn

@@ -112,7 +112,7 @@ struct ComposerView: View {
                             Haptics.tap()
                         } label: {
                             Text("/\(c)")
-                                .font(.caption.monospaced())
+                                .font(HelmFont.mono())
                                 .foregroundStyle(HelmColor.textPrimary)
                                 .padding(.horizontal, HelmSpace.md)
                                 .padding(.vertical, HelmSpace.sm)
@@ -212,7 +212,7 @@ struct ComposerActionButton: View {
             .foregroundStyle(isOn ? HelmColor.onLime : HelmColor.muted)
             .frame(width: 44, height: 44)
             .background(isOn ? HelmColor.lime : HelmColor.raised, in: Circle())
-            .animation(reduceMotion ? HelmMotion.micro : HelmMotion.snappy, value: mode)
+            .animation(reduceMotion ? HelmMotion.micro : HelmMotion.morph, value: mode)
         }
         .buttonStyle(.pressable)
         .disabled(!isOn)
@@ -277,7 +277,7 @@ struct AttachmentChip: View {
                     .frame(maxWidth: 160)
             }
             Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(HelmColor.textSecondary)
             }
             .buttonStyle(.pressable)
             .accessibilityLabel("Remove attachment")

@@ -4,7 +4,7 @@ import UIKit
 // MARK: - Palette
 //
 // The single source of truth for colour, type, spacing and radii.
-// Rules and exceptions live in /DESIGN.md. Lime means live state, the primary
+// Rules and exceptions live in ios/DESIGN.md. Lime means live state, the primary
 // action or the current selection, and nothing else.
 
 enum HelmColor {
@@ -252,11 +252,12 @@ struct PulseDot: View {
     var isActive: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
             if isActive && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { ctx in
                     let period = 1.6
                     let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
                     Circle()
@@ -287,40 +288,15 @@ extension SessionState {
 
     var label: String {
         switch self {
-        case .running: return "RUNNING"
-        case .starting: return "STARTING"
-        case .idle: return "IDLE"
-        case .exited: return "EXITED"
-        case .unknown: return "UNKNOWN"
+        case .running: return "Running"
+        case .starting: return "Starting"
+        case .idle: return "Idle"
+        case .exited: return "Exited"
+        case .unknown: return "Unknown"
         }
     }
 
     var isLive: Bool { self == .running || self == .starting }
-}
-
-/// Compact mono state capsule: dot + label.
-struct StatePill: View {
-    let state: SessionState
-    var compact = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            PulseDot(color: state.tint, size: 6, isActive: state.isLive)
-            if !compact {
-                Text(state.label)
-                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                    .tracking(0.6)
-            }
-        }
-        .foregroundStyle(state.tint)
-        .padding(.horizontal, compact ? 5 : 7)
-        .padding(.vertical, 3.5)
-        .background(Capsule().fill(state.tint.opacity(state.isLive ? 0.12 : 0.08)))
-        .overlay(Capsule().strokeBorder(state.tint.opacity(0.22), lineWidth: 1))
-        .helmAnimation(HelmMotion.smooth, value: state)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.rawValue)
-    }
 }
 
 /// Three phosphor bars sweeping like a level meter. Used for "working".
@@ -341,7 +317,7 @@ struct ThinkingIndicator: View {
             }
             if let label {
                 Text(label)
-                    .font(HelmFont.mono(.caption, weight: .medium))
+                    .font(HelmFont.caption.weight(.medium))
                     .foregroundStyle(HelmColor.textSecondary)
             }
         }
@@ -447,8 +423,8 @@ struct HelmSectionHeader: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(HelmFont.subhead)
-                .foregroundStyle(HelmColor.textSecondary)
+                .font(HelmFont.subhead.weight(.semibold))
+                .foregroundStyle(HelmColor.muted)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if let trailing {

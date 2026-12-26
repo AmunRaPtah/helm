@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Controls shared by every tab. Rules are in /DESIGN.md, "Shared controls".
+// Controls shared by every tab. Rules are in ios/DESIGN.md, "Shared controls".
 
 // MARK: - Destructive confirmation
 

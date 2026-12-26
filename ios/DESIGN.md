@@ -47,7 +47,8 @@ System font. Every role is a Dynamic Type style, so it scales with the user's se
 | Caption | 12 regular | `HelmFont.caption` |
 | Mono | 12 (11 in dense rows) | `HelmFont.mono()` |
 
-Mono is only for commands, paths and output. The brief asks for mono 11.5; Dynamic Type has
+Mono is only for commands, paths, code, output and ticking timers. Labels are system font, sentence
+case, without tracking, never all caps. The brief asks for mono 11.5; Dynamic Type has
 no such step, so it is 12 with 11 for dense rows.
 
 ## Layout
@@ -87,25 +88,27 @@ Settings and long-press the version number.
 | `snappy` | 500 / 35 | taps, toggles, button morphs |
 | `smooth` | 300 / 30 | cards, layout changes, expand and collapse |
 | `gentle` | 180 / 24 | sheets, page transitions |
+| `morph` | response 0.28, damping 0.78 | a button or icon turning into another |
+| `sheet` | response 0.45, damping 0.9 | content moving inside a sheet |
 
 Timed curves are for plain fades and progress only: `micro` 150ms, `standard` 250ms,
 `page` 400ms, all `cubic-bezier(0.2, 0.8, 0.2, 1)`.
 
 | Primitive | How |
 |---|---|
-| Pressable | `.buttonStyle(.pressable)` on every tappable surface. Scale 0.97, opacity 0.85 |
+| Pressable | `.buttonStyle(.pressable)` on every tappable surface. Scale 0.97, opacity 0.85. `.pressableCard` adds a light haptic, for cards and rows whose action plays none |
 | FadeSlideIn | `.transition(HelmMotion.appear)` for inserted items, `.fadeSlideIn()` for first load |
 | Collapse | `Collapse(isExpanded:) { ... }` |
 | Shimmer | `SkeletonBlock`, `SkeletonRow`, `SkeletonList` |
 | Pop | `.transition(HelmMotion.pop)` for badges and checks |
-| Haptics | `Haptics.tap` state change, `.send` send or stop, `.success` done or copied, `.error` a turn that failed, `.warning` an action that did not go through or before a destructive confirm, `.selection` segmented controls and swipe thresholds |
+| Haptics | `Haptics.tap` state change, `.send` send or stop, `.rigid` a control snapping into place, `.success` done or copied, `.error` a turn that failed, `.warning` an action that did not go through or before a destructive confirm, `.selection` segmented controls and swipe thresholds |
 
 Rules:
 
 - Animate transform and opacity only. Height is allowed for `Collapse`.
 - Use `withHelmAnimation` and `.helmAnimation`. They respect Reduce Motion, which swaps
   movement for a crossfade and stops loops.
-- Only the live pulse loops for as long as a state lasts. Shimmer loops too, but only while
+- Only the live pulse loops for as long as a state lasts, and it pauses while the app is not active. Shimmer loops too, but only while
   content loads. Nothing else loops.
 - Use native buttons and system push and pop, so edge swipe and VoiceOver keep working.
 
@@ -156,7 +159,7 @@ Rules:
 - Stop and Delete ask first, with a warning haptic. Delete is permanent and says so.
 - Pin, archive and rename show at once and are taken back if the server refuses.
 - "New chat" floats bottom right. With no chats, the empty state has the button instead.
-- Section headers are subhead, sentence case, `textSecondary`.
+- Section headers are semibold subhead, sentence case, `muted` (`HelmSectionHeader`).
 
 ## Chat thread
 

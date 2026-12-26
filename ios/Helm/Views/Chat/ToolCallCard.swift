@@ -116,9 +116,8 @@ private struct PayloadSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title.uppercased())
-                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                    .tracking(0.8)
+                Text(title)
+                    .font(HelmFont.caption.weight(.semibold))
                     .foregroundStyle(isError ? HelmColor.danger : HelmColor.muted)
                 Spacer()
                 Button {
