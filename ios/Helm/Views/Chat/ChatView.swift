@@ -190,7 +190,7 @@ private struct ChatScroll: View {
                 .onUserDrag { follower.cancelJump() }
                 .opacity(ready ? 1 : 0)
                 .onPreferenceChange(BottomFollowKey.self) { m in
-                    // Content grew (or the keyboard moved): stay pinned if following.
+                    // Content changed height: stay pinned if following.
                     if follower.update(m, viewport: outer.size.height), follower.following {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
@@ -222,9 +222,9 @@ private struct ChatScroll: View {
         follower.jump()
         withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
         Task { @MainActor in
-            // Rows measured on the way down can leave the animation short of the end.
+            // Rows measured on the way down can leave the animation short of the end, or past it.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            if follower.following, !follower.isAtBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+            if follower.following, follower.isOffBottom { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 

@@ -61,18 +61,20 @@ final class BottomFollower {
     /// How close to the bottom (in points) still counts as "at the bottom".
     static let slack: CGFloat = 24
 
-    /// Returns true when the content grew (so a following view should scroll).
+    /// Returns true when the content's height changed (so a following view should
+    /// scroll). Shrinking counts: lazy rows that measure smaller than estimated
+    /// can leave the view parked past the end, showing nothing.
     @discardableResult
     func update(_ m: BottomFollowMetrics?, viewport: CGFloat) -> Bool {
         guard let m else { return false }
         defer { last = m; lastViewport = viewport }
         guard let last else { return false }
-        let grew = m.contentHeight > last.contentHeight + 0.5
+        let resized = abs(m.contentHeight - last.contentHeight) > 0.5
         // Content or viewport size changed: that's layout, not the user, so
         // keep whatever mode we were in.
         guard abs(last.contentHeight - m.contentHeight) < 0.5,
               abs(lastViewport - viewport) < 0.5 else {
-            return grew
+            return resized
         }
         let distance = m.bottomInViewport - viewport
         if distance <= Self.slack {
@@ -102,6 +104,13 @@ final class BottomFollower {
 
     func noteNew() {
         if !following, !hasUnseen { hasUnseen = true }
+    }
+
+    /// Short of the end or past it. A transcript shorter than the screen also
+    /// reads as past the end; scrolling it to the bottom does nothing.
+    var isOffBottom: Bool {
+        guard let last else { return false }
+        return abs(last.bottomInViewport - lastViewport) > Self.slack
     }
 
     var isAtBottom: Bool {

@@ -277,6 +277,7 @@ final class ScreenTour: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH 'Pending'")).firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 4), "the message is not marked as waiting")
         shoot("81-pending", after: 1)
+        XCTAssertTrue(waiting.isHittable, "the waiting message is off screen")
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 40), "the message never goes out by itself")
         shoot("82-back-online", after: 0)
         XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "the notice stays after reconnecting")
@@ -309,8 +310,9 @@ final class ScreenTour: XCTestCase {
         app.buttons["machine-box"].tap()
         for (i, page) in ["Containers", "Services", "Processes", "Network", "tmux", "Cron"].enumerated() {
             let tile = app.buttons["tile-\(page.lowercased())"]
-            XCTAssertTrue(tile.waitForExistence(timeout: 10), "no \(page) tile")
-            for _ in 0..<4 where !tile.isHittable { app.swipeUp() }
+            // The grid is lazy: a tile below the fold doesn't exist until scrolled to.
+            for _ in 0..<6 where !(tile.waitForExistence(timeout: 2) && tile.isHittable) { app.swipeUp() }
+            XCTAssertTrue(tile.isHittable, "no \(page) tile")
             tile.tap()
             shoot("10\(i)-\(page.lowercased())", after: 3)
             app.navigationBars.buttons.firstMatch.tap()

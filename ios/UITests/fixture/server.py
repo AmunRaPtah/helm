@@ -1186,7 +1186,7 @@ async def box_disks():
 
 @app.get("/box/docker")
 async def docker(stats: str = ""):
-    return {"containers": S.containers, "age_s": 3, "stats_age_s": 5, "refreshing": False, "error": ""}
+    return {"containers": S.containers, "age_s": 3, "stats_age_s": 5, "refreshing": False, "error": None}
 
 
 @app.post("/box/docker/{name}/{action}")
