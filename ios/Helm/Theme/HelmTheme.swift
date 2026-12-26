@@ -88,7 +88,7 @@ enum HelmFont {
     }
 }
 
-// MARK: - Spacing, radii, motion
+// MARK: - Spacing, radii
 
 enum HelmSpace {
     static let xxs: CGFloat = 2
@@ -108,28 +108,6 @@ enum HelmRadius {
     static let card: CGFloat = 20
     /// The tight corner on a user bubble.
     static let tail: CGFloat = 6
-}
-
-enum HelmMotion {
-    static let spring = Animation.spring(response: 0.3, dampingFraction: 0.85)
-    static let snappy = Animation.spring(response: 0.22, dampingFraction: 0.9)
-    static let gentle = Animation.spring(response: 0.42, dampingFraction: 0.88)
-
-    static var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
-
-    /// The animation to use, or nil when Reduce Motion is on.
-    static func animation(_ a: Animation = spring) -> Animation? { reduced ? nil : a }
-
-    /// Message and card entrance.
-    static var appear: AnyTransition {
-        reduced ? .opacity : .opacity.combined(with: .offset(y: 8)).combined(with: .scale(scale: 0.985, anchor: .top))
-    }
-}
-
-/// `withAnimation` that honours Reduce Motion.
-@discardableResult
-func withHelmAnimation<Result>(_ animation: Animation = HelmMotion.spring, _ body: () throws -> Result) rethrows -> Result {
-    try withAnimation(HelmMotion.animation(animation), body)
 }
 
 // MARK: - Appearance (UIKit chrome)
@@ -224,7 +202,7 @@ extension View {
     }
 
     /// Animation that is dropped when Reduce Motion is on.
-    func helmAnimation<V: Equatable>(_ animation: Animation = HelmMotion.spring, value: V) -> some View {
+    func helmAnimation<V: Equatable>(_ animation: Animation = HelmMotion.smooth, value: V) -> some View {
         modifier(HelmAnimationModifier(animation: animation, value: value))
     }
 }
@@ -271,9 +249,8 @@ struct HelmPrimaryButtonStyle: ButtonStyle {
             .background {
                 Capsule().fill(isEnabled ? HelmColor.lime : HelmColor.raised)
             }
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .helmAnimation(HelmMotion.snappy, value: configuration.isPressed)
-            .helmAnimation(HelmMotion.spring, value: isEnabled)
+            .modifier(PressEffect(isPressed: configuration.isPressed))
+            .helmAnimation(HelmMotion.smooth, value: isEnabled)
     }
 }
 
@@ -289,19 +266,7 @@ struct HelmSecondaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 14)
             .background(Capsule().fill(HelmColor.raised))
             .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .helmAnimation(HelmMotion.snappy, value: configuration.isPressed)
-    }
-}
-
-/// Plain press feedback for tappable cards.
-struct HelmPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .helmAnimation(HelmMotion.snappy, value: configuration.isPressed)
+            .modifier(PressEffect(isPressed: configuration.isPressed))
     }
 }
 
@@ -318,7 +283,7 @@ struct PulseDot: View {
     var body: some View {
         ZStack {
             if isActive && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { ctx in
                     let period = 1.6
                     let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
                     Circle()
@@ -379,7 +344,7 @@ struct StatePill: View {
         .padding(.vertical, 3.5)
         .background(Capsule().fill(state.tint.opacity(state.isLive ? 0.12 : 0.08)))
         .overlay(Capsule().strokeBorder(state.tint.opacity(0.22), lineWidth: 1))
-        .helmAnimation(HelmMotion.spring, value: state)
+        .helmAnimation(HelmMotion.smooth, value: state)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.rawValue)
     }
@@ -545,31 +510,6 @@ struct HelmSectionHeader: View {
 }
 
 // MARK: - Loading
-
-/// Shimmering placeholder block.
-struct SkeletonBlock: View {
-    var width: CGFloat? = nil
-    var height: CGFloat = 12
-    var radius: CGFloat = 4
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        Group {
-            if reduceMotion {
-                shape.fill(HelmColor.fill)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { ctx in
-                    let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                    shape.fill(HelmColor.raised.opacity(0.6 + 0.4 * sin(t * .pi)))
-                }
-            }
-        }
-        .frame(width: width, height: height)
-        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-    }
-}
 
 /// A list-row-shaped skeleton: badge, two text lines.
 struct SkeletonRow: View {

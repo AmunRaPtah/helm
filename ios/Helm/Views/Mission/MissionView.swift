@@ -61,7 +61,7 @@ struct MissionView: View {
             }
         }
         .overlay(alignment: .bottom) { undoToast }
-        .helmAnimation(HelmMotion.spring, value: mission.summary?.attention.map(\.id) ?? [])
+        .helmAnimation(HelmMotion.smooth, value: mission.summary?.attention.map(\.id) ?? [])
         .helmAnimation(HelmMotion.snappy, value: mission.undo)
     }
 

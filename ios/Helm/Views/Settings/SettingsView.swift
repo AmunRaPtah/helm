@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var url = ""
     @State private var token = ""
     @State private var revealToken = false
+    @State private var showMotion = false
     @State private var test = ConnectionTest.State.idle
     @State private var loaded = false
     @State private var certName: String? = ClientIdentity.installedName
@@ -56,7 +57,7 @@ struct SettingsView: View {
                         Image(systemName: revealToken ? "eye.slash" : "eye")
                             .foregroundStyle(HelmColor.textSecondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     if token.isEmpty {
                         Button("Paste") {
                             Haptics.tap()
@@ -193,6 +194,8 @@ struct SettingsView: View {
                             .font(HelmFont.mono(.callout))
                             .foregroundStyle(HelmColor.textSecondary)
                     }
+                    .contentShape(Rectangle())
+                    .onLongPressGesture { Haptics.tap(); showMotion = true }
                     LabeledContent("Protocol") {
                         Text("v1")
                             .font(HelmFont.mono(.callout))
@@ -207,6 +210,7 @@ struct SettingsView: View {
         }
         .helmScreen()
         .tint(HelmColor.lime)
+        .navigationDestination(isPresented: $showMotion) { MotionDemoView() }
         .navigationTitle(isOnboarding ? "Welcome" : "Settings")
         .navigationBarTitleDisplayMode(isOnboarding ? .large : .inline)
         .toolbar {

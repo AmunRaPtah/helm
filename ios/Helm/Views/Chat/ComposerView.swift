@@ -108,7 +108,7 @@ struct ComposerView: View {
                                 .padding(.vertical, 6)
                                 .background(HelmColor.fill, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                     }
                 }
                 .padding(.horizontal, 2)
@@ -217,7 +217,7 @@ struct AttachmentChip: View {
                     .foregroundStyle(HelmColor.danger)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("Retry upload of \(attachment.filename)")
                 .accessibilityHint(attachment.error ?? "")
             } else {
@@ -233,7 +233,7 @@ struct AttachmentChip: View {
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel("Remove attachment")
         }
         .font(.caption)

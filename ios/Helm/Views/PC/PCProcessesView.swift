@@ -53,7 +53,7 @@ struct PCProcessesView: View {
                 }
                 ForEach(procs) { p in
                     Button { target = p } label: { row(p) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .helmRow()
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { target = p } label: {

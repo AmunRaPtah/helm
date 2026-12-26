@@ -138,7 +138,7 @@ private struct StageChips: View {
                 .foregroundStyle(on ? HelmColor.onLime : HelmColor.textSecondary)
                 .background(Capsule().fill(on ? HelmColor.lime : HelmColor.raised))
         }
-        .buttonStyle(HelmPressStyle())
+        .buttonStyle(PressableStyle())
     }
 }
 

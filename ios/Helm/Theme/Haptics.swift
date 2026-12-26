@@ -1,8 +1,21 @@
 import UIKit
 
+/// One place for touch feedback, so the same action always feels the same.
+@MainActor
 enum Haptics {
-    static func send() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let notice = UINotificationFeedbackGenerator()
+    private static let picker = UISelectionFeedbackGenerator()
+
+    /// A tap that changes state.
+    static func tap() { light.impactOccurred() }
+    /// Sending a message, stopping a run.
+    static func send() { medium.impactOccurred() }
+    /// Work finished, something was copied.
+    static func success() { notice.notificationOccurred(.success) }
+    /// Errors, and before a destructive confirmation.
+    static func warning() { notice.notificationOccurred(.warning) }
+    /// Segmented controls, swipe thresholds.
+    static func selection() { picker.selectionChanged() }
 }

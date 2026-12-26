@@ -292,7 +292,7 @@ struct PCView: View {
                 .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(HelmPressStyle())
+            .buttonStyle(PressableStyle())
             if !last { Divider().overlay(HelmColor.line).padding(.leading, 50) }
         }
     }

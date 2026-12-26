@@ -48,7 +48,7 @@ struct AttentionRow: View {
 
     var body: some View {
         Button(action: activate) { AttentionRowLabel(item: item) }
-            .buttonStyle(HelmPressStyle())
+            .buttonStyle(PressableStyle())
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button { done() } label: { Label("Done", systemImage: "checkmark") }
                     .tint(HelmColor.raised)

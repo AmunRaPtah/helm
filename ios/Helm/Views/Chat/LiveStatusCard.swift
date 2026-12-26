@@ -126,7 +126,7 @@ private struct PhraseLine: View {
                 .transition(reduceMotion ? .opacity : .push(from: .bottom))
         }
         .clipped()
-        .animation(HelmMotion.animation(HelmMotion.gentle) ?? .easeInOut(duration: 0.2), value: text)
+        .animation(HelmMotion.animation(HelmMotion.gentle) ?? HelmMotion.standard, value: text)
     }
 }
 
@@ -207,7 +207,7 @@ struct StatusOrb: View {
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
         }
-        .animation(HelmMotion.animation(HelmMotion.spring), value: mode)
+        .animation(HelmMotion.animation(HelmMotion.smooth), value: mode)
         .accessibilityHidden(true)
     }
 }

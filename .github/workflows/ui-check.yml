@@ -20,8 +20,15 @@ concurrency:
 
 jobs:
   check:
+    name: ${{ matrix.size }}
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { size: 393x852, device: 'iPhone 16', ios: '26' }
+          - { size: 375x667, device: 'iPhone SE (3rd generation)', ios: '18' }
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -56,30 +63,26 @@ jobs:
           cat "$RUNNER_TEMP/fixture.log"; exit 1
 
       - name: Screenshots
+        env:
+          SIZE: ${{ matrix.size }}
+          DEVICE: ${{ matrix.device }}
+          IOS: ${{ matrix.ios }}
         run: |
-          shoot() {  # label, device type, runtime prefix
-            RT=$(xcrun simctl list runtimes -j | jq -r --arg v "$3" '[.runtimes[]|select(.isAvailable and .platform=="iOS" and (.version|startswith($v)))][-1].identifier')
-            ID=$(xcrun simctl create "$1" "$2" "$RT")
-            xcrun simctl bootstatus "$ID" -b > /dev/null
-            curl -s -X POST -H 'Authorization: Bearer fixture' http://127.0.0.1:3340/__reset > /dev/null
-            mkdir -p "$RUNNER_TEMP/shots/$1"
-            TEST_RUNNER_SHOT_DIR="$RUNNER_TEMP/shots/$1" xcodebuild test-without-building \
-              -project ios/Helm.xcodeproj -scheme HelmUITests -configuration Debug \
-              -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/test-$1.log" 2>&1
-            RC=$?
-            grep -E "error:|Test Case.*(passed|failed)|\*\* TEST" "$RUNNER_TEMP/test-$1.log" | sort -u | head -60
-            xcrun simctl shutdown "$ID"
-            return $RC
-          }
-          set +e
-          shoot 393x852 'iPhone 16' 26; A=$?
-          shoot 375x667 'iPhone SE (3rd generation)' 18; B=$?
-          exit $((A + B))
+          RT=$(xcrun simctl list runtimes -j | jq -r --arg v "$IOS" '[.runtimes[]|select(.isAvailable and .platform=="iOS" and (.version|startswith($v)))][-1].identifier')
+          ID=$(xcrun simctl create "$SIZE" "$DEVICE" "$RT")
+          xcrun simctl bootstatus "$ID" -b > /dev/null
+          mkdir -p "$RUNNER_TEMP/shots/$SIZE"
+          RC=0
+          TEST_RUNNER_SHOT_DIR="$RUNNER_TEMP/shots/$SIZE" xcodebuild test-without-building \
+            -project ios/Helm.xcodeproj -scheme HelmUITests -configuration Debug \
+            -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/test.log" 2>&1 || RC=$?
+          grep -E "error:|Test Case.*(passed|failed)|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -60
+          exit $RC
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.size }}
           path: |
             ${{ runner.temp }}/shots
             ${{ runner.temp }}/fixture.log

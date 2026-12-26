@@ -119,7 +119,7 @@ struct NewSessionSheet: View {
             }
             .helmScreen()
             .tint(HelmColor.lime)
-            .helmAnimation(HelmMotion.spring, value: error)
+            .helmAnimation(HelmMotion.smooth, value: error)
             .navigationTitle("New chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

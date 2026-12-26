@@ -64,7 +64,7 @@ struct ChatInfoSheet: View {
                     .font(HelmFont.mono(.caption2))
                     .foregroundStyle(HelmColor.muted)
             }
-            .helmAnimation(.easeInOut(duration: 0.35), value: s.displayTitle)
+            .helmAnimation(HelmMotion.page, value: s.displayTitle)
             Spacer()
             Button("Rename") {
                 dismiss()

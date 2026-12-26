@@ -42,7 +42,7 @@ struct SessionRow: View {
                 .foregroundStyle(HelmColor.muted)
                 .monospacedDigit()
         }
-        .helmAnimation(.easeInOut(duration: 0.35), value: session.displayTitle)
+        .helmAnimation(HelmMotion.page, value: session.displayTitle)
     }
 
     private func metaLine(exited: Bool) -> some View {

@@ -31,7 +31,7 @@ struct ChatView: View {
                     } label: {
                         ChatTitle(session: model.session, state: model.state, phase: model.stream.phase)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityHint("Shows chat info")
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
@@ -84,8 +84,8 @@ struct ChatView: View {
             }
             ComposerView(model: model, accent: accent)
         }
-        .helmAnimation(HelmMotion.spring, value: model.isExited)
-        .helmAnimation(HelmMotion.spring, value: model.banner)
+        .helmAnimation(HelmMotion.smooth, value: model.isExited)
+        .helmAnimation(HelmMotion.smooth, value: model.banner)
     }
 
     private func startRename() {
@@ -172,7 +172,7 @@ private struct ChatScroll: View {
                     // Sending a message always brings the user back down.
                     guard new > old else { return }
                     follower.jump()
-                    withHelmAnimation(HelmMotion.spring) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onAppear { settleInitialScroll(proxy) }
                 .overlay(alignment: .bottom) {
@@ -180,14 +180,14 @@ private struct ChatScroll: View {
                         JumpToBottomButton(hasNew: follower.hasUnseen) {
                             Haptics.tap()
                             follower.jump()
-                            withHelmAnimation(HelmMotion.spring) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }
                         .padding(.bottom, 10)
                         .transition(.scale(scale: 0.8).combined(with: .opacity))
                     }
                 }
-                .helmAnimation(HelmMotion.spring, value: follower.following)
-                .helmAnimation(HelmMotion.spring, value: follower.hasUnseen)
+                .helmAnimation(HelmMotion.smooth, value: follower.following)
+                .helmAnimation(HelmMotion.smooth, value: follower.hasUnseen)
             }
         }
     }
@@ -203,7 +203,7 @@ private struct ChatScroll: View {
             proxy.scrollTo("bottom", anchor: .bottom)
             try? await Task.sleep(nanoseconds: 60_000_000)
             proxy.scrollTo("bottom", anchor: .bottom)
-            withHelmAnimation(.easeOut(duration: 0.18)) { ready = true }
+            withHelmAnimation(HelmMotion.micro) { ready = true }
         }
     }
 
@@ -251,9 +251,9 @@ private struct TranscriptStack: View {
         .padding(.horizontal, HelmSpace.lg)
         .padding(.top, HelmSpace.md)
         .padding(.bottom, HelmSpace.sm)
-        .helmAnimation(HelmMotion.spring, value: model.transcript.items.count)
-        .helmAnimation(HelmMotion.spring, value: model.pending.count)
-        .helmAnimation(HelmMotion.spring, value: showCard)
+        .helmAnimation(HelmMotion.smooth, value: model.transcript.items.count)
+        .helmAnimation(HelmMotion.smooth, value: model.pending.count)
+        .helmAnimation(HelmMotion.smooth, value: showCard)
         .helmAnimation(HelmMotion.gentle, value: model.finishedTurn)
     }
 }
@@ -337,7 +337,7 @@ private struct HistoryTop: View {
                 .padding(.vertical, 7)
                 .helmCard()
             }
-            .buttonStyle(HelmPressStyle())
+            .buttonStyle(PressableStyle())
             .frame(maxWidth: .infinity)
             .onAppear(perform: onLoad)
             // A lazy stack can keep this row alive off screen, so onAppear alone

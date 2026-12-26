@@ -40,7 +40,7 @@ struct ProcessesView: View {
                 }
                 ForEach(procs) { p in
                     Button { target = p } label: { row(p) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .helmRow()
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { Task { await signal(p, "KILL") } } label: {

@@ -142,8 +142,8 @@ struct SessionsListView: View {
         .onChange(of: category) { regroup() }
         .onChange(of: query) { regroup() }
         .onChange(of: scenePhase) { if scenePhase == .active { regroup() } }
-        .helmAnimation(HelmMotion.spring, value: groups.map(\.signature))
-        .helmAnimation(HelmMotion.spring, value: store.listError)
+        .helmAnimation(HelmMotion.smooth, value: groups.map(\.signature))
+        .helmAnimation(HelmMotion.smooth, value: store.listError)
         .overlay { emptyOverlay(hasResults: !groups.isEmpty) }
     }
 
@@ -324,7 +324,7 @@ private struct CategoryFilterBar: View {
             .background(Capsule().fill(on ? tint.opacity(0.16) : HelmColor.fill))
             .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : HelmColor.line, lineWidth: 1))
         }
-        .buttonStyle(HelmPressStyle())
+        .buttonStyle(PressableStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

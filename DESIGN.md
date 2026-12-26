@@ -76,3 +76,35 @@ These may use colours outside the table:
 - **Syntax colours** (`HelmColor.Syntax`) and ANSI colours in command output.
 
 Icon glyphs inside a fixed-size badge scale with the badge, not with Dynamic Type.
+
+## Motion
+
+Tokens and primitives are in `ios/Helm/Theme/HelmMotion.swift`. To see them all, open
+Settings and long-press the version number.
+
+| Token | Spring (stiffness / damping) | Use |
+|---|---|---|
+| `snappy` | 500 / 35 | taps, toggles, button morphs |
+| `smooth` | 300 / 30 | cards, layout changes, expand and collapse |
+| `gentle` | 180 / 24 | sheets, page transitions |
+
+Timed curves are for plain fades and progress only: `micro` 150ms, `standard` 250ms,
+`page` 400ms, all `cubic-bezier(0.2, 0.8, 0.2, 1)`.
+
+| Primitive | How |
+|---|---|
+| Pressable | `.buttonStyle(.pressable)` on every tappable surface. Scale 0.97, opacity 0.85 |
+| FadeSlideIn | `.transition(HelmMotion.appear)` for inserted items, `.fadeSlideIn()` for first load |
+| Collapse | `Collapse(isExpanded:) { ... }` |
+| Shimmer | `SkeletonBlock`, `SkeletonRow`, `SkeletonList` |
+| Pop | `.transition(HelmMotion.pop)` for badges and checks |
+| Haptics | `Haptics.tap` state change, `.send` send or stop, `.success` done or copied, `.warning` error or before a destructive confirm, `.selection` segmented controls and swipe thresholds |
+
+Rules:
+
+- Animate transform and opacity only. Height is allowed for `Collapse`.
+- Use `withHelmAnimation` and `.helmAnimation`. They respect Reduce Motion, which swaps
+  movement for a crossfade and stops loops.
+- Only the live pulse loops for as long as a state lasts. Shimmer loops too, but only while
+  content loads. Nothing else loops.
+- Use native buttons and system push and pop, so edge swipe and VoiceOver keep working.

@@ -24,10 +24,10 @@ struct ChatTitle: View {
             }
             .font(HelmFont.mono(.caption2))
             .foregroundStyle(subtitleColor)
-            .helmAnimation(HelmMotion.spring, value: subtitle)
+            .helmAnimation(HelmMotion.smooth, value: subtitle)
         }
         .frame(maxWidth: 240)
-        .helmAnimation(.easeInOut(duration: 0.35), value: session.displayTitle)
+        .helmAnimation(HelmMotion.page, value: session.displayTitle)
         .accessibilityElement(children: .combine)
     }
 
@@ -129,7 +129,7 @@ struct JumpToBottomButton: View {
             }
             .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
         }
-        .buttonStyle(HelmPressStyle())
+        .buttonStyle(PressableStyle())
         .accessibilityLabel(hasNew ? "New output, jump to bottom" : "Jump to bottom")
     }
 }
@@ -229,7 +229,7 @@ struct ErrorBanner: View {
             Button(action: onDismiss) {
                 Image(systemName: "xmark").font(.caption.weight(.bold))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .foregroundStyle(HelmColor.textSecondary)
             .accessibilityLabel("Dismiss")
         }

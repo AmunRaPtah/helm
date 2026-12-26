@@ -99,7 +99,7 @@ struct BoxView: View {
                                 .foregroundStyle(series == s ? HelmColor.onLime : HelmColor.textSecondary)
                                 .background(Capsule().fill(series == s ? HelmColor.lime : HelmColor.raised))
                         }
-                        .buttonStyle(HelmPressStyle())
+                        .buttonStyle(PressableStyle())
                     }
                     Divider().frame(height: 16).overlay(HelmColor.line)
                     ForEach([15, 60], id: \.self) { m in
@@ -110,7 +110,7 @@ struct BoxView: View {
                                 .foregroundStyle(minutes == m ? HelmColor.textPrimary : HelmColor.muted)
                                 .overlay(Capsule().strokeBorder(minutes == m ? HelmColor.line : .clear))
                         }
-                        .buttonStyle(HelmPressStyle())
+                        .buttonStyle(PressableStyle())
                     }
                 }
             }
@@ -179,7 +179,7 @@ struct BoxView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(o.alerts.enumerated()), id: \.element.id) { i, a in
                             NavigationLink { alertDestination(a) } label: { alertRow(a) }
-                                .buttonStyle(HelmPressStyle())
+                                .buttonStyle(PressableStyle())
                             if i < o.alerts.count - 1 { Divider().overlay(HelmColor.line).padding(.leading, 40) }
                         }
                     }
@@ -282,7 +282,7 @@ struct BoxView: View {
 
     private func tile<D: View, L: View>(_ dest: D, @ViewBuilder label: () -> L) -> some View {
         NavigationLink { dest } label: { label() }
-            .buttonStyle(HelmPressStyle())
+            .buttonStyle(PressableStyle())
     }
 
     // MARK: Quick actions
@@ -317,7 +317,7 @@ struct BoxView: View {
                             .background(Capsule().fill(HelmColor.surface))
                             .overlay(Capsule().strokeBorder(HelmColor.line))
                         }
-                        .buttonStyle(HelmPressStyle())
+                        .buttonStyle(PressableStyle())
                         .disabled(runner.running != nil)
                     }
                 }
@@ -430,7 +430,7 @@ struct BoxView: View {
                 .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(HelmPressStyle())
+            .buttonStyle(PressableStyle())
             if !last { Divider().overlay(HelmColor.line).padding(.leading, 50) }
         }
     }

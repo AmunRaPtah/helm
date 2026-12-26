@@ -65,7 +65,7 @@ struct ToolActivityGroup: View {
                             .padding(.vertical, 5)
                             .background(Capsule().fill(HelmColor.fill))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                 }
                 ForEach(shown) { item in
                     ToolChip(item: item, isLive: isActive, selected: selected == item.id) {
@@ -81,7 +81,7 @@ struct ToolActivityGroup: View {
         }
         .padding(HelmSpace.md)
         .helmCard()
-        .helmAnimation(HelmMotion.spring, value: items.count)
+        .helmAnimation(HelmMotion.smooth, value: items.count)
         .helmAnimation(HelmMotion.gentle, value: isActive)
     }
 }
@@ -172,8 +172,8 @@ private struct ToolChip: View {
             }
             .contentShape(Capsule())
         }
-        .buttonStyle(HelmPressStyle())
-        .animation(HelmMotion.animation(HelmMotion.spring), value: phase)
+        .buttonStyle(PressableStyle())
+        .animation(HelmMotion.animation(HelmMotion.smooth), value: phase)
         .accessibilityLabel("\(label), \(accessibilityState)")
     }
 

@@ -149,7 +149,7 @@ struct ThinkingBlock: View {
                 .foregroundStyle(HelmColor.muted)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
 
             Group {
                 if expanded {

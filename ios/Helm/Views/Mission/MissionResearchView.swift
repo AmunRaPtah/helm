@@ -188,6 +188,6 @@ private struct TaskRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(HelmPressStyle())
+        .buttonStyle(PressableStyle())
     }
 }

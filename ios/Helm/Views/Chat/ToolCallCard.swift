@@ -42,7 +42,7 @@ struct ToolCallCard: View {
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
 
             if expanded {
                 Rectangle().fill(HelmColor.line).frame(height: 1)
@@ -61,8 +61,8 @@ struct ToolCallCard: View {
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(call.isError ? HelmColor.danger.opacity(0.35) : HelmColor.line, lineWidth: 1))
-        .helmAnimation(HelmMotion.spring, value: isRunning)
-        .helmAnimation(HelmMotion.spring, value: call.isError)
+        .helmAnimation(HelmMotion.smooth, value: isRunning)
+        .helmAnimation(HelmMotion.smooth, value: call.isError)
     }
 
     @ViewBuilder
