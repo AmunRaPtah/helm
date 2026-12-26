@@ -18,6 +18,8 @@ final class AppStore {
     /// requested before a change landed would undo it on screen, so it is dropped.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private var editsInFlight = 0
+    /// Deleted chats, so a late answer about one cannot bring it back.
+    @ObservationIgnored private var gone: Set<String> = []
     @ObservationIgnored private var chats: [String: ChatModel] = [:]
 
     init() {
@@ -37,6 +39,7 @@ final class AppStore {
             chats.values.forEach { $0.stop() }
             chats.removeAll()
             sessions = []
+            gone = []
             DiskCache.clearAll()
             MissionStore.shared.reset()
         }
@@ -77,7 +80,10 @@ final class AppStore {
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
+    func isDeleted(_ id: String) -> Bool { gone.contains(id) }
+
     func upsert(_ session: Session) {
+        guard !gone.contains(session.id) else { return }
         var s = session
         if let i = sessions.firstIndex(where: { $0.id == s.id }) {
             // Single-session answers carry no preview or step; keep the list's.
@@ -101,6 +107,7 @@ final class AppStore {
     func delete(_ id: String) async {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let removed = sessions.remove(at: index)
+        gone.insert(id)
         edits += 1
         editsInFlight += 1
         defer { editsInFlight -= 1; edits += 1 }
@@ -111,6 +118,7 @@ final class AppStore {
             DiskCache.deleteEvents(id)
             DiskCache.saveSessions(sessions)
         } catch {
+            gone.remove(id)
             upsert(removed)
             actionError = APIClient.describe(error)
         }
@@ -150,7 +158,7 @@ final class AppStore {
     }
 
     /// Shows a change at once, then confirms it with the server or takes it back.
-    private func edit<V>(_ id: String, _ key: WritableKeyPath<Session, V>, to value: V,
+    private func edit<V: Equatable>(_ id: String, _ key: WritableKeyPath<Session, V>, to value: V,
                          _ call: () async throws -> Session) async throws {
         guard var s = session(id) else {
             // Open chat that the list does not know (yet).
@@ -168,16 +176,28 @@ final class AppStore {
         chats[id]?.mergeSession(s)
         do {
             let fresh = try await call()
-            upsert(fresh)
-            chats[id]?.mergeSession(fresh)
+            settle(id, key, from: value, to: fresh[keyPath: key])
         } catch {
-            if var back = session(id) {
-                back[keyPath: key] = old
-                upsert(back)
-                chats[id]?.mergeSession(back)
-            }
+            settle(id, key, from: value, to: old)
             throw error
         }
+    }
+
+    /// Writes only the edited field, and only if nothing changed it since: the
+    /// answer's other fields may predate another edit that is still on its way.
+    private func settle<V: Equatable>(_ id: String, _ key: WritableKeyPath<Session, V>, from sent: V, to final: V) {
+        guard var s = session(id), s[keyPath: key] == sent, sent != final else { return }
+        s[keyPath: key] = final
+        upsert(s)
+        chats[id]?.mergeSession(s)
+    }
+
+    /// Reads one chat again, unless a local change overtakes the answer.
+    func reload(_ id: String) async {
+        let before = edits
+        guard let s = try? await api.session(id), edits == before, editsInFlight == 0 else { return }
+        upsert(s)
+        chats[id]?.mergeSession(s)
     }
 
     func chat(for session: Session) -> ChatModel {

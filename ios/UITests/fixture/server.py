@@ -616,8 +616,8 @@ app = FastAPI(title="fake helmd")
 class Outage:
     """While /__drop is active: 503 for HTTP, refuse websockets."""
 
-    def __init__(self, inner):
-        self.inner = inner
+    def __init__(self, app):
+        self.app = app
 
     async def __call__(self, scope, receive, send):
         if time.time() < S.outage_until and not scope.get("path", "").startswith("/__"):
@@ -625,7 +625,7 @@ class Outage:
                 return await JSONResponse({"detail": "simulated outage"}, 503)(scope, receive, send)
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1013})
-        await self.inner(scope, receive, send)
+        await self.app(scope, receive, send)
 
 
 app.add_middleware(Outage)

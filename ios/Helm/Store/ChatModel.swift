@@ -217,9 +217,7 @@ final class ChatModel {
     }
 
     func refreshSession() async {
-        guard let s = try? await api.session(session.id) else { return }
-        mergeSession(s)
-        store?.upsert(s)
+        await store?.reload(session.id)
     }
 
     /// helmd titles a chat about a second after its first message; pick it up.

@@ -17,9 +17,9 @@ def one_line(text: str) -> str:
     """Markdown to a single plain line."""
     t = text[:4000]
     t = re.sub(r"```[^\n]*\n?", " ", t)
-    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"!?\[([^\]\n]{0,300})\]\([^)\n]{0,600}\)", r"\1", t)
     t = re.sub(r"(?m)^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+", "", t)
-    t = re.sub(r"(?m)^\s*\|?[\s:|-]+\|?\s*$", "", t)
+    t = re.sub(r"(?m)^[ \t:|-]+$", "", t)
     t = re.sub(r"(\*\*|`)", "", t)
     t = re.sub(r"(?<!\w)\*(\S(?:[^*\n]*\S)?)\*(?!\w)", r"\1", t)
     t = " ".join(t.split())

@@ -77,9 +77,12 @@ struct ChatView: View {
             }
             .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
+                    let id = model.session.id
+                    dismiss()
                     Task {
-                        await store.delete(model.session.id)
-                        dismiss()
+                        // Once the screen is off, so it does not go blank on its way out.
+                        try? await Task.sleep(for: .milliseconds(450))
+                        await store.delete(id)
                     }
                 }
             } message: {

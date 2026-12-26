@@ -161,18 +161,25 @@ final class ScreenTour: XCTestCase {
     }
 
     /// Chats tab: groups, swipes, the long-press menu, archive, delete, search, new chat.
+    /// Opens a row's swipe buttons. A plain swipe can go far enough to fire the first one.
+    private func drag(_ row: XCUIElement, by dx: CGFloat) {
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: dx, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
     func testChatList() {
         let app = launch(tab: .chats)
         let row = { (id: String) in app.buttons["chat-demo-\(id)"] }
         XCTAssertTrue(row("running").waitForExistence(timeout: 10))
         XCTAssertFalse(row("output").exists, "an archived chat is in the main list")
 
-        row("done").swipeRight()
+        drag(row("done"), by: 110)
         shoot("60-list-swipe-pin", after: 1)
         app.buttons["Unpin"].firstMatch.tap()
         shoot("61-list-unpinned", after: 2)
 
-        row("running").swipeLeft()
+        drag(row("running"), by: -170)
         shoot("62-list-swipe-stop", after: 1)
         app.buttons["Stop"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Stop this chat?"].waitForExistence(timeout: 3), "stop does not ask first")
@@ -192,6 +199,7 @@ final class ScreenTour: XCTestCase {
         let toggle = again.buttons["archived-toggle"]
         for _ in 0..<4 where !toggle.isHittable { again.swipeUp() }
         toggle.tap()
+        again.swipeUp()
         XCTAssertTrue(failed.waitForExistence(timeout: 3), "archived chat cannot be found again")
         shoot("65-list-archived", after: 1)
 

@@ -226,7 +226,8 @@ private struct RowBuilder {
 
     private mutating func touch(_ ts: Double?) {
         guard let ts else { return }
-        turn?.card.endedAt = max(turn?.card.endedAt ?? ts, ts)
+        let latest = max(turn?.card.endedAt ?? ts, ts)
+        turn?.card.endedAt = latest
     }
 
     private mutating func closeTurn(isLast: Bool) {

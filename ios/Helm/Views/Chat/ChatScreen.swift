@@ -18,6 +18,7 @@ struct ChatScreen: View {
                 }
             }
             .task {
+                guard !store.isDeleted(sessionId) else { return error = "It was deleted." }
                 do { store.upsert(try await store.api.session(sessionId)) }
                 catch { self.error = APIClient.describe(error) }
             }

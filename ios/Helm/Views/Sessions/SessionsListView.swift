@@ -284,9 +284,8 @@ struct SessionsListView: View {
             if s.state.isLive {
                 Button { ask(.stop(s)) } label: { Label("Stop", systemImage: "stop.fill") }
                     .tint(HelmColor.raised)
-            } else {
-                archiveButton(s).tint(HelmColor.raised)
             }
+            if canArchive(s) { archiveButton(s).tint(HelmColor.raised) }
             Button { ask(.delete(s)) } label: { Label("Delete", systemImage: "trash") }
                 .tint(HelmColor.danger)
         }
@@ -299,9 +298,8 @@ struct SessionsListView: View {
             Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
             if s.state.isLive {
                 Button { ask(.stop(s)) } label: { Label("Stop", systemImage: "stop") }
-            } else {
-                archiveButton(s)
             }
+            if canArchive(s) { archiveButton(s) }
             Divider()
             Button { UIPasteboard.general.string = s.tmuxAttachCommand; Haptics.success() } label: {
                 Label("Copy tmux attach", systemImage: "terminal")
@@ -325,6 +323,9 @@ struct SessionsListView: View {
             Label(s.pinned ? "Unpin" : "Pin", systemImage: s.pinned ? "pin.slash" : "pin")
         }
     }
+
+    /// A chat that never got past starting has nothing to stop, so it can be put away too.
+    private func canArchive(_ s: Session) -> Bool { !s.state.isLive || s.state == .starting }
 
     private func archiveButton(_ s: Session) -> some View {
         Button {

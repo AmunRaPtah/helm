@@ -856,6 +856,8 @@ async def stream(ws: WebSocket, sid: str):
                     if not ok:
                         sessionio.append_event(sid, {"type": "error", "text": "message not delivered: runner not accepting input"})
                     else:
+                        if m.get("archived"):
+                            sessionio.update_meta(sid, archived=False)  # back in use
                         titles.schedule(sid, msg.get("text") or "", m)
                 elif msg.get("type") == "dequeue":
                     await asyncio.get_event_loop().run_in_executor(
