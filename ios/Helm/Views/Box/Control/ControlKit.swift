@@ -3,11 +3,11 @@ import Charts
 
 // Shared building blocks for the box controller screens.
 
-/// Threshold tint used across gauges, meters and tiles.
+/// Threshold tint used across gauges, meters and tiles. Normal is neutral.
 func levelTint(_ pct: Double, warn: Double = 75, crit: Double = 90) -> Color {
     if pct >= crit { return HelmColor.danger }
     if pct >= warn { return HelmColor.warning }
-    return HelmColor.lime
+    return HelmColor.textSecondary
 }
 
 /// Circular instrument gauge: a hairline track, a tinted arc, value in the middle.
@@ -21,7 +21,7 @@ struct RingGauge: View {
 
     var body: some View {
         let color = tint ?? levelTint(value)
-        VStack(spacing: 6) {
+        VStack(spacing: HelmSpace.sm) {
             ZStack {
                 Circle().stroke(HelmColor.fill, lineWidth: 5)
                 Circle()
@@ -30,28 +30,34 @@ struct RingGauge: View {
                     .rotationEffect(.degrees(-90))
                     .helmAnimation(HelmMotion.gentle, value: fraction)
                 Text(display ?? "\(Int(value.rounded()))")
-                    .font(.system(.subheadline, design: .monospaced, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(HelmColor.textPrimary)
                     .contentTransition(.numericText())
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, HelmSpace.xs)
             }
             .frame(width: 58, height: 58)
-            Text(label.uppercased())
-                .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(HelmColor.muted)
+            Text(label)
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.textSecondary)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) \(display ?? "\(Int(value)) percent")")
+        .accessibilityLabel(label)
+        .accessibilityValue(display ?? "\(Int(value.rounded())) percent")
     }
 }
 
 /// Live area chart over the sampler history. `series` picks the field.
 struct MetricChart: View {
+    /// In, read, or the only series: live data. Legends use these two names.
+    static let firstTint = HelmColor.lime
+    /// Out or write.
+    static let secondTint = HelmColor.textSecondary
+
     enum Series: String, CaseIterable, Identifiable {
         case cpu = "CPU", mem = "Memory", swap = "Swap", load = "Load", net = "Network", disk = "Disk I/O"
         var id: String { rawValue }
@@ -67,25 +73,25 @@ struct MetricChart: View {
             case .net:
                 ForEach(points) { p in
                     LineMark(x: .value("t", p.date), y: .value("rate", p.rx), series: .value("dir", "in"))
-                        .foregroundStyle(HelmColor.lime)
+                        .foregroundStyle(Self.firstTint)
                     LineMark(x: .value("t", p.date), y: .value("rate", p.tx), series: .value("dir", "out"))
-                        .foregroundStyle(HelmColor.warning)
+                        .foregroundStyle(Self.secondTint)
                 }
             case .disk:
                 ForEach(points) { p in
                     LineMark(x: .value("t", p.date), y: .value("rate", p.rd), series: .value("dir", "read"))
-                        .foregroundStyle(HelmColor.lime)
+                        .foregroundStyle(Self.firstTint)
                     LineMark(x: .value("t", p.date), y: .value("rate", p.wr), series: .value("dir", "write"))
-                        .foregroundStyle(HelmColor.warning)
+                        .foregroundStyle(Self.secondTint)
                 }
             default:
                 ForEach(points) { p in
                     AreaMark(x: .value("t", p.date), y: .value("v", value(p)))
-                        .foregroundStyle(LinearGradient(colors: [HelmColor.lime.opacity(0.35), HelmColor.lime.opacity(0.0)],
+                        .foregroundStyle(LinearGradient(colors: [Self.firstTint.opacity(0.35), Self.firstTint.opacity(0)],
                                                         startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                     LineMark(x: .value("t", p.date), y: .value("v", value(p)))
-                        .foregroundStyle(HelmColor.lime)
+                        .foregroundStyle(Self.firstTint)
                         .lineStyle(StrokeStyle(lineWidth: 1.5))
                         .interpolationMethod(.monotone)
                 }
@@ -101,7 +107,7 @@ struct MetricChart: View {
             AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                 AxisGridLine().foregroundStyle(HelmColor.line)
                 AxisValueLabel(format: .dateTime.hour().minute())
-                    .font(.system(.caption2, design: .monospaced))
+                    .font(HelmFont.caption.monospacedDigit())
                     .foregroundStyle(HelmColor.muted)
             }
         }
@@ -110,7 +116,7 @@ struct MetricChart: View {
                 AxisGridLine().foregroundStyle(HelmColor.line)
                 AxisValueLabel {
                     if let d = v.as(Double.self) {
-                        Text(axisLabel(d)).font(.system(.caption2, design: .monospaced))
+                        Text(axisLabel(d)).font(HelmFont.caption.monospacedDigit())
                             .foregroundStyle(HelmColor.muted)
                     }
                 }
@@ -177,14 +183,15 @@ struct StatTile: View {
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
                 Text(title)
                     .font(.system(.footnote, weight: .semibold))
                     .foregroundStyle(HelmColor.textPrimary)
                 if !caption.isEmpty {
                     Text(caption)
-                        .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(alert ? HelmColor.danger.opacity(0.9) : HelmColor.muted)
+                        .font(HelmFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(alert ? HelmColor.danger : HelmColor.muted)
                         .lineLimit(1)
                 }
             }
@@ -196,7 +203,7 @@ struct StatTile: View {
     }
 }
 
-/// Generic, searchable, auto-refreshing log/output viewer.
+/// Generic, searchable, auto-refreshing log/output viewer. Opens at the tail.
 struct LogView: View {
     let title: String
     let load: () async throws -> String
@@ -204,7 +211,7 @@ struct LogView: View {
 
     @State private var text = ""
     @State private var error: String?
-    @State private var loading = false
+    @State private var loaded = false
     @State private var follow = true
     @State private var filter = ""
     @State private var wrap = true
@@ -215,51 +222,31 @@ struct LogView: View {
         return all.filter { $0.localizedCaseInsensitiveContains(filter) }
     }
 
+    /// Sideways scrolling only makes sense once there are long lines to read.
+    private var axes: Axis.Set { wrap || text.isEmpty ? .vertical : [.vertical, .horizontal] }
+
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(wrap ? .vertical : [.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(HelmColor.warning)
-                            .padding(.bottom, HelmSpace.sm)
+            ScrollView(axes) { content.padding(HelmSpace.md) }
+                .refreshable { await reload() }
+                .onChange(of: text) { old, _ in
+                    guard follow else { return }
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                    guard old.isEmpty else { return }
+                    // Lazy rows have estimated heights on the first jump; settle once they are laid out.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                        proxy.scrollTo("bottom", anchor: .bottom)
                     }
-                    if text.isEmpty && loading {
-                        ForEach(0..<10, id: \.self) { _ in SkeletonBlock(height: 10).padding(.vertical, 3) }
-                    }
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(String(line).isEmpty ? " " : String(line))
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(tint(for: line))
-                            .lineLimit(wrap ? nil : 1)
-                            .fixedSize(horizontal: !wrap, vertical: false)
-                            .textSelection(.enabled)
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(HelmSpace.md)
-            }
-            .onChange(of: text) { _, _ in
-                if follow { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
         }
-        .background(HelmColor.bg)
+        .safeAreaInset(edge: .top, spacing: 0) { errorBanner }
+        .background(HelmColor.well.ignoresSafeArea())
         .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Filter lines")
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if loading { ProgressView().controlSize(.small) }
-                Menu {
-                    Toggle("Follow tail", isOn: $follow)
-                    Toggle("Wrap lines", isOn: $wrap)
-                    Button { Task { await reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
-                    Button { UIPasteboard.general.string = text; Haptics.success() } label: {
-                        Label("Copy all", systemImage: "doc.on.doc")
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }
+            ToolbarItem(placement: .topBarTrailing) { optionsMenu }
         }
         .task {
             await reload()
@@ -271,11 +258,80 @@ struct LogView: View {
         }
     }
 
+    @ViewBuilder private var errorBanner: some View {
+        if let error, loaded {
+            HelmErrorCard(message: error, retry: { await reload() })
+                .padding(HelmSpace.md)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if !loaded {
+            if let error {
+                HelmLoadFailed(title: "Couldn't load the log", message: error) { await reload() }
+            } else {
+                VStack(spacing: HelmSpace.sm) {
+                    ForEach(0..<12, id: \.self) { _ in SkeletonBlock(height: 10) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading")
+            }
+        } else if text.isEmpty {
+            HelmEmptyState(title: "Nothing logged", message: "New lines show up here as they are written.",
+                           showMark: false, systemImage: "text.alignleft")
+                .frame(maxWidth: .infinity)
+        } else {
+            logLines
+        }
+    }
+
+    private var logLines: some View {
+        let shown = lines
+        return LazyVStack(alignment: .leading, spacing: 1) {
+            if shown.isEmpty {
+                Text("No lines match \u{201C}\(filter)\u{201D}.")
+                    .font(HelmFont.subhead)
+                    .foregroundStyle(HelmColor.textSecondary)
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+                Text(line.isEmpty ? " " : String(line))
+                    .font(HelmFont.mono(.caption2))
+                    .foregroundStyle(tint(for: line))
+                    .lineLimit(wrap ? nil : 1)
+                    .fixedSize(horizontal: !wrap, vertical: false)
+                    .textSelection(.enabled)
+            }
+            Color.clear.frame(height: 1).id("bottom")
+        }
+    }
+
+    private var optionsMenu: some View {
+        Menu {
+            Toggle("Follow tail", isOn: $follow)
+            Toggle("Wrap lines", isOn: $wrap)
+            Button { Task { await reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                .disabled(text.isEmpty)
+            Button {
+                UIPasteboard.general.string = text
+                HelmToast.success("Copied")
+            } label: {
+                Label("Copy all", systemImage: "doc.on.doc")
+            }
+            .disabled(text.isEmpty)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .foregroundStyle(HelmColor.textPrimary)
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Log options")
+        .accessibilityIdentifier("log-options")
+    }
+
     private func reload() async {
-        loading = true
-        defer { loading = false }
         do {
             let t = try await load()
+            loaded = true
             if t != text { text = t }
             error = nil
         } catch is CancellationError {
@@ -306,28 +362,8 @@ struct CommandOutputSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: HelmSpace.md) {
-                    HStack(spacing: HelmSpace.sm) {
-                        if running {
-                            ProgressView().controlSize(.small)
-                            Text("Running…").font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary)
-                        } else if let r = result {
-                            HelmTag(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.success : HelmColor.danger)
-                            if let duration {
-                                Text(String(format: "%.1fs", duration))
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
-                            }
-                        }
-                        Spacer()
-                    }
-                    if let r = result {
-                        Text(r.output.isEmpty ? "(no output)" : r.output)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(HelmColor.textPrimary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(HelmSpace.md)
-                            .helmCard(fill: HelmColor.well)
-                    }
+                    status
+                    if let r = result { output(r) }
                 }
                 .padding(HelmSpace.lg)
             }
@@ -338,12 +374,122 @@ struct CommandOutputSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 if let r = result {
                     ToolbarItem(placement: .topBarLeading) {
-                        ShareLink(item: r.output) { Image(systemName: "square.and.arrow.up") }
+                        ShareLink(item: r.output) {
+                            Image(systemName: "square.and.arrow.up")
+                                .foregroundStyle(HelmColor.textPrimary)
+                                .frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Share output")
                     }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var status: some View {
+        HStack(spacing: HelmSpace.sm) {
+            if running {
+                PulseDot(size: 7)
+                Text("Running\u{2026}").font(HelmFont.subhead).foregroundStyle(HelmColor.textSecondary)
+            } else if let r = result {
+                HelmTag(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.success : HelmColor.danger)
+                if let duration {
+                    Text(String(format: "%.1f s", duration))
+                        .font(HelmFont.caption).monospacedDigit().foregroundStyle(HelmColor.muted)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func output(_ r: ShellResult) -> some View {
+        Text(r.output.isEmpty ? "(no output)" : r.output)
+            .font(HelmFont.mono(.caption2))
+            .foregroundStyle(r.output.isEmpty ? HelmColor.muted : r.ok ? HelmColor.textPrimary : HelmColor.danger)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(HelmSpace.md)
+            .helmCard(fill: HelmColor.well)
+    }
+}
+
+// MARK: - List pieces
+
+extension View {
+    /// A List row that draws its own background, or none: segmented controls, error cards, empty states.
+    func controlPlainRow() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
+/// Placeholder rows for a first load.
+struct ControlSkeletonRows: View {
+    var count = 6
+
+    var body: some View {
+        ForEach(0..<count, id: \.self) { _ in SkeletonRow().helmRow() }
+    }
+}
+
+/// Name on the left, value on the right. Mono only for ids, paths and commands.
+struct ControlFactRow: View {
+    let label: String
+    let value: String
+    var mono = false
+    var tint: Color = HelmColor.textPrimary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.md) {
+            Text(label)
+                .font(HelmFont.subhead)
+                .foregroundStyle(HelmColor.textSecondary)
+            Spacer(minLength: HelmSpace.sm)
+            Text(value)
+                .font(mono ? HelmFont.mono(.caption) : HelmFont.subhead)
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+        .helmRow()
+    }
+}
+
+/// A start/stop style button that shows a spinner while its action runs.
+struct ControlActionButton: View {
+    let title: String
+    let systemImage: String
+    var tint: Color = HelmColor.textPrimary
+    var busy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .lineLimit(1)
+                .opacity(busy ? 0 : 1)
+                .overlay { if busy { ProgressView().controlSize(.small) } }
+        }
+        .buttonStyle(HelmSecondaryButtonStyle(tint: tint))
+        .accessibilityIdentifier("control-\(title.lowercased())")
+    }
+}
+
+/// Buttons side by side, or stacked when large text doesn't fit.
+struct ControlButtonRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: HelmSpace.sm) { content }
+            VStack(alignment: .leading, spacing: HelmSpace.sm) { content }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, HelmSpace.xs)
+        .helmRow()
     }
 }

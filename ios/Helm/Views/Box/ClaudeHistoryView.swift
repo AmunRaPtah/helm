@@ -9,30 +9,30 @@ struct ClaudeHistoryView: View {
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(HelmColor.warning)
-                    .helmRow()
-            }
-            if !loaded && sessions.isEmpty && error == nil {
-                ForEach(0..<6, id: \.self) { _ in SkeletonRow().helmRow() }
-            }
-            if loaded && sessions.isEmpty && error == nil {
-                HelmEmptyState(title: "No Claude sessions",
-                               message: "Claude Code sessions on the box will appear here.",
-                               systemImage: "clock.arrow.circlepath")
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(sessions) { s in
-                NavigationLink {
-                    ClaudeTranscriptView(ref: s)
-                } label: {
-                    sessionLabel(s)
+            if loaded {
+                if let error {
+                    HelmErrorCard(message: error, retry: { await load() }).controlPlainRow()
                 }
-                .helmRow()
+                if sessions.isEmpty {
+                    HelmEmptyState(title: "No Claude sessions",
+                                   message: "Claude Code sessions on the box will appear here.",
+                                   showMark: false, systemImage: "clock.arrow.circlepath")
+                        .frame(maxWidth: .infinity)
+                        .controlPlainRow()
+                }
+                ForEach(sessions) { s in
+                    NavigationLink {
+                        ClaudeTranscriptView(ref: s)
+                    } label: {
+                        sessionLabel(s)
+                    }
+                    .helmRow()
+                }
+            } else if let error {
+                HelmLoadFailed(title: "Couldn't load the history", message: error) { await load() }
+                    .controlPlainRow()
+            } else {
+                ControlSkeletonRows()
             }
         }
         .helmScreen()
@@ -43,26 +43,27 @@ struct ClaudeHistoryView: View {
     }
 
     private func sessionLabel(_ s: ClaudeSessionRef) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(s.summary.isEmpty ? "(no summary)" : s.summary)
-                .font(.subheadline.weight(.medium))
+        VStack(alignment: .leading, spacing: HelmSpace.xs) {
+            Text(s.summary.isEmpty ? "No summary" : s.summary)
+                .font(HelmFont.body)
                 .foregroundStyle(s.summary.isEmpty ? HelmColor.muted : HelmColor.textPrimary)
                 .lineLimit(2)
-            HStack(spacing: 6) {
+            HStack(spacing: HelmSpace.xs) {
                 HelmTag(text: s.projectLabel, systemImage: "folder")
                 Spacer()
                 Text(relative(s.modified))
-                    .font(HelmFont.mono(.caption2))
+                    .font(HelmFont.caption)
+                    .monospacedDigit()
                     .foregroundStyle(HelmColor.muted)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, HelmSpace.xs)
     }
 
     private func load() async {
-        do { sessions = try await store.api.boxClaudeSessions(limit: 60); error = nil }
+        do { sessions = try await store.api.boxClaudeSessions(limit: 60); loaded = true; error = nil }
+        catch is CancellationError {}
         catch { self.error = APIClient.describe(error) }
-        loaded = true
     }
 
     private func relative(_ ts: Double) -> String {
@@ -79,33 +80,54 @@ struct ClaudeTranscriptView: View {
 
     @State private var turns: [ClaudeTurn] = []
     @State private var error: String?
-    @State private var loading = true
+    @State private var loaded = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: HelmSpace.md) {
-                if loading {
-                    ForEach(0..<4, id: \.self) { _ in turnSkeleton }
-                }
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(HelmColor.warning)
-                }
-                ForEach(turns) { t in
-                    turnCard(t)
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                content.padding(HelmSpace.lg)
             }
-            .padding()
+            .startsAtBottom()
+            .onChange(of: turns.last?.id) { old, last in
+                // The newest turn is last, so the first load opens there.
+                guard old == nil, let last else { return }
+                proxy.scrollTo(last, anchor: .bottom)
+            }
         }
         .helmScreen()
         .navigationTitle(ref.projectLabel)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            loading = true
-            do { turns = try await store.api.boxClaudeTranscript(project: ref.project, id: ref.id, tail: 80) }
-            catch { self.error = APIClient.describe(error) }
-            loading = false
+        .refreshable { await load() }
+        .task { if !loaded { await load() } }
+    }
+
+    private var content: some View {
+        LazyVStack(alignment: .leading, spacing: HelmSpace.md) {
+            if loaded {
+                if turns.isEmpty {
+                    HelmEmptyState(title: "Nothing to read", message: "This session has no messages yet.",
+                                   showMark: false, systemImage: "text.bubble")
+                        .frame(maxWidth: .infinity)
+                }
+                ForEach(turns) { t in turnCard(t) }
+                // Below the turns, where the screen opens.
+                if let error { HelmErrorCard(message: error, retry: { await load() }) }
+            } else if let error {
+                HelmLoadFailed(title: "Couldn't load the transcript", message: error) { await load() }
+            } else {
+                ForEach(0..<4, id: \.self) { _ in turnSkeleton }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            turns = try await store.api.boxClaudeTranscript(project: ref.project, id: ref.id, tail: 80)
+            loaded = true
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = APIClient.describe(error)
         }
     }
 
@@ -115,26 +137,24 @@ struct ClaudeTranscriptView: View {
             SkeletonBlock(height: 11)
             SkeletonBlock(width: 200, height: 11)
         }
-        .padding(HelmSpace.md)
+        .padding(HelmSpace.lg)
         .helmCard()
         .accessibilityHidden(true)
     }
 
     private func turnCard(_ t: ClaudeTurn) -> some View {
         let isUser = t.role == "user"
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(t.role.uppercased())
-                .font(.system(.caption2, design: .monospaced, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(isUser ? HelmColor.lime : HelmColor.muted)
+        return VStack(alignment: .leading, spacing: HelmSpace.xs) {
+            Text(isUser ? "You" : t.role.capitalized)
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.textSecondary)
             Text(t.text)
-                .font(.callout)
+                .font(HelmFont.body)
                 .foregroundStyle(HelmColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
-        .padding(HelmSpace.md)
-        .helmCard(fill: isUser ? HelmColor.raised : HelmColor.surface,
-                  stroke: isUser ? HelmColor.lime.opacity(0.18) : nil)
+        .padding(HelmSpace.lg)
+        .helmCard(fill: isUser ? HelmColor.raised : HelmColor.surface)
     }
 }

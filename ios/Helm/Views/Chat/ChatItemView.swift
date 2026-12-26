@@ -31,7 +31,7 @@ struct ChatItemView: View {
     private var copyButton: some View {
         Button {
             UIPasteboard.general.string = item.copyText
-            Haptics.tap()
+            HelmToast.success("Copied")
         } label: { Label("Copy", systemImage: "doc.on.doc") }
     }
 }
@@ -102,6 +102,17 @@ struct PendingBubble: View {
                         .foregroundStyle(HelmColor.textPrimary)
                         .frame(minWidth: 44, minHeight: 44)
                     Button("Discard", role: .destructive, action: onDiscard)
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .font(.system(.caption, weight: .medium))
+                .buttonStyle(.borderless)
+            } else if message.held {
+                HStack(spacing: HelmSpace.md) {
+                    Label("Pending", systemImage: "clock")
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .accessibilityLabel("Pending, sends when you are back online")
+                    Button("Cancel", role: .destructive, action: onDiscard)
                         .foregroundStyle(HelmColor.textSecondary)
                         .frame(minWidth: 44, minHeight: 44)
                 }
@@ -248,7 +259,7 @@ struct SystemGroupView: View {
         .contextMenu {
             Button {
                 UIPasteboard.general.string = texts.joined(separator: "\n")
-                Haptics.tap()
+                HelmToast.success("Copied")
             } label: { Label("Copy", systemImage: "doc.on.doc") }
         }
     }

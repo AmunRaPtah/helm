@@ -288,6 +288,24 @@ struct APIClient {
         return v["path"]?.string ?? dst
     }
 
+    /// Copies a file or a whole folder on the box; never overwrites (409).
+    func fsCopy(_ src: String, to dst: String) async throws -> String {
+        var req = try makeRequest("POST", "/box/fs/copy", query: [], auth: true)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 900 // big folders answer only when they are done
+        let data = try JSONEncoder().encode(JSONValue.object(["src": .string(src), "dst": .string(dst)]))
+        do {
+            let v = try await perform(req, body: data)
+            return v["path"]?.string ?? dst
+        } catch let e as APIError {
+            // An unknown route says "Not Found"; a missing file says "source not found".
+            if case .http(let code, let msg) = e, code == 405 || (code == 404 && msg == "Not Found") {
+                throw APIError.transport("Update helmd to copy files")
+            }
+            throw e
+        }
+    }
+
     func fsDelete(_ path: String) async throws {
         _ = try await request("POST", "/box/fs/delete", body: .object(["path": .string(path)]))
     }
@@ -503,6 +521,8 @@ struct APIClient {
             throw CancellationError()
         } catch let e as URLError where e.code == .cancelled {
             throw CancellationError()
+        } catch let e as URLError where Self.neverSent.contains(e.code) {
+            throw APIError.unreachable(Self.describe(e))
         } catch {
             throw APIError.transport(Self.describe(error))
         }
@@ -516,6 +536,13 @@ struct APIClient {
         if data.isEmpty { return .null }
         return JSONValue.parse(data) ?? .string(String(data: data, encoding: .utf8) ?? "")
     }
+
+    /// Failures that happen before any byte of the request leaves the phone. A
+    /// timeout or a lost connection is not one: the server may have acted on it.
+    private static let neverSent: Set<URLError.Code> = [
+        .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
+        .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+    ]
 
     static func describe(_ error: Error) -> String {
         if let e = error as? URLError {

@@ -12,116 +12,152 @@ struct ProcessesView: View {
     @State private var sort = "cpu"
     @State private var paused = false
     @State private var target: BoxProcess?
-    @State private var toast: String?
+    @State private var pending: HelmConfirm?
+
+    private static let sorts = [
+        HelmSegmented<String>.Option(value: "cpu", label: "CPU"),
+        HelmSegmented<String>.Option(value: "mem", label: "Memory"),
+        HelmSegmented<String>.Option(value: "time", label: "Age"),
+    ]
 
     var body: some View {
+        content
+            .helmScreen()
+            .navigationTitle("Processes")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Command or args")
+            .onSubmit(of: .search) { Task { await load() } }
+            .onChange(of: query) { _, q in if q.isEmpty { Task { await load() } } }
+            .onChange(of: sort) { _, _ in Task { await load() } }
+            .refreshable { await load() }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { pauseButton } }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    if !paused { await load() }
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                }
+            }
+            .sheet(item: $target) { p in
+                ProcessSheet(process: p) { sig in
+                    target = nil
+                    Task { await signal(p, sig) }
+                }
+            }
+            .helmConfirm($pending)
+    }
+
+    private var content: some View {
         List {
             Section {
-                Picker("Sort", selection: $sort) {
-                    Text("CPU").tag("cpu")
-                    Text("Memory").tag("mem")
-                    Text("Age").tag("time")
-                }
-                .pickerStyle(.segmented)
-                .helmRow()
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
-                }
-                if let toast {
-                    Label(toast, systemImage: "checkmark.circle")
-                        .font(.footnote).foregroundStyle(HelmColor.lime).helmRow()
+                HelmSegmented(options: Self.sorts, selection: $sort)
+                    .controlPlainRow()
+                    .accessibilityIdentifier("processes-sort")
+                if let error, loaded {
+                    HelmErrorCard(message: error, retry: { await load() })
+                        .padding(.top, HelmSpace.md)
+                        .controlPlainRow()
                 }
             }
+            if loaded { processSection } else { firstLoad }
+        }
+    }
 
-            Section {
-                if !loaded {
-                    ForEach(0..<8, id: \.self) { _ in SkeletonRow().helmRow() }
-                }
-                ForEach(procs) { p in
-                    Button { target = p } label: { row(p) }
-                        .buttonStyle(.pressable)
-                        .helmRow()
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { Task { await signal(p, "KILL") } } label: {
-                                Label("Kill", systemImage: "xmark.octagon")
-                            }
-                            Button { Task { await signal(p, "TERM") } } label: {
-                                Label("Term", systemImage: "stop.circle")
-                            }
-                            .tint(HelmColor.warning)
-                        }
-                }
-            } header: {
-                HelmSectionHeader(title: "Processes", trailing: paused ? "paused" : "live · \(procs.count)")
-            }
+    @ViewBuilder private var firstLoad: some View {
+        if let error {
+            HelmLoadFailed(title: "Couldn't load processes", message: error) { await load() }
+                .controlPlainRow()
+        } else {
+            ControlSkeletonRows(count: 8)
         }
-        .helmScreen()
-        .navigationTitle("Processes")
-        .searchable(text: $query, prompt: "Command or args")
-        .onSubmit(of: .search) { Task { await load() } }
-        .onChange(of: sort) { _, _ in Task { await load() } }
-        .refreshable { await load() }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { paused.toggle(); Haptics.tap() } label: {
-                    Image(systemName: paused ? "play.fill" : "pause.fill")
-                }
-                .accessibilityLabel(paused ? "Resume live updates" : "Pause live updates")
+    }
+
+    private var processSection: some View {
+        Section {
+            if procs.isEmpty {
+                HelmEmptyState(title: "No processes",
+                               message: query.isEmpty ? "Nothing came back." : "Nothing matches \u{201C}\(query)\u{201D}.",
+                               showMark: false, systemImage: "cpu")
+                    .frame(maxWidth: .infinity)
+                    .controlPlainRow()
             }
-        }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                if !paused { await load() }
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            ForEach(procs) { p in
+                Button { target = p } label: { row(p) }
+                    .buttonStyle(.pressable)
+                    .helmRow()
+                    .swipeActions(edge: .trailing) { swipeButtons(p) }
             }
+        } header: {
+            HelmSectionHeader(title: "Processes", trailing: paused ? "Paused" : "Live · \(procs.count)")
         }
-        .sheet(item: $target) { p in
-            ProcessSheet(process: p) { sig in
-                target = nil
-                Task { await signal(p, sig) }
-            }
+    }
+
+    @ViewBuilder private func swipeButtons(_ p: BoxProcess) -> some View {
+        Button { ask(p, "KILL") } label: { Label("Kill", systemImage: "xmark.octagon") }
+            .tint(HelmColor.danger)
+        Button { ask(p, "TERM") } label: { Label("Term", systemImage: "stop.circle") }
+            .tint(HelmColor.raised)
+    }
+
+    private var pauseButton: some View {
+        Button { paused.toggle(); Haptics.tap() } label: {
+            Image(systemName: paused ? "play.fill" : "pause.fill")
+                .foregroundStyle(HelmColor.textSecondary)
+                .frame(minWidth: 44, minHeight: 44)
         }
+        .accessibilityLabel(paused ? "Resume live updates" : "Pause live updates")
+        .accessibilityIdentifier("processes-pause")
     }
 
     private func row(_ p: BoxProcess) -> some View {
         HStack(alignment: .center, spacing: HelmSpace.md) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+                HStack(spacing: HelmSpace.xs) {
                     Text(p.comm)
-                        .font(HelmFont.mono(.subheadline, weight: .medium))
+                        .font(HelmFont.body)
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
-                    Text("\(p.pid)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
+                    Text(String(p.pid))
+                        .font(HelmFont.caption).monospacedDigit().foregroundStyle(HelmColor.muted)
                     if p.stat.hasPrefix("D") { HelmTag(text: "D-state", tint: HelmColor.danger) }
-                    if p.stat.hasPrefix("Z") { HelmTag(text: "zombie", tint: HelmColor.warning) }
+                    if p.stat.hasPrefix("Z") { HelmTag(text: "Zombie", tint: HelmColor.warning) }
                 }
                 Text(p.args)
-                    .font(HelmFont.mono(.caption2))
+                    .font(HelmFont.mono(.caption))
                     .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.0f%%", p.cpu))
-                    .font(HelmFont.mono(.caption, weight: .semibold))
-                    .foregroundStyle(p.cpu >= 90 ? HelmColor.warning : HelmColor.textPrimary)
-                Text(p.rssMB >= 1024 ? String(format: "%.1f GB", p.rssMB / 1024) : String(format: "%.0f MB", p.rssMB))
-                    .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.muted)
-            }
-            .frame(minWidth: 56, alignment: .trailing)
+            Spacer(minLength: HelmSpace.xs)
+            usage(p)
         }
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
+    }
+
+    private func usage(_ p: BoxProcess) -> some View {
+        VStack(alignment: .trailing, spacing: HelmSpace.xxs) {
+            Text(String(format: "%.0f%%", p.cpu))
+                .font(HelmFont.subhead)
+                .foregroundStyle(p.cpu >= 90 ? HelmColor.warning : HelmColor.textPrimary)
+            Text(p.rssMB >= 1024 ? String(format: "%.1f GB", p.rssMB / 1024) : String(format: "%.0f MB", p.rssMB))
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.muted)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func ask(_ p: BoxProcess, _ sig: String) {
+        pending = signalConfirm(p, sig) { await signal(p, sig) }
     }
 
     private func load() async {
         guard store.config.isConfigured else { return }
         do {
             let p = try await store.api.boxProcs(sort: sort, limit: 80, query: query)
-            withAnimation(HelmMotion.snappy) { procs = p }
+            withHelmAnimation(HelmMotion.snappy) { procs = p }
             loaded = true
             error = nil
         } catch is CancellationError {
@@ -135,39 +171,40 @@ struct ProcessesView: View {
         do {
             let v = try await store.api.boxSignal(pid: p.pid, signal: sig)
             if v["ok"]?.bool == true {
-                toast = "SIG\(sig) → \(p.comm) (\(p.pid))"
-                Haptics.success()
+                HelmToast.success("Sent SIG\(sig) to \(p.comm) (\(p.pid))")
             } else {
-                error = v["error"]?.string ?? "signal failed"
-                Haptics.warning()
+                HelmToast.error(v["error"]?.string ?? "Couldn't signal \(p.comm)")
             }
         } catch {
-            self.error = APIClient.describe(error)
+            HelmToast.error(APIClient.describe(error))
         }
         await load()
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
-        toast = nil
     }
+}
+
+private func signalConfirm(_ p: BoxProcess, _ sig: String,
+                           run: @escaping @MainActor () async -> Void) -> HelmConfirm {
+    let message: String?
+    switch sig {
+    case "KILL": message = "It stops immediately without cleanup. Unsaved work in it is lost."
+    case "TERM": message = "Asks it to shut down cleanly."
+    case "STOP": message = "It freezes until you send Continue."
+    default: message = nil
+    }
+    return HelmConfirm(title: "Send SIG\(sig) to \(p.comm) (\(p.pid))?", message: message,
+                       button: "Send SIG\(sig)", action: run)
 }
 
 private struct ProcessSheet: View {
     let process: BoxProcess
     let onSignal: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var confirm: String?
+    @State private var pending: HelmConfirm?
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    fact("PID", "\(process.pid)")
-                    fact("Parent", "\(process.ppid)")
-                    fact("User", process.user)
-                    fact("CPU", String(format: "%.1f%%", process.cpu))
-                    fact("Memory", String(format: "%.1f%% · %.0f MB", process.mem, process.rssMB))
-                    fact("Running", Fmt.duration(process.elapsed))
-                    fact("State", process.stat)
-                }
+                factsSection
                 Section {
                     Text(process.args)
                         .font(HelmFont.mono(.caption))
@@ -175,51 +212,59 @@ private struct ProcessSheet: View {
                         .textSelection(.enabled)
                         .helmRow()
                 } header: { HelmSectionHeader(title: "Command") }
-                Section {
-                    signalRow("Terminate", "TERM", "stop.circle", HelmColor.warning)
-                    signalRow("Kill", "KILL", "xmark.octagon", HelmColor.danger)
-                    signalRow("Hang up (reload)", "HUP", "arrow.triangle.2.circlepath", HelmColor.textPrimary)
-                    signalRow("Interrupt", "INT", "hand.raised", HelmColor.textPrimary)
-                    if process.stat.hasPrefix("T") {
-                        signalRow("Continue", "CONT", "play.fill", HelmColor.lime)
-                    } else {
-                        signalRow("Suspend", "STOP", "pause.fill", HelmColor.textPrimary)
-                    }
-                } header: { HelmSectionHeader(title: "Send signal") }
+                signalSection
             }
             .helmScreen()
             .navigationTitle(process.comm)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .confirmationDialog("Send SIG\(confirm ?? "") to \(process.comm) (\(process.pid))?",
-                                isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                                titleVisibility: .visible) {
-                Button("Send SIG\(confirm ?? "")", role: .destructive) {
-                    if let c = confirm { onSignal(c) }
-                }
-            }
+            .helmConfirm($pending)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
-    private func fact(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k).font(.footnote).foregroundStyle(HelmColor.muted)
-            Spacer()
-            Text(v).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textPrimary)
+    private var factsSection: some View {
+        Section {
+            ControlFactRow(label: "PID", value: "\(process.pid)")
+            ControlFactRow(label: "Parent", value: "\(process.ppid)")
+            ControlFactRow(label: "User", value: process.user)
+            ControlFactRow(label: "CPU", value: String(format: "%.1f%%", process.cpu))
+            ControlFactRow(label: "Memory", value: String(format: "%.1f%% · %.0f MB", process.mem, process.rssMB))
+            ControlFactRow(label: "Running", value: Fmt.duration(process.elapsed))
+            ControlFactRow(label: "State", value: process.stat)
         }
-        .helmRow()
     }
 
-    private func signalRow(_ title: String, _ sig: String, _ icon: String, _ tint: Color) -> some View {
-        Button { confirm = sig } label: {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(tint)
-                Spacer()
-                Text("SIG\(sig)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
+    private var signalSection: some View {
+        Section {
+            signalRow("Terminate", "TERM", "stop.circle")
+            signalRow("Kill", "KILL", "xmark.octagon", tint: HelmColor.danger)
+            signalRow("Hang up (reload)", "HUP", "arrow.triangle.2.circlepath")
+            signalRow("Interrupt", "INT", "hand.raised")
+            if process.stat.hasPrefix("T") {
+                signalRow("Continue", "CONT", "play.fill")
+            } else {
+                signalRow("Suspend", "STOP", "pause.fill")
             }
+        } header: { HelmSectionHeader(title: "Send signal") }
+    }
+
+    private func signalRow(_ title: String, _ sig: String, _ icon: String,
+                           tint: Color = HelmColor.textPrimary) -> some View {
+        Button {
+            pending = signalConfirm(process, sig) { onSignal(sig) }
+        } label: {
+            HStack {
+                Label(title, systemImage: icon).font(HelmFont.body).foregroundStyle(tint)
+                Spacer()
+                Text("SIG\(sig)").font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.muted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("signal-\(sig)")
         .helmRow()
     }
 }

@@ -14,7 +14,8 @@ struct PhoneFilesView: View {
     @State private var entries: [LocalEntry] = []
     @State private var previewURL: URL?
     @State private var exporting: URL?
-    @State private var deleting: LocalEntry?
+    @State private var confirm: HelmConfirm?
+    @State private var error: String?
     @State private var sending: LocalEntry?
     @State private var showTransfers = false
 
@@ -25,17 +26,21 @@ struct PhoneFilesView: View {
             if isRoot {
                 Section {
                     Link(destination: URL(string: "shareddocuments://" + PhoneFiles.root.path)!) {
-                        Label("Open in the Files app", systemImage: "folder.badge.gearshape")
-                            .foregroundStyle(HelmColor.lime)
+                        HelmNavRow(title: "Open in the Files app", systemImage: "folder.badge.gearshape")
                     }
                 } footer: {
                     Text("Downloads from the box land here. The Files app shows the same folder under On My iPhone \u{203A} Helm.")
+                        .font(HelmFont.caption)
                         .foregroundStyle(HelmColor.muted)
                 }
                 .helmRow()
             }
             Section {
-                if entries.isEmpty {
+                if let error {
+                    HelmErrorCard(message: error, retry: { load() })
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                } else if entries.isEmpty {
                     HelmEmptyState(title: "Nothing here yet",
                                    message: "Swipe right on a box file or folder to download it to this iPhone.",
                                    systemImage: "iphone")
@@ -49,7 +54,7 @@ struct PhoneFilesView: View {
             }
         }
         .helmScreen()
-        .tint(HelmColor.lime)
+        .tint(HelmColor.textPrimary)
         .navigationTitle(isRoot ? "On this iPhone" : url.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
@@ -63,21 +68,26 @@ struct PhoneFilesView: View {
             NavigationStack { SendToBoxView(entry: e, dir: $uploadDir) { dir in
                 transfers.upload([e.url], to: dir, api: store.api)
                 sending = nil
-                showTransfers = true
+                HelmToast.info("Uploading \(e.name)") { showTransfers = true }
             } }
         }
         .sheet(isPresented: $showTransfers) {
             NavigationStack { TransfersView() }.presentationDetents([.medium, .large])
         }
-        .confirmationDialog(deleting.map { "Delete \u{201C}\($0.name)\u{201D} from this iPhone?" } ?? "",
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let e = deleting { try? FileManager.default.removeItem(at: e.url); load() }
-                deleting = nil
+        .helmConfirm($confirm)
+    }
+
+    private func askDelete(_ e: LocalEntry) {
+        confirm = HelmConfirm(title: "Delete \u{201C}\(e.name)\u{201D} from this iPhone?",
+                              message: "Only the copy on the phone is removed, not anything on the box.",
+                              button: "Delete") {
+            do {
+                try FileManager.default.removeItem(at: e.url)
+                HelmToast.success("Deleted \(e.name)")
+            } catch {
+                HelmToast.error("\(e.name) couldn't be deleted. \(error.localizedDescription)")
             }
-        } message: {
-            Text("Only the copy on the phone is removed, not anything on the box.")
+            withHelmAnimation(HelmMotion.snappy) { load() }
         }
     }
 
@@ -90,7 +100,7 @@ struct PhoneFilesView: View {
                     Haptics.tap()
                     previewURL = e.url
                 } label: { label(e) }
-                    .foregroundStyle(HelmColor.textPrimary)
+                    .buttonStyle(.pressable)
             }
         }
         .contextMenu {
@@ -100,10 +110,10 @@ struct PhoneFilesView: View {
             ShareLink(item: e.url) { Label("Share", systemImage: "square.and.arrow.up") }
             Button { exporting = e.url } label: { Label("Save to Files\u{2026}", systemImage: "folder") }
             Button { sending = e } label: { Label("Upload to box\u{2026}", systemImage: "arrow.up.circle") }
-            Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { askDelete(e) } label: { Label("Delete", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
+            Button { askDelete(e) } label: { Label("Delete", systemImage: "trash") }
                 .tint(HelmColor.danger)
         }
         .swipeActions(edge: .leading) {
@@ -112,34 +122,21 @@ struct PhoneFilesView: View {
     }
 
     private func label(_ e: LocalEntry) -> some View {
-        HStack(spacing: HelmSpace.md) {
-            Image(systemName: e.isDir ? "folder.fill" : PickedFile.icon(for: e.name))
-                .font(.system(.body, weight: .regular))
-                .foregroundStyle(e.isDir ? HelmColor.textSecondary : HelmColor.textSecondary)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
-                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 0.5))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(e.name)
-                    .font(HelmFont.body)
-                    .foregroundStyle(HelmColor.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(e.isDir ? e.mtime.formatted(.relative(presentation: .named))
-                             : "\(ByteCountFormatter.string(fromByteCount: e.size, countStyle: .file)) \u{00B7} \(e.mtime.formatted(.relative(presentation: .named)))")
-                    .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.muted)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        FileRow(entry: FsEntry(name: e.name, path: e.url.path, isDir: e.isDir, size: e.size, mtime: e.mtime, isLink: false),
+                chevron: false)
     }
 
     private func load() {
         let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
-        let urls = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys,
-                                                                  options: [.skipsHiddenFiles])) ?? []
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys,
+                                                               options: [.skipsHiddenFiles])
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
         entries = urls.compactMap { u in
             if isRoot && u.lastPathComponent == PhoneFiles.systemInbox.lastPathComponent { return nil }
             let v = try? u.resourceValues(forKeys: Set(keys))
@@ -180,7 +177,7 @@ private struct SendToBoxView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 } icon: {
-                    Image(systemName: entry.isDir ? "folder" : "doc")
+                    Image(systemName: entry.isDir ? "folder" : PickedFile.icon(for: entry.name))
                         .foregroundStyle(HelmColor.textSecondary)
                 }
             } header: {
@@ -208,7 +205,7 @@ private struct SendToBoxView: View {
             .helmRow()
         }
         .helmScreen()
-        .tint(HelmColor.lime)
+        .tint(HelmColor.textPrimary)
         .navigationTitle("Upload to box")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -223,6 +220,7 @@ private struct SendToBoxView: View {
                 }
                 .bold()
                 .tint(HelmColor.lime)
+                .accessibilityIdentifier("phone-upload-send")
             }
         }
     }

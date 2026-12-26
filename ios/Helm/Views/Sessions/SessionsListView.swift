@@ -85,11 +85,6 @@ struct SessionsListView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { saveRename(s) }
         }
-        .alert("That didn\u{2019}t work", isPresented: Binding(
-            get: { store.actionError != nil }, set: { if !$0 { store.actionError = nil } }
-        ), presenting: store.actionError) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { Text($0) }
         // A chat created elsewhere (Mission > Project > New chat here) opens here.
         .onChange(of: HelmRouter.shared.chatRequest, initial: true) { _, id in
             guard let id else { return }

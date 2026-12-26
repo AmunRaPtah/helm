@@ -12,64 +12,42 @@ struct PCProcessesView: View {
     @State private var reloadPending = false
     @State private var offline = false
     @State private var error: String?
-    @State private var toast: String?
     @State private var query = ""
     @State private var sort = "cpu"
-    @State private var target: PCProcess?
+    @State private var pending: HelmConfirm?
     @State private var killing: Int?
+
+    private static let sorts = [
+        HelmSegmented<String>.Option(value: "cpu", label: "CPU"),
+        HelmSegmented<String>.Option(value: "mem", label: "Memory"),
+        HelmSegmented<String>.Option(value: "time", label: "Started"),
+    ]
 
     var body: some View {
         List {
             Section {
-                Picker("Sort", selection: $sort) {
-                    Text("CPU").tag("cpu")
-                    Text("Memory").tag("mem")
-                    Text("Started").tag("time")
-                }
-                .pickerStyle(.segmented)
-                .helmRow()
-                if offline {
-                    Label("The PC is offline. Processes come back when it does.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
-                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
-                } else if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
-                }
-                if let toast {
-                    Label(toast, systemImage: "checkmark.circle")
-                        .font(.footnote).foregroundStyle(HelmColor.lime).helmRow()
+                HelmSegmented(options: Self.sorts, selection: $sort)
+                    .controlPlainRow()
+                    .accessibilityIdentifier("pc-processes-sort")
+                if let error, loaded, !offline {
+                    HelmErrorCard(message: error, retry: { await load() })
+                        .padding(.top, HelmSpace.md)
+                        .controlPlainRow()
                 }
             }
-
-            Section {
-                if !loaded && !offline {
-                    ForEach(0..<8, id: \.self) { _ in SkeletonRow().helmRow() }
-                }
-                if loaded && procs.isEmpty && error == nil && !offline {
-                    HelmEmptyState(title: "No processes", message: query.isEmpty ? "Nothing came back." : "Nothing matches \u{201C}\(query)\u{201D}.",
-                                   systemImage: "cpu")
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                }
-                ForEach(procs) { p in
-                    Button { target = p } label: { row(p) }
-                        .buttonStyle(.pressable)
-                        .helmRow()
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { target = p } label: {
-                                Label("Kill", systemImage: "xmark.octagon")
-                            }
-                        }
-                }
-            } header: {
-                HStack(spacing: 6) {
-                    HelmSectionHeader(title: "Processes", trailing: loaded ? "\(procs.count) · every 20 s" : nil)
-                    if loading { ProgressView().controlSize(.mini) }
-                }
+            if offline {
+                HelmLoadFailed(title: "The PC is offline", message: "Processes come back when it does.") { await load() }
+                    .controlPlainRow()
+            } else if loaded {
+                processSection
+            } else if let error {
+                HelmLoadFailed(title: "Couldn't load processes", message: error) { await load() }
+                    .controlPlainRow()
+            } else {
+                ControlSkeletonRows(count: 8)
             }
         }
         .helmScreen()
-        .tint(HelmColor.lime)
         .navigationTitle("PC processes")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Filter by process name")
@@ -86,47 +64,76 @@ struct PCProcessesView: View {
                 await load()
             }
         }
-        .confirmationDialog(target.map { "Kill \($0.name) (\($0.pid))?" } ?? "",
-                            isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
-                            titleVisibility: .visible) {
-            Button("Kill process", role: .destructive) {
-                if let p = target { Task { await kill(p) } }
+        .helmConfirm($pending)
+    }
+
+    private var processSection: some View {
+        Section {
+            if procs.isEmpty {
+                HelmEmptyState(title: "No processes",
+                               message: query.isEmpty ? "Nothing came back." : "Nothing matches \u{201C}\(query)\u{201D}.",
+                               showMark: false, systemImage: "cpu")
+                    .frame(maxWidth: .infinity)
+                    .controlPlainRow()
             }
-        } message: {
-            Text("Stop-Process -Force on the PC. Unsaved work in it is lost.")
+            ForEach(procs) { p in
+                Button { askKill(p) } label: { row(p) }
+                    .buttonStyle(.pressable)
+                    .accessibilityHint("Asks before killing it")
+                    .helmRow()
+                    .swipeActions(edge: .trailing) {
+                        Button { askKill(p) } label: { Label("Kill", systemImage: "xmark.octagon") }
+                            .tint(HelmColor.danger)
+                    }
+            }
+        } header: {
+            HStack(spacing: HelmSpace.sm) {
+                HelmSectionHeader(title: "Processes", trailing: "\(procs.count) · every 20 s")
+                if loading { ProgressView().controlSize(.mini) }
+            }
         }
     }
 
     private func row(_ p: PCProcess) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.md) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: HelmSpace.md) {
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
                 Text(p.name)
-                    .font(.system(.subheadline, weight: .semibold))
+                    .font(HelmFont.body)
                     .foregroundStyle(HelmColor.textPrimary)
-                    .lineLimit(1)
-                Text(p.title.isEmpty ? "pid \(p.pid)" : "pid \(p.pid) · \(p.title)")
-                    .font(HelmFont.mono(.caption2))
+                Text(p.title.isEmpty ? "pid \(String(p.pid))" : "pid \(String(p.pid)) · \(p.title)")
+                    .font(HelmFont.caption)
                     .foregroundStyle(HelmColor.muted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
+            .lineLimit(1)
             Spacer(minLength: HelmSpace.sm)
             if killing == p.pid {
                 ProgressView().controlSize(.small)
             } else {
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(Fmt.duration(Int(p.cpuSeconds)) + " cpu")
-                        .font(HelmFont.mono(.caption, weight: .medium))
-                        .foregroundStyle(sort == "cpu" ? HelmColor.lime : HelmColor.textSecondary)
-                    Text(Fmt.bytes(p.rssMB * 1_000_000))
-                        .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(sort == "mem" ? HelmColor.lime : HelmColor.muted)
-                }
-                .monospacedDigit()
+                usage(p)
             }
         }
-        .padding(.vertical, 2)
+        .monospacedDigit()
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
+    }
+
+    private func usage(_ p: PCProcess) -> some View {
+        VStack(alignment: .trailing, spacing: HelmSpace.xxs) {
+            Text(Fmt.duration(Int(p.cpuSeconds)) + " cpu")
+                .font(HelmFont.subhead)
+                .foregroundStyle(sort == "cpu" ? HelmColor.textPrimary : HelmColor.muted)
+            Text(Fmt.bytes(p.rssMB * 1_000_000))
+                .font(HelmFont.caption)
+                .foregroundStyle(sort == "mem" ? HelmColor.textPrimary : HelmColor.muted)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func askKill(_ p: PCProcess) {
+        pending = HelmConfirm(title: "Kill \(p.name) (\(p.pid))?",
+                              message: "Stop-Process -Force on the PC. Unsaved work in it is lost.",
+                              button: "Kill process") { await kill(p) }
     }
 
     private func load() async {
@@ -141,7 +148,7 @@ struct PCProcessesView: View {
         do {
             let q = query.trimmingCharacters(in: .whitespaces)
             let list = try await store.api.pcProcs(sort: sort, limit: 80, query: q)
-            withAnimation(HelmMotion.gentle) { procs = list }
+            withHelmAnimation(HelmMotion.gentle) { procs = list }
             loaded = true
             offline = false
             error = nil
@@ -151,37 +158,28 @@ struct PCProcessesView: View {
                 offline = true
                 procs = []
             } else {
+                offline = false
                 self.error = APIClient.describe(error)
             }
-            loaded = true
         }
     }
 
     private func kill(_ p: PCProcess) async {
-        target = nil
         if p.pid <= 4 {
-            error = "System processes (pid \(p.pid)) can't be killed."
-            Haptics.warning()
+            HelmToast.error("System processes (pid \(p.pid)) can't be killed.")
             return
         }
         killing = p.pid
         defer { killing = nil }
         do {
             if let refused = try await store.api.pcKill(pid: p.pid) {
-                error = "\(p.name): \(refused)"
-                Haptics.warning()
+                HelmToast.error("\(p.name): \(refused)")
             } else {
-                Haptics.tap()
-                toast = "Killed \(p.name) (\(p.pid))"
-                withAnimation(HelmMotion.gentle) { procs.removeAll { $0.pid == p.pid } }
-                Task {
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    toast = nil
-                }
+                HelmToast.success("Killed \(p.name) (\(p.pid))")
+                withHelmAnimation(HelmMotion.gentle) { procs.removeAll { $0.pid == p.pid } }
             }
         } catch {
-            self.error = error.isPCOffline ? "The PC is offline." : APIClient.describe(error)
-            Haptics.warning()
+            HelmToast.error(error.isPCOffline ? "The PC is offline." : APIClient.describe(error))
         }
     }
 }

@@ -48,15 +48,24 @@ struct RootView: View {
                 guard scenePhase == .active else { return }
                 await mission.run(api: store.api)
             }
+            // The chat list polls faster, but only on its own tab. This one notices
+            // agents that finish while another tab is open.
+            .task(id: "chats\(scenePhase == .active)\(store.config.normalizedURLString)") {
+                while scenePhase == .active, !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(10))
+                    guard !Task.isCancelled else { return }
+                    await store.refresh()
+                }
+            }
+            .onChange(of: store.actionError) { _, error in
+                guard let error else { return }
+                HelmToast.error(error)
+                store.actionError = nil
+            }
             // Another screen asked for a tab (Mission -> Box, Mission -> a new chat).
             .onChange(of: router.tabRequest) { _, t in
                 guard let t else { return }
-                if t == HelmTab.pc || t == HelmTab.box {
-                    UserDefaults.standard.set(t == HelmTab.pc ? "pc" : "box", forKey: "helm.machine")
-                    tab = HelmTab.box
-                } else {
-                    tab = t
-                }
+                tab = t == HelmTab.pc ? HelmTab.box : t
                 router.tabRequest = nil
             }
             // Files shared into Helm from another app ("Open in Helm"): Drop or a box folder.

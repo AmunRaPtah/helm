@@ -9,24 +9,13 @@ struct MissionResearchView: View {
     var body: some View {
         List {
             Section {
-                Picker("Show", selection: $tab) {
-                    Text("Papers").tag(0)
-                    Text("Dossiers").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                HelmSegmented(options: [.init(value: 0, label: "Papers"), .init(value: 1, label: "Dossiers")],
+                              selection: $tab)
+                    .missionPlainRow()
             }
-            if let e = mission.error, mission.data == nil {
-                MissionErrorBanner(message: e).listRowBackground(Color.clear)
-            }
-            if mission.data == nil && mission.error == nil {
-                MissionLoadingRows()
-            }
-            if tab == 0 {
-                PaperSections(papers: mission.data?.papers ?? [], stages: mission.data?.stages ?? [])
-            } else {
-                DossierSections(dossiers: mission.data?.dossiers ?? [])
+            MissionLoadState(mission: mission)
+            if let d = mission.data {
+                if tab == 0 { papers(d) } else { dossiers(d) }
             }
         }
         .helmScreen()
@@ -34,6 +23,24 @@ struct MissionResearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
+    }
+
+    @ViewBuilder private func papers(_ d: MissionData) -> some View {
+        if d.papers.isEmpty {
+            MissionEmptyRow(title: "No papers", message: "Manuscripts found on the box show up here.",
+                            systemImage: "doc.text")
+        } else {
+            PaperSections(papers: d.papers, stages: d.stages)
+        }
+    }
+
+    @ViewBuilder private func dossiers(_ d: MissionData) -> some View {
+        if d.dossiers.isEmpty {
+            MissionEmptyRow(title: "No dossiers", message: "Application folders found on the box show up here.",
+                            systemImage: "folder")
+        } else {
+            DossierSections(dossiers: d.dossiers)
+        }
     }
 }
 
@@ -70,19 +77,21 @@ private struct PaperRow: View {
         NavigationLink(value: MissionRoute.folder(paper.path)) {
             VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 Text(paper.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(HelmFont.body)
                     .foregroundStyle(HelmColor.textPrimary)
                     .lineLimit(2)
-                HStack(spacing: 6) {
-                    if !paper.project.isEmpty { Text(paper.project).lineLimit(1) }
+                HStack(spacing: HelmSpace.sm) {
+                    if !paper.project.isEmpty { Text(paper.project) }
                     Text("\(paper.files) files")
                     Text(MissionStyle.ago(paper.last))
-                    if paper.inferred { HelmTag(text: "stage inferred", tint: HelmColor.muted) }
                 }
-                .font(HelmFont.mono(.caption2))
+                .font(HelmFont.caption)
+                .monospacedDigit()
                 .foregroundStyle(HelmColor.muted)
+                .lineLimit(1)
+                if paper.inferred { HelmTag(text: "Stage inferred") }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, HelmSpace.xs)
         }
         .contextMenu { MissionFolderActions(nav: nav, path: paper.path) }
     }
@@ -97,7 +106,7 @@ private struct DossierSections: View {
             Section {
                 ForEach(rows) { d in DossierRow(dossier: d).helmRow() }
             } header: {
-                HelmSectionHeader(title: cat.replacingOccurrences(of: "-", with: " "), trailing: "\(rows.count)")
+                HelmSectionHeader(title: MissionStyle.sentence(cat), trailing: "\(rows.count)")
             }
         }
     }
@@ -113,18 +122,9 @@ private struct DossierRow: View {
 
     var body: some View {
         NavigationLink(value: MissionRoute.folder(dossier.path)) {
-            HStack(spacing: HelmSpace.md) {
-                MissionIconBadge(systemImage: "folder")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(dossier.name)
-                        .font(HelmFont.mono(.subheadline, weight: .medium))
-                        .foregroundStyle(HelmColor.textPrimary)
-                        .lineLimit(1)
-                    Text("\(dossier.files) files \u{00B7} \(MissionStyle.ago(dossier.last))")
-                        .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.muted)
-                }
-            }
+            HelmNavRow(title: dossier.name,
+                       subtitle: "\(dossier.files) files \u{00B7} \(MissionStyle.ago(dossier.last))",
+                       systemImage: "folder", chevron: false)
         }
         .contextMenu { MissionFolderActions(nav: nav, path: dossier.path) }
     }
@@ -133,24 +133,20 @@ private struct DossierRow: View {
 // MARK: - Tasks
 
 /// Every to-do from the task list (the Needs-you queue folds the low ones into one row).
+/// Tasks carry no status, only a due date and a priority, so those make the groups.
 struct MissionTasksView: View {
     @Environment(AppStore.self) private var store
-    @Environment(MissionNav.self) private var nav
     @State private var mission = MissionStore.shared
 
     var body: some View {
         List {
-            if mission.data == nil && mission.error == nil {
-                MissionLoadingRows()
-            }
-            ForEach(MissionPriority.allCases) { p in
-                let rows = (mission.data?.tasks ?? []).filter { $0.priority == p }
-                if !rows.isEmpty {
-                    Section {
-                        ForEach(rows) { t in TaskRow(task: t).helmRow() }
-                    } header: {
-                        HelmSectionHeader(title: p.title, trailing: "\(rows.count)")
-                    }
+            MissionLoadState(mission: mission)
+            if let tasks = mission.data?.tasks {
+                if tasks.isEmpty {
+                    MissionEmptyRow(title: "No tasks", message: "To-dos from the box show up here.",
+                                    systemImage: "checklist")
+                } else {
+                    ForEach(MissionTaskGroup.build(tasks)) { g in TaskGroupSection(group: g) }
                 }
             }
         }
@@ -159,6 +155,52 @@ struct MissionTasksView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
+    }
+}
+
+/// Dated tasks by how soon they are due, then undated ones by priority.
+private struct MissionTaskGroup: Identifiable {
+    let title: String
+    let tasks: [MissionTask]
+    var id: String { title }
+
+    static func build(_ tasks: [MissionTask]) -> [MissionTaskGroup] {
+        var overdue: [MissionTask] = [], soon: [MissionTask] = [], later: [MissionTask] = []
+        var undated: [MissionTask] = []
+        for t in tasks {
+            guard let days = t.daysLeft else { undated.append(t); continue }
+            if days < 0 { overdue.append(t) } else if days <= 7 { soon.append(t) } else { later.append(t) }
+        }
+        var groups = [
+            MissionTaskGroup(title: "Overdue", tasks: byDate(overdue)),
+            MissionTaskGroup(title: "Due within a week", tasks: byDate(soon)),
+            MissionTaskGroup(title: "Due later", tasks: byDate(later)),
+        ]
+        for p in MissionPriority.allCases {
+            groups.append(MissionTaskGroup(title: "No date \u{00B7} \(p.rawValue) priority",
+                                           tasks: undated.filter { $0.priority == p }))
+        }
+        return groups.filter { !$0.tasks.isEmpty }
+    }
+
+    private static func byDate(_ tasks: [MissionTask]) -> [MissionTask] {
+        tasks.sorted { ($0.daysLeft ?? 0) < ($1.daysLeft ?? 0) }
+    }
+}
+
+private extension MissionTask {
+    var daysLeft: Int? { due.flatMap(MissionDate.daysFromToday) }
+}
+
+private struct TaskGroupSection: View {
+    let group: MissionTaskGroup
+
+    var body: some View {
+        Section {
+            ForEach(group.tasks) { t in TaskRow(task: t).helmRow() }
+        } header: {
+            HelmSectionHeader(title: group.title, trailing: "\(group.tasks.count)")
+        }
     }
 }
 
@@ -171,23 +213,31 @@ private struct TaskRow: View {
             Haptics.tap()
             nav.taskBody = task.asAttention
         } label: {
-            HStack(spacing: HelmSpace.md) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(HelmColor.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                    if let due = task.due {
-                        Text("due \(MissionDate.label(due))")
-                            .font(HelmFont.mono(.caption2))
-                            .foregroundStyle(MissionStyle.dueTint(MissionDate.daysFromToday(due)))
-                    }
-                }
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+                Text(task.title)
+                    .font(HelmFont.body)
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                if let due = task.due { dueLine(due) }
             }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(.pressable)
+        .accessibilityIdentifier("task-\(task.id)")
+    }
+
+    /// Dated groups mix priorities, so the row says which one it is.
+    private func dueLine(_ due: String) -> some View {
+        HStack(spacing: HelmSpace.sm) {
+            Text("Due \(MissionDate.label(due))")
+                .foregroundStyle(MissionStyle.dueTint(MissionDate.daysFromToday(due)))
+            Text("\(MissionStyle.sentence(task.priority.rawValue)) priority")
+                .foregroundStyle(HelmColor.muted)
+        }
+        .font(HelmFont.caption)
+        .monospacedDigit()
+        .lineLimit(1)
     }
 }

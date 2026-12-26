@@ -15,7 +15,7 @@ enum DebugLaunch {
     }
 
     @MainActor static func route() {
-        if let t = env["HELM_TAB"].flatMap(Int.init) { HelmRouter.shared.show(tab: t) }
+        if let t = env["HELM_TAB"].flatMap(Int.init) { HelmRouter.shared.tabRequest = t }
         if let id = env["HELM_CHAT"] { HelmRouter.shared.openChat(id) }
     }
 }

@@ -22,10 +22,17 @@ final class HelmRouter {
     var tabRequest: Int?
     /// A chat the Chats tab should push.
     var chatRequest: String?
+    /// A machine the Box tab should open.
+    var machineRequest: MachineRoute?
 
     private init() {}
 
-    func show(tab: Int) { tabRequest = tab }
+    /// The Box tab opens on the machine itself, not on the list of machines.
+    func show(tab: Int) {
+        if tab == HelmTab.box { machineRequest = .box }
+        if tab == HelmTab.pc { machineRequest = .pc }
+        tabRequest = tab
+    }
 
     /// Opens a chat the way the Chats list does after creating one.
     func openChat(_ id: String) {

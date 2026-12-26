@@ -11,6 +11,13 @@ final class AppStore {
     private(set) var lastSync: Date?
     private(set) var isRefreshing = false
 
+    /// The chat on screen, which needs no notice when its agent finishes.
+    @ObservationIgnored var visibleChat: String?
+    /// Messages written offline, by chat id. Kept on disk until they are sent.
+    @ObservationIgnored private(set) var outbox: [String: [PendingMessage]] = [:]
+    /// Chats the user stopped, so their end is not announced.
+    @ObservationIgnored private var stopped: Set<String> = []
+
     /// Why the last pin, archive, delete or duplicate did not go through.
     var actionError: String?
 
@@ -26,6 +33,7 @@ final class AppStore {
         config = ServerConfig.load()
         sessions = DiskCache.loadSessions()
         harnesses = DiskCache.loadHarnesses()
+        outbox = DiskCache.loadOutbox()
     }
 
     var api: APIClient { APIClient(config: config) }
@@ -40,6 +48,8 @@ final class AppStore {
             chats.removeAll()
             sessions = []
             gone = []
+            stopped = []
+            outbox = [:]
             DiskCache.clearAll()
             MissionStore.shared.reset()
         }
@@ -56,18 +66,46 @@ final class AppStore {
             let list = try await api.sessions()
             // Observation fires on every assignment, equal or not.
             if listError != nil { listError = nil }
+            let known = lastSync != nil
             lastSync = Date()
             guard edits == before, editsInFlight == 0 else { return }
             // Polled every few seconds: only touch observers and disk on change.
             if list != sessions {
+                if known { announceFinished(list) }
                 sessions = list
                 DiskCache.saveSessions(list)
             }
-            for s in list { chats[s.id]?.mergeSession(s) }
+            for s in list {
+                chats[s.id]?.mergeSession(s)
+                if outbox[s.id] != nil { Task { await chat(for: s).sendHeld(reachable: true) } }
+            }
         } catch is CancellationError {
         } catch {
             listError = APIClient.describe(error)
         }
+    }
+
+    /// A short notice for agents that finished while another screen was open.
+    private func announceFinished(_ list: [Session]) {
+        let wasRunning = Set(sessions.filter { $0.state == .running }.map(\.id))
+        let ended = list.filter { wasRunning.contains($0.id) && ($0.state == .idle || $0.state == .exited) }
+        let news = ended.filter { $0.id != visibleChat && !stopped.contains($0.id) }
+        stopped.subtract(ended.map(\.id))
+        guard let first = news.first else { return }
+        if news.count == 1 {
+            let title = first.displayTitle
+            let short = title.count > 40 ? String(title.prefix(39)) + "\u{2026}" : title
+            HelmToast.info("\(short) finished") { HelmRouter.shared.openChat(first.id) }
+        } else {
+            HelmToast.info("\(news.count) chats finished") { HelmRouter.shared.tabRequest = HelmTab.chats }
+        }
+    }
+
+    func expectStop(_ id: String) { stopped.insert(id) }
+
+    func setOutbox(_ messages: [PendingMessage], for id: String) {
+        outbox[id] = messages.isEmpty ? nil : messages
+        DiskCache.saveOutbox(outbox)
     }
 
     func refreshHarnesses() async {
@@ -116,6 +154,7 @@ final class AppStore {
             chats[id]?.stop()
             chats[id] = nil
             DiskCache.deleteEvents(id)
+            if outbox[id] != nil { setOutbox([], for: id) }
             DiskCache.saveSessions(sessions)
         } catch {
             gone.remove(id)
@@ -140,6 +179,7 @@ final class AppStore {
 
     /// Stops the current turn; the chat stays.
     func interrupt(_ id: String) async {
+        expectStop(id)
         do {
             try await api.interrupt(id)
             await refresh()

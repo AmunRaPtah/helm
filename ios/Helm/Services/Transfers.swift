@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 /// One upload or download, file or whole folder. Folders move file by file so the
@@ -26,7 +27,15 @@ final class Transfer: Identifiable {
     var localURL: URL?
     /// The other end is the Windows PC rather than the box.
     var pc = false
+    /// The folder an upload goes into, known from the start.
+    var dir: String?
+    /// Bytes per second, smoothed. Nil until there is something to measure.
+    private(set) var speed: Double?
+    /// Set shortly after a clean finish: lists that show live work let the row go.
+    private(set) var settled = false
     var task: Task<Void, Never>?
+    @ObservationIgnored private var markAt: Date?
+    @ObservationIgnored private var markBytes: Int64 = 0
 
     init(kind: Kind, name: String, isFolder: Bool) {
         self.kind = kind
@@ -35,6 +44,31 @@ final class Transfer: Identifiable {
     }
 
     var isRunning: Bool { state == .running }
+
+    /// Moves the byte count and works out the speed about twice a second.
+    func advance(to bytes: Int64) {
+        doneBytes = bytes
+        let now = Date.now
+        guard let from = markAt else {
+            markAt = now
+            markBytes = bytes
+            return
+        }
+        let seconds = now.timeIntervalSince(from)
+        guard seconds >= 0.5 else { return }
+        let rate = Double(max(0, bytes - markBytes)) / seconds
+        speed = speed.map { $0 * 0.6 + rate * 0.4 } ?? rate
+        markAt = now
+        markBytes = bytes
+    }
+
+    /// Leaves the finished mark on screen for a moment, then lets the row collapse.
+    func settle(after seconds: Double = 1.6) {
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            withHelmAnimation(HelmMotion.snappy) { settled = true }
+        }
+    }
     var fraction: Double? {
         guard totalBytes > 0 else { return nil }
         return min(1, Double(doneBytes) / Double(totalBytes))
@@ -56,6 +90,7 @@ final class Transfers {
         for url in urls {
             let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? url.hasDirectoryPath
             let t = Transfer(kind: .upload, name: url.lastPathComponent, isFolder: isDir)
+            t.dir = dir
             items.insert(t, at: 0)
             t.task = Task { await runUpload(t, url: url, dir: dir, api: api, ownedTemp: ownedTemp) }
         }
@@ -68,6 +103,7 @@ final class Transfers {
             let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? url.hasDirectoryPath
             let t = Transfer(kind: .upload, name: url.lastPathComponent, isFolder: isDir)
             t.pc = true
+            t.dir = dir ?? PCPath.defaultUploadDir
             items.insert(t, at: 0)
             t.task = Task { await runUpload(t, url: url, dir: dir ?? "", api: api, ownedTemp: ownedTemp) }
         }
@@ -97,6 +133,8 @@ final class Transfers {
     func cancel(_ t: Transfer) { t.task?.cancel() }
 
     func clearFinished() { items.removeAll { !$0.isRunning } }
+
+    func remove(_ t: Transfer) { items.removeAll { $0.id == t.id } }
 
     // MARK: Upload
 
@@ -158,7 +196,7 @@ final class Transfers {
         try await Task.detached { try LocalTree.materialize(file) }.value
         let progress: @Sendable (Int64) -> Void = { sent in
             Task { @MainActor in
-                if t.doneFiles == index { t.doneBytes = base + (size > 0 ? min(sent, size) : sent) }
+                if t.doneFiles == index, t.isRunning { t.advance(to: base + (size > 0 ? min(sent, size) : sent)) }
             }
         }
         let path: String
@@ -170,7 +208,7 @@ final class Transfers {
                                           progress: progress)
         }
         t.doneFiles += 1
-        t.doneBytes = base + size
+        t.advance(to: base + size)
         return path
     }
 
@@ -206,7 +244,7 @@ final class Transfers {
                         t.failures.append("\(f.rel): \(APIClient.describe(e))")
                     }
                     t.doneFiles += 1
-                    t.doneBytes += f.size
+                    t.advance(to: t.doneBytes + f.size)
                 }
             } else {
                 t.current = t.name
@@ -251,10 +289,16 @@ final class Transfers {
         t.current = ""
         if t.failures.isEmpty {
             t.state = .done
-            Haptics.success()
+            // Uploads show their check on the row; a download lands out of sight, so say where.
+            if t.kind == .download, activeCount == 0 {
+                HelmToast.success("\(t.name) saved in Files \u{203A} Helm")
+            } else {
+                Haptics.success()
+            }
+            t.settle()
         } else {
             t.state = .failed("\(t.failures.count) of \(t.totalFiles) files failed")
-            Haptics.warning()
+            HelmToast.error("\(t.name): \(t.failures.count) of \(t.totalFiles) files failed")
         }
     }
 
@@ -263,8 +307,9 @@ final class Transfers {
         if error is CancellationError || Task.isCancelled {
             t.state = .cancelled
         } else {
-            t.state = .failed(APIClient.describe(error))
-            Haptics.warning()
+            let message = FileErrors.text(error)
+            t.state = .failed(message)
+            HelmToast.error("\(t.name): \(message)")
         }
     }
 }

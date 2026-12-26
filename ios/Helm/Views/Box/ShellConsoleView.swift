@@ -65,7 +65,7 @@ struct ShellConsoleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-                .fill(HelmColor.bg)
+                .fill(HelmColor.well)
         )
         .overlay(
             RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
@@ -81,48 +81,54 @@ struct ShellConsoleView: View {
     }
 
     private func exitRow(_ code: Int) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: HelmSpace.xs) {
             Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .foregroundStyle(code == 0 ? HelmColor.success : HelmColor.danger)
-            Text("exit \(code)")
-                .font(HelmFont.mono(.caption, weight: .medium))
+            Text(code == 0 ? "Finished, exit 0" : "Failed, exit \(code)")
+                .font(HelmFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(code == 0 ? HelmColor.textSecondary : HelmColor.danger)
             Spacer()
         }
         .padding(.horizontal, HelmSpace.lg)
-        .padding(.vertical, 6)
+        .padding(.vertical, HelmSpace.sm)
+        .accessibilityElement(children: .combine)
     }
 
     private var inputBar: some View {
         VStack(spacing: HelmSpace.sm) {
-            HStack(spacing: 6) {
+            HStack(spacing: HelmSpace.xs) {
                 Image(systemName: "folder")
-                    .font(.caption2)
+                    .font(HelmFont.caption)
                     .foregroundStyle(HelmColor.muted)
-                TextField("cwd", text: $cwd)
+                    .accessibilityHidden(true)
+                TextField("Folder", text: $cwd)
                     .font(HelmFont.mono(.caption))
                     .foregroundStyle(HelmColor.textSecondary)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Working folder")
             }
             .padding(.horizontal, HelmSpace.md)
-            .padding(.vertical, HelmSpace.sm)
             .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
             HStack(alignment: .bottom, spacing: HelmSpace.sm) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: HelmSpace.xs) {
                     Text(pc ? "PS>" : "$")
                         .font(HelmFont.mono(.body, weight: .bold))
-                        .foregroundStyle(HelmColor.lime)
-                    TextField("command…", text: $cmd, axis: .vertical)
+                        .foregroundStyle(HelmColor.muted)
+                        .accessibilityHidden(true)
+                    TextField("Command", text: $cmd, axis: .vertical)
                         .font(HelmFont.mono(.body))
                         .foregroundStyle(HelmColor.textPrimary)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .lineLimit(1...4)
+                        .accessibilityIdentifier("shell-command")
                 }
                 .padding(.horizontal, HelmSpace.md)
-                .padding(.vertical, 10)
+                .padding(.vertical, HelmSpace.sm)
+                .frame(minHeight: 44)
                 .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
                 Button { run() } label: {
                     Group {
@@ -136,6 +142,8 @@ struct ShellConsoleView: View {
                 }
                 .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
                 .disabled(cmd.isEmpty || running)
+                .accessibilityLabel(running ? "Running" : "Run command")
+                .accessibilityIdentifier("shell-run")
             }
         }
         .padding(HelmSpace.sm)

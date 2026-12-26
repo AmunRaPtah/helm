@@ -9,72 +9,23 @@ struct NetworkView: View {
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
-            }
             if let net {
-                Section {
-                    if net.peers.isEmpty {
-                        Text("No WireGuard peers").font(.footnote).foregroundStyle(HelmColor.muted).helmRow()
-                    }
-                    ForEach(net.peers) { p in
-                        HStack(spacing: HelmSpace.md) {
-                            PulseDot(color: p.online ? HelmColor.lime : HelmColor.muted, size: 7, isActive: p.online)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(p.allowed.components(separatedBy: ",").first ?? p.allowed)
-                                    .font(HelmFont.mono(.subheadline, weight: .medium)).foregroundStyle(HelmColor.textPrimary)
-                                Text("\(p.iface) · \(p.key)… · \(p.endpoint.isEmpty ? "no endpoint" : p.endpoint)")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted).lineLimit(1)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(p.handshakeAgo.map { "\(Fmt.duration($0)) ago" } ?? "never")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(p.online ? HelmColor.lime : HelmColor.muted)
-                                Text("↓\(Fmt.bytes(p.rx)) ↑\(Fmt.bytes(p.tx))")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
-                            }
-                        }
-                        .helmRow()
-                    }
-                } header: {
-                    HelmSectionHeader(title: "WireGuard", trailing: "\(net.peers.filter(\.online).count)/\(net.peers.count) online")
+                if let error {
+                    HelmErrorCard(message: error, retry: { await load() }).controlPlainRow()
                 }
-
-                Section {
-                    ForEach(net.interfaces) { i in
-                        HStack {
-                            Text(i.name).font(HelmFont.mono(.subheadline)).foregroundStyle(HelmColor.textPrimary)
-                            Spacer()
-                            Text(i.addr).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary).textSelection(.enabled)
-                        }
-                        .helmRow()
-                    }
-                } header: { HelmSectionHeader(title: "Interfaces") }
-
-                Section {
-                    Toggle("Public only (0.0.0.0 / ::)", isOn: $publicOnly)
-                        .font(.footnote).tint(HelmColor.lime).helmRow()
-                    ForEach(net.ports.filter { !publicOnly || $0.isPublic }) { p in
-                        HStack(spacing: HelmSpace.md) {
-                            Text(":\(p.port)")
-                                .font(HelmFont.mono(.subheadline, weight: .semibold))
-                                .foregroundStyle(p.isPublic ? HelmColor.warning : HelmColor.textPrimary)
-                                .frame(width: 64, alignment: .leading)
-                            Text(p.proc.isEmpty ? "?" : p.proc).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary)
-                            Spacer()
-                            Text(p.addr).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
-                        }
-                        .helmRow()
-                    }
-                } header: {
-                    HelmSectionHeader(title: "Listening", trailing: "\(net.ports.filter(\.isPublic).count) public")
-                }
+                peerSection(net)
+                interfaceSection(net)
+                portSection(net)
+            } else if let error {
+                HelmLoadFailed(title: "Couldn't load the network", message: error) { await load() }
+                    .controlPlainRow()
             } else {
-                ForEach(0..<6, id: \.self) { _ in SkeletonRow().helmRow() }
+                ControlSkeletonRows()
             }
         }
         .helmScreen()
         .navigationTitle("Network")
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task {
             while !Task.isCancelled {
@@ -82,6 +33,79 @@ struct NetworkView: View {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
+    }
+
+    private func peerSection(_ net: BoxNetwork) -> some View {
+        Section {
+            if net.peers.isEmpty { emptyLine("No WireGuard peers") }
+            ForEach(net.peers) { p in peerRow(p).helmRow() }
+        } header: {
+            HelmSectionHeader(title: "WireGuard", trailing: "\(net.peers.filter(\.online).count)/\(net.peers.count) online")
+        }
+    }
+
+    private func peerRow(_ p: WGPeer) -> some View {
+        HStack(spacing: HelmSpace.md) {
+            PulseDot(color: p.online ? HelmColor.lime : HelmColor.muted, size: 7, isActive: p.online)
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+                Text(p.allowed.components(separatedBy: ",").first ?? p.allowed)
+                    .font(HelmFont.body).foregroundStyle(HelmColor.textPrimary).lineLimit(1)
+                Text("\(p.iface) · \(p.key)… · \(p.endpoint.isEmpty ? "no endpoint" : p.endpoint)")
+                    .font(HelmFont.caption).foregroundStyle(HelmColor.muted).lineLimit(1)
+            }
+            Spacer(minLength: HelmSpace.xs)
+            VStack(alignment: .trailing, spacing: HelmSpace.xxs) {
+                Text(p.handshakeAgo.map { "\(Fmt.duration($0)) ago" } ?? "never")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(p.online ? HelmColor.textSecondary : HelmColor.muted)
+                Text("↓\(Fmt.bytes(p.rx)) ↑\(Fmt.bytes(p.tx))")
+                    .font(HelmFont.caption).foregroundStyle(HelmColor.muted)
+            }
+            .lineLimit(1)
+        }
+        .monospacedDigit()
+        .frame(minHeight: 44)
+    }
+
+    private func interfaceSection(_ net: BoxNetwork) -> some View {
+        Section {
+            if net.interfaces.isEmpty { emptyLine("No interfaces") }
+            ForEach(net.interfaces) { i in ControlFactRow(label: i.name, value: i.addr) }
+        } header: { HelmSectionHeader(title: "Interfaces", trailing: "\(net.interfaces.count)") }
+    }
+
+    private func portSection(_ net: BoxNetwork) -> some View {
+        let ports = net.ports.filter { !publicOnly || $0.isPublic }
+        return Section {
+            Toggle("Public only (0.0.0.0 / ::)", isOn: $publicOnly)
+                .font(HelmFont.subhead).tint(HelmColor.lime)
+                .accessibilityIdentifier("network-public-only")
+                .helmRow()
+            if ports.isEmpty { emptyLine(publicOnly ? "Nothing listens publicly" : "Nothing is listening") }
+            ForEach(ports) { p in portRow(p).helmRow() }
+        } header: {
+            HelmSectionHeader(title: "Listening", trailing: "\(net.ports.filter(\.isPublic).count) public")
+        }
+    }
+
+    private func portRow(_ p: ListeningPort) -> some View {
+        HStack(spacing: HelmSpace.md) {
+            Text(":\(String(p.port))")
+                .font(HelmFont.headline)
+                .foregroundStyle(p.isPublic ? HelmColor.warning : HelmColor.textPrimary)
+                .frame(minWidth: 64, alignment: .leading)
+            Text(p.proc.isEmpty ? "unknown" : p.proc)
+                .font(HelmFont.subhead).foregroundStyle(HelmColor.textSecondary)
+            Spacer(minLength: HelmSpace.xs)
+            Text(p.addr).font(HelmFont.caption).foregroundStyle(HelmColor.muted)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func emptyLine(_ text: String) -> some View {
+        Text(text).font(HelmFont.subhead).foregroundStyle(HelmColor.muted).helmRow()
     }
 
     private func load() async {
@@ -107,42 +131,68 @@ struct CronView: View {
 
     var body: some View {
         List {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
-            }
-            Section {
-                Toggle("Show disabled", isOn: $showDisabled).font(.footnote).tint(HelmColor.lime).helmRow()
-            }
-            Section {
-                if jobs == nil { ForEach(0..<6, id: \.self) { _ in SkeletonRow().helmRow() } }
-                ForEach(shown) { j in
-                    VStack(alignment: .leading, spacing: HelmSpace.xs) {
-                        HStack(spacing: 6) {
-                            Text(j.schedule).font(HelmFont.mono(.caption, weight: .semibold))
-                                .foregroundStyle(j.enabled ? HelmColor.lime : HelmColor.muted)
-                            Text(describeSchedule(j.schedule)).font(.caption2).foregroundStyle(HelmColor.muted)
-                            Spacer()
-                            if !j.enabled { HelmTag(text: "off", tint: HelmColor.muted) }
-                        }
-                        Text(j.command)
-                            .font(HelmFont.mono(.caption2))
-                            .foregroundStyle(j.enabled ? HelmColor.textPrimary : HelmColor.muted)
-                            .lineLimit(3)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.vertical, 2)
-                    .helmRow()
+            if jobs != nil {
+                if let error {
+                    HelmErrorCard(message: error, retry: { await load() }).controlPlainRow()
                 }
-            } header: {
-                let on = (jobs ?? []).filter(\.enabled).count
-                HelmSectionHeader(title: "crontab -l", trailing: "\(on) active · \((jobs ?? []).count - on) off")
+                Section {
+                    Toggle("Show disabled", isOn: $showDisabled)
+                        .font(HelmFont.subhead).tint(HelmColor.lime)
+                        .accessibilityIdentifier("cron-show-disabled")
+                        .helmRow()
+                }
+                jobSection
+            } else if let error {
+                HelmLoadFailed(title: "Couldn't load cron jobs", message: error) { await load() }
+                    .controlPlainRow()
+            } else {
+                ControlSkeletonRows()
             }
         }
         .helmScreen()
         .navigationTitle("Cron")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Command")
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private var jobSection: some View {
+        let total = (jobs ?? []).count
+        let on = (jobs ?? []).filter(\.enabled).count
+        return Section {
+            if shown.isEmpty {
+                HelmEmptyState(title: "No cron jobs",
+                               message: !query.isEmpty ? "Nothing matches \u{201C}\(query)\u{201D}."
+                                : total > 0 ? "All of them are disabled." : "Root's crontab is empty.",
+                               showMark: false, systemImage: "calendar.badge.clock")
+                    .frame(maxWidth: .infinity)
+                    .controlPlainRow()
+            }
+            ForEach(shown) { j in jobRow(j).helmRow() }
+        } header: {
+            HelmSectionHeader(title: "Root's crontab", trailing: "\(on) active · \(total - on) off")
+        }
+    }
+
+    private func jobRow(_ j: CronJob) -> some View {
+        VStack(alignment: .leading, spacing: HelmSpace.xs) {
+            HStack(spacing: HelmSpace.sm) {
+                Text(j.schedule)
+                    .font(HelmFont.mono(.caption, weight: .medium))
+                    .foregroundStyle(j.enabled ? HelmColor.textPrimary : HelmColor.muted)
+                Text(describeSchedule(j.schedule))
+                    .font(HelmFont.caption).monospacedDigit().foregroundStyle(HelmColor.textSecondary)
+                Spacer(minLength: 0)
+                if !j.enabled { HelmTag(text: "Off", tint: HelmColor.muted) }
+            }
+            Text(j.command)
+                .font(HelmFont.mono(.caption))
+                .foregroundStyle(j.enabled ? HelmColor.textSecondary : HelmColor.muted)
+                .lineLimit(3)
+                .textSelection(.enabled)
+        }
+        .padding(.vertical, HelmSpace.xs)
     }
 
     private func load() async {

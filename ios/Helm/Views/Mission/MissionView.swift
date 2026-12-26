@@ -44,7 +44,10 @@ struct MissionView: View {
                 MissionHealthSection(health: s.health)
                 MissionFunnelSection(funnels: s.funnels, goals: s.goals)
                 MissionBrowseSection(counts: s.counts)
-            } else if mission.error == nil {
+            } else if let e = mission.error {
+                HelmLoadFailed(message: e, retry: { await mission.refreshSummary(store.api) })
+                    .missionPlainRow()
+            } else {
                 MissionLoadingRows()
             }
         }
@@ -71,12 +74,16 @@ struct MissionView: View {
         if let s = mission.summary {
             if s.attention.isEmpty {
                 Section {
-                    Label("Nothing needs you right now.", systemImage: "checkmark.seal.fill")
-                        .font(.footnote)
-                        .foregroundStyle(HelmColor.textSecondary)
-                        .helmRow()
+                    Label {
+                        Text("Nothing needs you right now.").foregroundStyle(HelmColor.textSecondary)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
+                    }
+                    .font(HelmFont.subhead)
+                    .frame(minHeight: 44)
+                    .helmRow()
                 } header: {
-                    HelmSectionHeader(title: "Needs you", trailing: "all clear")
+                    HelmSectionHeader(title: "Needs you", trailing: "All clear")
                 }
             }
             ForEach(MissionPriority.allCases) { p in
@@ -110,7 +117,7 @@ struct MissionView: View {
             }
             .padding(.horizontal, HelmSpace.lg)
             .padding(.bottom, HelmSpace.md)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(HelmMotion.appear)
         }
     }
 }
@@ -142,16 +149,19 @@ private struct MissionHeaderSection: View {
         Section {
             VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 freshness
-                if let e = mission.error { MissionErrorBanner(message: e) }
+                if let e = mission.error, mission.summary != nil {
+                    HelmErrorCard(message: e, retry: { await mission.refreshSummary(store.api) })
+                }
                 ForEach(buildErrors, id: \.self) { e in
-                    Label(e, systemImage: "exclamationmark.triangle")
-                        .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.warning)
-                        .lineLimit(2)
+                    Label {
+                        Text(e).foregroundStyle(HelmColor.textSecondary).lineLimit(3)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(HelmColor.warning)
+                    }
+                    .font(HelmFont.caption)
                 }
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+            .missionPlainRow()
         }
     }
 
@@ -165,17 +175,14 @@ private struct MissionHeaderSection: View {
     private var freshness: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             HStack(spacing: HelmSpace.sm) {
-                if busy {
-                    ProgressView().controlSize(.small).tint(HelmColor.lime)
-                } else {
-                    PulseDot(color: dotColor(ctx.date), size: 7, isActive: false)
-                }
+                if busy { ProgressView().controlSize(.small).tint(HelmColor.lime) }
                 Text(freshText(ctx.date))
-                    .font(HelmFont.mono(.caption))
-                    .foregroundStyle(isStale(ctx.date) ? HelmColor.warning : HelmColor.textSecondary)
+                    .font(HelmFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(HelmColor.textSecondary)
                 Spacer()
                 if isStale(ctx.date) && !busy {
-                    HelmTag(text: "stale", tint: HelmColor.warning)
+                    HelmTag(text: "Stale", tint: HelmColor.warning)
                 }
             }
         }
@@ -183,13 +190,8 @@ private struct MissionHeaderSection: View {
 
     private func isStale(_ now: Date) -> Bool { mission.summary?.isStale(now: now) ?? false }
 
-    private func dotColor(_ now: Date) -> Color {
-        if mission.error != nil || isStale(now) { return HelmColor.warning }
-        return HelmColor.lime
-    }
-
     private func freshText(_ now: Date) -> String {
-        if mission.rebuilding || (mission.summary?.building ?? false) { return "Rebuilding on the box\u{2026}" }
+        if busy { return "Rebuilding on the box\u{2026}" }
         guard let d = mission.summary?.generatedDate else {
             return mission.error == nil ? "Loading\u{2026}" : "No data yet"
         }

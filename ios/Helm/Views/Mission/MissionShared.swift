@@ -34,6 +34,11 @@ final class MissionNav {
     func push(_ r: MissionRoute) { path.append(r) }
     func openFolder(_ p: String) { Haptics.tap(); push(.folder(p)) }
     func startChat(in p: String) { Haptics.tap(); newChat = NewChatTarget(path: p) }
+
+    static func copy(_ text: String) {
+        UIPasteboard.general.string = text
+        HelmToast.success("Copied")
+    }
 }
 
 enum MissionStyle {
@@ -68,21 +73,13 @@ enum MissionStyle {
         }
     }
 
-    static let sources = ["checklist", "grants", "jobs", "campaign"]
-}
-
-/// Square icon badge in the Files/Box row style.
-struct MissionIconBadge: View {
-    let systemImage: String
-    var tint: Color = HelmColor.textSecondary
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(.footnote, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(tint.opacity(0.12)))
+    /// Server labels ("needs", "cover-letters") as sentence-case text.
+    static func sentence(_ s: String) -> String {
+        let t = s.replacingOccurrences(of: "-", with: " ")
+        return t.prefix(1).uppercased() + t.dropFirst()
     }
+
+    static let sources = ["checklist", "grants", "jobs", "campaign"]
 }
 
 /// Shown on a sub-screen while the full payload has never been fetched.
@@ -92,20 +89,67 @@ struct MissionLoadingRows: View {
     }
 }
 
-/// Small amber banner for a failed fetch while cached data is on screen.
-struct MissionErrorBanner: View {
-    let message: String
+/// The top rows of every pushed list: skeleton on the first load, a full failure
+/// with Retry when there is nothing to show, a card when cached rows stay on screen.
+struct MissionLoadState: View {
+    @Environment(AppStore.self) private var store
+    let mission: MissionStore
 
     var body: some View {
-        HStack(alignment: .top, spacing: HelmSpace.sm) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(HelmColor.warning)
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(HelmColor.textPrimary)
-            Spacer(minLength: 0)
+        if let e = mission.fullError {
+            Group {
+                if mission.data == nil {
+                    HelmLoadFailed(message: e, retry: { await mission.loadFull(store.api) })
+                } else {
+                    HelmErrorCard(message: e, retry: { await mission.loadFull(store.api) })
+                }
+            }
+            .missionPlainRow()
+        } else if mission.data == nil {
+            MissionLoadingRows()
         }
-        .padding(HelmSpace.md)
-        .helmCard(radius: HelmRadius.chip, fill: HelmColor.warning.opacity(0.08), stroke: HelmColor.warning.opacity(0.25))
+    }
+}
+
+/// What a pushed detail screen shows when its item can't be found: still loading,
+/// failed to load, or gone from the latest build.
+struct MissionDetailFallback: View {
+    @Environment(AppStore.self) private var store
+    let mission: MissionStore
+    let systemImage: String
+
+    var body: some View {
+        if let e = mission.fullError {
+            HelmLoadFailed(message: e, retry: { await mission.loadFull(store.api) })
+        } else if mission.loadingFull || mission.data == nil {
+            SkeletonBlock(height: 160, radius: HelmRadius.card)
+        } else {
+            HelmEmptyState(title: "Not found", message: "This is no longer in the latest build.",
+                           showMark: false, systemImage: systemImage)
+                .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// An empty state as a List row, so pull to refresh keeps working.
+struct MissionEmptyRow: View {
+    let title: String
+    let message: String
+    let systemImage: String
+
+    var body: some View {
+        HelmEmptyState(title: title, message: message, showMark: false, systemImage: systemImage)
+            .frame(maxWidth: .infinity)
+            .missionPlainRow()
+    }
+}
+
+extension View {
+    /// A List row with no card behind it, flush with the cards around it.
+    func missionPlainRow() -> some View {
+        listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
     }
 }
 
@@ -120,6 +164,6 @@ struct MissionFolderActions: View {
             Button { nav.startChat(in: path) } label: { Label("New chat here", systemImage: "plus.bubble") }
         }
         Button { nav.openFolder(path) } label: { Label("Open folder", systemImage: "folder") }
-        Button { UIPasteboard.general.string = path } label: { Label("Copy path", systemImage: "doc.on.doc") }
+        Button { MissionNav.copy(path) } label: { Label("Copy path", systemImage: "doc.on.doc") }
     }
 }

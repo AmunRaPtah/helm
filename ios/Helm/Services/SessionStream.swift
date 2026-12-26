@@ -17,6 +17,9 @@ final class SessionStream {
 
     private(set) var phase: Phase = .idle
     private(set) var lastError: String?
+    /// A connection was lost or refused and none has been made since. Unlike
+    /// `phase` it does not flicker with every attempt.
+    private(set) var isOffline = false
     /// Bumped per event; nothing renders it, so it is not observed.
     @ObservationIgnored private(set) var lastSeq: Int = 0
 
@@ -24,6 +27,9 @@ final class SessionStream {
     @ObservationIgnored var config: ServerConfig
     /// Called on the main actor with batches of events, in seq order.
     @ObservationIgnored var onEvents: (([HelmEvent]) -> Void)?
+
+    /// Called on the main actor each time a connection is made.
+    @ObservationIgnored var onLive: (() -> Void)?
 
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
@@ -50,6 +56,11 @@ final class SessionStream {
     }
 
     func stop() {
+        halt()
+        setOffline(false)
+    }
+
+    private func halt() {
         runTask?.cancel()
         runTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
@@ -58,8 +69,9 @@ final class SessionStream {
         phase = .idle
     }
 
+    /// Tries again at once. `isOffline` stays as it was until that succeeds.
     func reconnectNow() {
-        stop()
+        halt()
         start(after: lastSeq)
     }
 
@@ -80,6 +92,7 @@ final class SessionStream {
             let receivedSomething = await connectOnce()
             if Task.isCancelled { break }
             if receivedSomething { attempt = 0 }
+            setOffline(true)
             attempt += 1
             if attempt >= 2 { await restCatchUp() }
             if Task.isCancelled { break }
@@ -110,7 +123,7 @@ final class SessionStream {
                 // newer connection (or an idle stream) live.
                 guard let self, !Task.isCancelled, self.socket === ws else { return }
                 if ok {
-                    if self.phase != .live { self.phase = .live; self.lastError = nil }
+                    self.markLive()
                 } else {
                     ws.cancel(with: .abnormalClosure, reason: nil)
                     return
@@ -130,7 +143,7 @@ final class SessionStream {
                 let msg = try await ws.receive()
                 if Task.isCancelled { break }
                 opened = true
-                if phase != .live { phase = .live; lastError = nil }
+                markLive()
                 switch msg {
                 case .string(let s): handle(Data(s.utf8))
                 case .data(let d): handle(d)
@@ -142,6 +155,18 @@ final class SessionStream {
             }
         }
         return opened || phase == .live
+    }
+
+    private func markLive() {
+        guard phase != .live else { return }
+        phase = .live
+        lastError = nil
+        setOffline(false)
+        onLive?()
+    }
+
+    private func setOffline(_ on: Bool) {
+        if isOffline != on { isOffline = on }
     }
 
     private static func ping(_ ws: URLSessionWebSocketTask) async -> Bool {

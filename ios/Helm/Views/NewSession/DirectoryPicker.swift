@@ -5,6 +5,11 @@ struct DirectoryPicker: View {
     var startPath: String = "/root/projects"
     /// Browse the Windows PC (paths like "C:/Users/ennyo") instead of the box.
     var pc: Bool = false
+    var prompt = "Use this folder"
+    /// Shows Cancel, for when nothing pushed this screen.
+    var inSheet = false
+    /// Called with the chosen folder, before the picker closes.
+    var onChoose: ((String) -> Void)? = nil
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -13,127 +18,165 @@ struct DirectoryPicker: View {
     @State private var error: String?
     @State private var loading = false
     @State private var filter = ""
+    /// Folders visited before this one, oldest first.
+    @State private var trail: [String] = []
+    @State private var failedPath: String?
 
     var body: some View {
         List {
-            if path == startPath || listing == nil, !recents.isEmpty, filter.isEmpty {
-                Section {
-                    ForEach(recents, id: \.self) { r in
-                        Button { choose(r) } label: {
-                            Label {
-                                Text(r)
-                                    .font(HelmFont.mono(.callout))
-                                    .foregroundStyle(HelmColor.textPrimary)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            } icon: {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .foregroundStyle(HelmColor.muted)
-                            }
-                        }
-                    }
-                } header: {
-                    HelmSectionHeader(title: "Recent")
-                }
-                .helmRow()
-            }
-            Section {
-                if let up = upPath {
-                    Button {
-                        Haptics.tap()
-                        Task { await load(up) }
-                    } label: {
-                        Label {
-                            Text("..")
-                                .font(HelmFont.mono(.body, weight: .medium))
-                                .foregroundStyle(HelmColor.textSecondary)
-                        } icon: {
-                            Image(systemName: "arrow.turn.left.up")
-                                .foregroundStyle(HelmColor.muted)
-                        }
-                    }
-                }
-                if let error {
-                    Label {
-                        Text(error).font(HelmFont.mono(.caption))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                    .foregroundStyle(HelmColor.danger)
-                    .font(.footnote)
-                }
-                if loading && listing == nil {
-                    ForEach(0..<6, id: \.self) { _ in
-                        SkeletonRow()
-                    }
-                }
-                ForEach(visible) { e in
-                    Button {
-                        Haptics.tap()
-                        Task { await load(join(path, e.name)) }
-                    } label: {
-                        HStack(spacing: HelmSpace.md) {
-                            Image(systemName: "folder.fill")
-                                .font(.body)
-                                .foregroundStyle(HelmColor.textSecondary.opacity(0.8))
-                                .frame(width: 24)
-                            Text(e.name)
-                                .font(HelmFont.body)
-                                .foregroundStyle(HelmColor.textPrimary)
-                                .lineLimit(1)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(HelmColor.muted)
-                        }
-                    }
-                    .foregroundStyle(HelmColor.textPrimary)
-                }
-                if listing != nil && visible.isEmpty && error == nil {
-                    HelmEmptyState(title: filter.isEmpty ? "No subfolders" : "No matches",
-                                   message: filter.isEmpty ? "You can still use this folder." : "Nothing here matches \u{201C}\(filter)\u{201D}.",
-                                   systemImage: "folder")
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                }
-            } header: {
-                HStack(spacing: HelmSpace.sm) {
-                    if pc { HelmTag(text: "PC", systemImage: "desktopcomputer") }
-                    Text(path)
-                        .font(HelmFont.mono(.caption, weight: .medium))
-                        .foregroundStyle(HelmColor.muted)
-                        .textCase(nil)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                    Spacer(minLength: 0)
-                    // PC listings take a few seconds over the tunnel.
-                    if loading && listing != nil { ProgressView().controlSize(.mini) }
-                }
-            }
-            .helmRow()
+            if showsRecents { recentSection }
+            folderSection
         }
         .helmScreen()
-        .tint(HelmColor.lime)
+        .tint(HelmColor.textPrimary)
         .refreshable {
             guard !path.isEmpty else { return }
             await load(path)
         }
         .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Filter")
+        .safeAreaInset(edge: .top, spacing: 0) { pathBar }
+        .safeAreaInset(edge: .bottom) { useButton }
         .navigationTitle((path as NSString).lastPathComponent.isEmpty ? "/" : (path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            Button { choose(path) } label: {
-                Label("Use this folder", systemImage: "checkmark")
-            }
-            .buttonStyle(HelmPrimaryButtonStyle())
-            .padding(.horizontal, 20)
-            .padding(.bottom, HelmSpace.sm)
-            .disabled(path.isEmpty)
-        }
+        .navigationBarBackButtonHidden(!trail.isEmpty)
+        .toolbar { navigation }
         .task {
             guard listing == nil else { return }
             let fits = pc ? PCPath.isWindows(selection) : selection.hasPrefix("/")
             await load(fits ? selection : startPath)
+        }
+    }
+
+    // MARK: Parts
+
+    /// Back returns to the folder shown before; only from the first one does it leave.
+    @ToolbarContentBuilder private var navigation: some ToolbarContent {
+        if !trail.isEmpty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(HelmColor.textPrimary)
+                }
+                .disabled(loading)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("picker-back")
+            }
+        }
+        if inSheet {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Cancel") { dismiss() }
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .accessibilityIdentifier("picker-cancel")
+            }
+        }
+    }
+
+    private var pathBar: some View {
+        HStack(spacing: HelmSpace.sm) {
+            if pc { HelmTag(text: "PC", systemImage: "desktopcomputer") }
+            BreadcrumbBar(crumbs: pc ? Crumb.pc(path) : Crumb.box(path)) { go(to: $0.path) }
+            // PC listings take a few seconds over the tunnel.
+            if loading && listing != nil { ProgressView().controlSize(.mini) }
+        }
+        .padding(.horizontal, HelmSpace.lg)
+        .background(HelmColor.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(HelmColor.line).frame(height: 1) }
+    }
+
+    private var useButton: some View {
+        Button { choose(path) } label: {
+            Label(prompt, systemImage: "checkmark")
+        }
+        .buttonStyle(HelmPrimaryButtonStyle())
+        .padding(.horizontal, HelmSpace.lg)
+        .padding(.bottom, HelmSpace.sm)
+        .disabled(path.isEmpty)
+        .accessibilityIdentifier("picker-use")
+    }
+
+    private var showsRecents: Bool {
+        (path == startPath || listing == nil) && !recents.isEmpty && filter.isEmpty
+    }
+
+    private var recentSection: some View {
+        Section {
+            ForEach(recents, id: \.self) { r in
+                Button { choose(r) } label: {
+                    HelmNavRow(title: (r as NSString).lastPathComponent, subtitle: r,
+                               systemImage: "clock.arrow.circlepath", chevron: false)
+                }
+                .buttonStyle(.pressable)
+            }
+        } header: {
+            HelmSectionHeader(title: "Recent")
+        }
+        .helmRow()
+    }
+
+    private var folderSection: some View {
+        Section {
+            if let up = upPath {
+                Button { go(to: up) } label: {
+                    HelmNavRow(title: "..", systemImage: "arrow.turn.left.up", chevron: false)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Folder above")
+            }
+            states
+            ForEach(visible) { e in
+                Button { go(to: join(path, e.name)) } label: {
+                    HelmNavRow(title: e.name, systemImage: "folder")
+                }
+                .buttonStyle(.pressable)
+            }
+        } header: {
+            HelmSectionHeader(title: "Folders")
+        }
+        .helmRow()
+    }
+
+    @ViewBuilder private var states: some View {
+        if let error {
+            if listing == nil {
+                HelmLoadFailed(message: error, retry: { await load(path) })
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+            } else {
+                HelmErrorCard(message: error, retry: { await load(failedPath ?? path) })
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+        } else if listing == nil {
+            ForEach(0..<6, id: \.self) { _ in SkeletonRow() }
+        } else if visible.isEmpty {
+            HelmEmptyState(title: filter.isEmpty ? "No subfolders" : "No matches",
+                           message: filter.isEmpty ? "You can still use this folder."
+                                                   : "Nothing here matches \u{201C}\(filter)\u{201D}.",
+                           systemImage: "folder")
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    // MARK: Moving around
+
+    private func go(to p: String) {
+        guard !loading else { return }
+        Haptics.tap()
+        let from = path
+        Task {
+            if await load(p), !from.isEmpty, from != path { trail.append(from) }
+        }
+    }
+
+    private func goBack() {
+        guard !loading, let last = trail.last else { return }
+        Haptics.tap()
+        Task {
+            await load(last)
+            // Dropped even if it failed: a folder that is gone must not trap Back.
+            _ = trail.popLast()
         }
     }
 
@@ -157,7 +200,8 @@ struct DirectoryPicker: View {
         return all.filter { $0.name.localizedCaseInsensitiveContains(filter) }
     }
 
-    private func load(_ p: String) async {
+    @discardableResult
+    private func load(_ p: String) async -> Bool {
         loading = true
         defer { loading = false }
         do {
@@ -165,8 +209,13 @@ struct DirectoryPicker: View {
             listing = l
             path = l.path
             error = nil
+            failedPath = nil
             filter = ""
+            return true
+        } catch is CancellationError {
+            return false
         } catch {
+            failedPath = p
             if listing == nil { path = p }
             if error.isPCOffline {
                 self.error = "The PC is offline. Folders can't be listed until it's back."
@@ -175,6 +224,7 @@ struct DirectoryPicker: View {
             } else {
                 self.error = APIClient.describe(error)
             }
+            return false
         }
     }
 
@@ -182,6 +232,7 @@ struct DirectoryPicker: View {
         selection = p
         Recents.add(p)
         Haptics.tap()
+        onChoose?(p)
         dismiss()
     }
 

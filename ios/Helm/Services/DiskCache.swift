@@ -42,6 +42,10 @@ enum DiskCache {
     static func loadHarnesses() -> [Harness] { load([Harness].self, from: url("harnesses.json")) ?? [] }
     static func saveHarnesses(_ h: [Harness]) { save(h, to: url("harnesses.json")) }
 
+    /// Messages written without a connection, by chat id.
+    static func loadOutbox() -> [String: [PendingMessage]] { load([String: [PendingMessage]].self, from: url("outbox.json")) ?? [:] }
+    static func saveOutbox(_ o: [String: [PendingMessage]]) { save(o, to: url("outbox.json")) }
+
     static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
     static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
 
@@ -129,6 +133,7 @@ enum DiskCache {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("sessions.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("outbox.json"))
             try? FileManager.default.createDirectory(at: r.appendingPathComponent("events"), withIntermediateDirectories: true)
         }
     }

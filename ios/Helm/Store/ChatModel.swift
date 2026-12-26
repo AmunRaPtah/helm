@@ -1,11 +1,13 @@
 import Foundation
 import Observation
 
-struct PendingMessage: Identifiable, Equatable {
+struct PendingMessage: Identifiable, Equatable, Codable {
     var id = UUID()
     var text: String
     var attachments: [String]
     var failed = false
+    /// Written without a connection: never sent yet, goes out by itself later.
+    var held = false
     /// Set once the runner has queued it behind the running turn.
     var queueId: String?
     var clientId: String { id.uuidString }
@@ -65,6 +67,7 @@ final class ChatModel {
     @ObservationIgnored private var rawEvents: [HelmEvent] = []
     /// Newest seq applied (deltas included; Transcript.maxSeq skips live deltas).
     @ObservationIgnored private var seenSeq = 0
+    @ObservationIgnored private var isSendingHeld = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var cacheLoaded = false
@@ -83,6 +86,8 @@ final class ChatModel {
         // The disk cache is read off the main actor in start(), not here: a
         // big chat decoded synchronously here froze the app on open.
         stream.onEvents = { [weak self] batch in self?.ingest(batch) }
+        stream.onLive = { [weak self] in Task { await self?.sendHeld() } }
+        pending = store.outbox[session.id] ?? []
     }
 
     var api: APIClient { APIClient(config: stream.config) }
@@ -405,11 +410,11 @@ final class ChatModel {
         }
         // Carries ids that aren't ours: sent from another device, so leave our bubbles alone.
         guard e.clientId == nil, e.queueId == nil else { return }
-        // Messages from older servers carry no ids: match on text.
+        // Messages from older servers carry no ids: match on text. A held one was never sent.
         let t = e.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let i = pending.firstIndex(where: { t.hasPrefix($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+        if let i = pending.firstIndex(where: { !$0.held && t.hasPrefix($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
             pending.remove(at: i)
-        } else if let i = pending.firstIndex(where: { !$0.failed }) {
+        } else if let i = pending.firstIndex(where: { !$0.failed && !$0.held }) {
             // Never clear a failed bubble: it was not delivered.
             pending.remove(at: i)
         }
@@ -448,16 +453,77 @@ final class ChatModel {
     }
 
     private func deliver(_ msg: PendingMessage) async {
+        // Behind a message that is still waiting, this one waits too: order matters.
+        let wait = stream.isOffline || pending.contains(where: \.held)
         pending.append(msg)
         Haptics.send()
+        if wait {
+            hold(msg.id)
+            if !stream.isOffline { await sendHeld() }
+        } else if await !attempt(msg) {
+            // The stream still thought it was connected; make it find out, and
+            // send this once it is back.
+            hold(msg.id)
+            if stream.isRunning { stream.reconnectNow() } else { start() }
+        }
+    }
+
+    /// Sends one message. False only when it certainly never reached the server;
+    /// any other failure marks it failed, so nothing is ever sent twice unasked.
+    private func attempt(_ msg: PendingMessage) async -> Bool {
         do {
             try await api.send(session.id, text: msg.text, attachments: msg.attachments, clientId: msg.clientId)
             banner = nil
-            if !stream.isRunning { start() }
+            if !stream.isRunning, store?.visibleChat == session.id { start() }
+        } catch APIError.unreachable(_) {
+            return false
         } catch {
             if let i = pending.firstIndex(where: { $0.id == msg.id }) { pending[i].failed = true }
             banner = APIClient.describe(error)
             Haptics.warning()
+        }
+        return true
+    }
+
+    private func hold(_ id: UUID) {
+        guard let i = pending.firstIndex(where: { $0.id == id }) else { return }
+        pending[i].held = true
+        saveOutbox()
+    }
+
+    /// `sending` is kept as "Not sent": if the app dies before the answer, the
+    /// message comes back with Retry instead of going out a second time.
+    private func saveOutbox(sending: PendingMessage? = nil) {
+        var out = pending.filter(\.held)
+        if var msg = sending {
+            msg.held = false
+            msg.failed = true
+            out.insert(msg, at: 0)
+        }
+        guard !out.isEmpty || store?.outbox[session.id] != nil else { return }
+        store?.setOutbox(out, for: session.id)
+    }
+
+    /// Sends what was written offline, oldest first. Called when the stream is
+    /// back, and by the chat list once the server answers it (`reachable`).
+    func sendHeld(reachable: Bool = false) async {
+        guard !isSendingHeld, !isExited, reachable || !stream.isOffline else { return }
+        isSendingHeld = true
+        defer { isSendingHeld = false }
+        while let i = pending.firstIndex(where: \.held) {
+            let msg = pending[i]
+            if rawEvents.contains(where: { $0.clientId == msg.clientId && ($0.type == "user" || $0.type == "queued") }) {
+                pending.remove(at: i)
+                saveOutbox()
+                continue
+            }
+            pending[i].held = false
+            saveOutbox(sending: msg)
+            guard await attempt(msg) else {
+                hold(msg.id)
+                return
+            }
+            saveOutbox()
         }
     }
 
@@ -466,6 +532,7 @@ final class ChatModel {
     func retry(_ p: PendingMessage) async {
         guard !isExited else { return }
         pending.removeAll { $0.id == p.id }
+        saveOutbox()
         await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments))
     }
 
@@ -475,7 +542,10 @@ final class ChatModel {
         await deliver(message)
     }
 
-    func discard(_ p: PendingMessage) { pending.removeAll { $0.id == p.id } }
+    func discard(_ p: PendingMessage) {
+        pending.removeAll { $0.id == p.id }
+        saveOutbox()
+    }
 
     /// Cancel a message waiting behind the running turn.
     func cancelQueued(_ p: PendingMessage) async {
@@ -488,6 +558,7 @@ final class ChatModel {
 
     func interrupt() async {
         Haptics.send()
+        store?.expectStop(session.id)
         if await stream.sendFrame(.object(["type": .string("interrupt")])) { return }
         do { try await api.interrupt(session.id) } catch { banner = APIClient.describe(error) }
     }

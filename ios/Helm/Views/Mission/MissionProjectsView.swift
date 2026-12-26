@@ -10,11 +10,9 @@ struct MissionProjectsView: View {
 
     var body: some View {
         List {
-            if let e = mission.error, mission.data == nil {
-                MissionErrorBanner(message: e).listRowBackground(Color.clear)
-            }
-            if mission.data == nil && mission.error == nil {
-                MissionLoadingRows()
+            MissionLoadState(mission: mission)
+            if mission.data != nil && groups.isEmpty {
+                MissionEmptyRow(title: "No projects", message: emptyMessage, systemImage: "hammer")
             }
             ForEach(groups, id: \.theme) { g in
                 Section {
@@ -32,21 +30,22 @@ struct MissionProjectsView: View {
         .searchable(text: $query, prompt: "Name, theme or description")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { liveOnly.toggle(); Haptics.tap() } label: {
+                Button { Haptics.selection(); liveOnly.toggle() } label: {
                     Image(systemName: liveOnly ? "dot.radiowaves.left.and.right" : "line.3.horizontal.decrease.circle")
                 }
                 .tint(liveOnly ? HelmColor.lime : HelmColor.textSecondary)
+                .accessibilityIdentifier("projects-live-only")
                 .accessibilityLabel(liveOnly ? "Show all projects" : "Show live projects only")
-            }
-        }
-        .overlay {
-            if mission.data != nil && groups.isEmpty {
-                HelmEmptyState(title: "No projects", message: query.isEmpty ? "Nothing live right now." : "Nothing matches \u{201C}\(query)\u{201D}.",
-                               showMark: false, systemImage: "hammer")
             }
         }
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
+    }
+
+    private var emptyMessage: String {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { return "Nothing matches \u{201C}\(q)\u{201D}." }
+        return liveOnly ? "Nothing live right now." : "The latest build found no projects."
     }
 
     private func matches(_ p: MissionProject, _ q: String) -> Bool {
@@ -81,9 +80,9 @@ private struct ProjectRow: View {
     var body: some View {
         NavigationLink(value: MissionRoute.project(project.path)) {
             VStack(alignment: .leading, spacing: HelmSpace.xs) {
-                HStack(spacing: 6) {
+                HStack(spacing: HelmSpace.sm) {
                     Text(project.name)
-                        .font(HelmFont.mono(.subheadline, weight: .semibold))
+                        .font(HelmFont.body)
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
                     LiveBadges(live: project.live, compact: true)
@@ -91,13 +90,13 @@ private struct ProjectRow: View {
                 }
                 if !project.desc.isEmpty {
                     Text(project.desc)
-                        .font(.caption)
+                        .font(HelmFont.caption)
                         .foregroundStyle(HelmColor.textSecondary)
                         .lineLimit(2)
                 }
                 ProjectActivity(project: project)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, HelmSpace.xs)
         }
         .swipeActions(edge: .leading) {
             Button { nav.startChat(in: project.path) } label: { Label("New chat", systemImage: "plus.bubble") }
@@ -120,12 +119,13 @@ private struct ProjectActivity: View {
             Text(MissionStyle.ago(project.last))
             if project.git {
                 ActivityMeter(commits30: project.commits30)
-                Text("\(project.commits30) in 30d")
-                    .foregroundStyle(project.commits30 > 0 ? HelmColor.lime : HelmColor.muted)
+                Text("\(project.commits30) commit\(project.commits30 == 1 ? "" : "s") in 30d")
             }
         }
-        .font(HelmFont.mono(.caption2))
+        .font(HelmFont.caption)
+        .monospacedDigit()
         .foregroundStyle(HelmColor.muted)
+        .lineLimit(1)
     }
 }
 
@@ -145,11 +145,11 @@ private struct ActivityMeter: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: HelmSpace.xxs) {
             ForEach(0..<5, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(i < level ? HelmColor.lime : HelmColor.line)
-                    .frame(width: 4, height: 8)
+                Capsule()
+                    .fill(i < level ? HelmColor.textSecondary : HelmColor.fill)
+                    .frame(width: HelmSpace.xs, height: HelmSpace.sm)
             }
         }
         .accessibilityHidden(true)
@@ -163,13 +163,16 @@ struct LiveBadges: View {
 
     var body: some View {
         if compact {
-            HStack(spacing: 3) {
+            HStack(spacing: HelmSpace.xs) {
                 ForEach(kinds, id: \.self) { k in
                     Image(systemName: Self.icon(k))
-                        .font(.system(.caption2, weight: .semibold))
+                        .font(HelmFont.caption)
                         .foregroundStyle(HelmColor.lime)
                 }
             }
+            .accessibilityElement()
+            .accessibilityLabel(live.isEmpty ? "" : "Live: \(kinds.joined(separator: ", "))")
+            .accessibilityHidden(live.isEmpty)
         } else {
             VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 ForEach(live, id: \.self) { l in
@@ -210,9 +213,12 @@ struct MissionProjectDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: HelmSpace.xl) {
+            VStack(alignment: .leading, spacing: HelmSpace.section) {
                 if let p = project {
-                    ProjectHeaderCard(project: p)
+                    if let e = mission.fullError {
+                        HelmErrorCard(message: e, retry: { await mission.loadFull(store.api) })
+                    }
+                    ProjectHeaderCard(project: p).fadeSlideIn()
                     actions
                     if !p.live.isEmpty {
                         VStack(alignment: .leading, spacing: HelmSpace.sm) {
@@ -221,7 +227,8 @@ struct MissionProjectDetailView: View {
                         }
                     }
                 } else {
-                    SkeletonBlock(height: 120, radius: HelmRadius.card)
+                    // The folder is known from the path, so the actions work regardless.
+                    MissionDetailFallback(mission: mission, systemImage: "hammer")
                     actions
                 }
             }
@@ -231,6 +238,7 @@ struct MissionProjectDetailView: View {
         .helmScreen()
         .navigationTitle(project?.name ?? (path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
     }
 
@@ -243,7 +251,7 @@ struct MissionProjectDetailView: View {
             Button { nav.openFolder(path) } label: {
                 Label("Open folder", systemImage: "folder").frame(maxWidth: .infinity)
             }
-            .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.lime))
+            .buttonStyle(HelmSecondaryButtonStyle())
         }
     }
 }
@@ -253,17 +261,17 @@ private struct ProjectHeaderCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HelmSpace.md) {
-            HStack(spacing: 6) {
-                HelmTag(text: project.theme, tint: HelmColor.textSecondary)
-                if !project.live.isEmpty { HelmTag(text: "live", tint: HelmColor.lime) }
+            HStack(spacing: HelmSpace.sm) {
+                HelmTag(text: project.theme)
+                if !project.live.isEmpty { HelmTag(text: "Live", tint: HelmColor.lime) }
             }
             if !project.desc.isEmpty {
                 Text(project.desc)
-                    .font(.callout)
-                    .foregroundStyle(HelmColor.textPrimary)
+                    .font(HelmFont.body)
+                    .foregroundStyle(HelmColor.prose)
             }
             Text(project.path)
-                .font(HelmFont.mono(.caption2))
+                .font(HelmFont.mono())
                 .foregroundStyle(HelmColor.muted)
                 .textSelection(.enabled)
             HStack(spacing: HelmSpace.lg) {
@@ -280,13 +288,15 @@ private struct ProjectHeaderCard: View {
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: HelmSpace.xxs) {
             Text(value)
-                .font(HelmFont.mono(.subheadline, weight: .semibold))
+                .font(HelmFont.subhead)
+                .monospacedDigit()
                 .foregroundStyle(HelmColor.textPrimary)
             Text(label)
-                .font(HelmFont.mono(.caption2))
+                .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.muted)
         }
+        .accessibilityElement(children: .combine)
     }
 }

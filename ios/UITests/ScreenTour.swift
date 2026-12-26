@@ -207,4 +207,110 @@ final class ScreenTour: XCTestCase {
         XCTAssertTrue(again.buttons["harness-claude"].waitForExistence(timeout: 5))
         shoot("66-new-chat", after: 1)
     }
+
+    /// Box tab: machine cards, both machine pages, the long-press menu, restart asks first.
+    func testMachines() {
+        let app = launch(tab: .box)
+        let box = app.buttons["machine-box"], pc = app.buttons["machine-pc"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["DEMO-PC"].waitForExistence(timeout: 10)
+                      || pc.label.contains("DEMO-PC"), "the PC never reports in")
+
+        pc.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Open terminal"].waitForExistence(timeout: 3))
+        shoot("70-machine-menu", after: 1)
+        app.buttons["Restart"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Restart the PC?"].waitForExistence(timeout: 3), "restart does not ask first")
+        shoot("71-machine-restart", after: 1)
+        app.terminate()
+
+        let again = launch(tab: .box)
+        XCTAssertTrue(again.buttons["machine-box"].waitForExistence(timeout: 10))
+        again.buttons["machine-box"].tap()
+        XCTAssertTrue(again.buttons["tab-box"].waitForNonExistence(timeout: 3), "bar stays up over a machine page")
+        shoot("72-server")
+        again.swipeUp()
+        shoot("73-server-middle", after: 1)
+        for _ in 0..<4 { again.swipeUp(velocity: .fast) }
+        shoot("74-server-end", after: 1)
+        again.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(again.buttons["machine-pc"].waitForExistence(timeout: 5))
+        again.buttons["machine-pc"].tap()
+        shoot("75-pc")
+        for _ in 0..<3 { again.swipeUp(velocity: .fast) }
+        shoot("76-pc-end", after: 1)
+    }
+
+    /// Losing the connection in a chat: the pill, a message that waits and then
+    /// goes out by itself.
+    func testOffline() {
+        let app = launch(tab: .chats, chat: "demo-done")
+        let field = app.descendants(matching: .any)["composer-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        fixture("__drop", ["seconds": 14])
+        let pill = app.buttons["connection-pill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 12), "no notice that the connection is gone")
+        shoot("80-reconnecting", after: 1)
+
+        field.tap()
+        field.typeText("Sent from a tunnel")
+        app.buttons["composer-action"].tap()
+        let waiting = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Pending'")).firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 4), "the message is not marked as waiting")
+        shoot("81-pending", after: 1)
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 40), "the message never goes out by itself")
+        shoot("82-back-online", after: 0)
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "the notice stays after reconnecting")
+    }
+
+    /// Mission: the groups, the three lists behind it and a detail of each.
+    func testMission() {
+        let app = launch(tab: .mission)
+        let projects = app.buttons["mission-browse-projects"]
+        XCTAssertTrue(app.buttons["tab-mission"].waitForExistence(timeout: 10))
+        for _ in 0..<8 where !projects.isHittable { app.swipeUp() }
+        XCTAssertTrue(projects.isHittable, "the way to Projects is missing or under the bar")
+        shoot("90-mission-end", after: 1)
+
+        for (i, page) in ["projects", "opportunities", "research"].enumerated() {
+            let row = app.buttons["mission-browse-\(page)"]
+            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            row.tap()
+            XCTAssertTrue(app.buttons["tab-mission"].waitForNonExistence(timeout: 3))
+            shoot("9\(i + 1)-\(page)", after: 2)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(app.buttons["tab-mission"].waitForExistence(timeout: 5))
+        }
+    }
+
+    /// Every control screen behind the server card.
+    func testBoxControl() {
+        let app = launch(tab: .box)
+        XCTAssertTrue(app.buttons["machine-box"].waitForExistence(timeout: 10))
+        app.buttons["machine-box"].tap()
+        for (i, page) in ["Containers", "Services", "Processes", "Network", "tmux", "Cron"].enumerated() {
+            let tile = app.buttons["tile-\(page.lowercased())"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 10), "no \(page) tile")
+            for _ in 0..<4 where !tile.isHittable { app.swipeUp() }
+            tile.tap()
+            shoot("10\(i)-\(page.lowercased())", after: 3)
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+    }
+
+    private func fixture(_ path: String, _ json: [String: Any]) {
+        let base = ProcessInfo.processInfo.environment["HELM_FIXTURE"] ?? "http://127.0.0.1:3340"
+        var request = URLRequest(url: URL(string: "\(base)/\(path)")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        let done = expectation(description: path)
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 5)
+    }
 }

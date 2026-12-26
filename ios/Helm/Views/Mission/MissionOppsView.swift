@@ -16,18 +16,9 @@ struct MissionOppsView: View {
 
     var body: some View {
         List {
-            if let e = mission.error, mission.data == nil {
-                MissionErrorBanner(message: e).listRowBackground(Color.clear)
-            }
-            if mission.data == nil && mission.error == nil {
-                MissionLoadingRows()
-            }
-            Section {
-                ForEach(visible) { o in
-                    OppRow(opp: o).helmRow()
-                }
-            } header: {
-                HelmSectionHeader(title: headerTitle, trailing: "\(visible.count)")
+            MissionLoadState(mission: mission)
+            if mission.data != nil {
+                results(visible)
             }
         }
         .helmScreen()
@@ -40,14 +31,29 @@ struct MissionOppsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { sourceMenu }
         }
-        .overlay {
-            if mission.data != nil && visible.isEmpty {
-                HelmEmptyState(title: "Nothing here", message: "No \(stage.title.lowercased()) items match.",
-                               showMark: false, systemImage: "scope")
-            }
-        }
+        .onChange(of: source) { Haptics.selection() }
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
+    }
+
+    @ViewBuilder private func results(_ rows: [MissionOpp]) -> some View {
+        if rows.isEmpty {
+            MissionEmptyRow(title: "Nothing here", message: emptyMessage, systemImage: "scope")
+        } else {
+            Section {
+                ForEach(rows) { o in
+                    OppRow(opp: o).helmRow()
+                }
+            } header: {
+                HelmSectionHeader(title: headerTitle, trailing: "\(rows.count)")
+            }
+        }
+    }
+
+    private var emptyMessage: String {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { return "Nothing matches \u{201C}\(q)\u{201D}." }
+        return "No items under \u{201C}\(stage.title)\u{201D} right now."
     }
 
     private var sourceMenu: some View {
@@ -107,38 +113,23 @@ struct MissionOppsView: View {
     }
 }
 
-/// Horizontal stage filter with counts, in the BoxView chip style.
+/// Horizontal stage filter with counts.
 private struct StageChips: View {
     @Binding var stage: OppStage
     let counts: [OppStage: Int]
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: HelmSpace.sm) {
                 ForEach(OppStage.allCases) { s in
-                    chip(s)
+                    HelmFilterChip(title: s.title, count: counts[s] ?? 0, isOn: stage == s) { stage = s }
+                        .accessibilityIdentifier("opp-stage-\(s.rawValue)")
                 }
             }
             .padding(.horizontal, HelmSpace.lg)
-            .padding(.vertical, HelmSpace.sm)
+            .padding(.vertical, HelmSpace.xs)
         }
-        .background(HelmColor.bg.opacity(0.92))
-    }
-
-    private func chip(_ s: OppStage) -> some View {
-        let on = stage == s
-        return Button {
-            stage = s
-            Haptics.tap()
-        } label: {
-            Text("\(s.title) \(counts[s] ?? 0)")
-                .font(HelmFont.mono(.caption2, weight: .semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .foregroundStyle(on ? HelmColor.onLime : HelmColor.textSecondary)
-                .background(Capsule().fill(on ? HelmColor.lime : HelmColor.raised))
-        }
-        .buttonStyle(PressableStyle())
+        .background(HelmColor.bg)
     }
 }
 
@@ -176,7 +167,7 @@ private struct OppActions: View {
     var body: some View {
         if let url = opp.link {
             Button { openURL(url) } label: { Label("Open link", systemImage: "safari") }
-            Button { UIPasteboard.general.string = url.absoluteString } label: { Label("Copy link", systemImage: "link") }
+            Button { MissionNav.copy(url.absoluteString) } label: { Label("Copy link", systemImage: "link") }
         }
         if let f = opp.folderPath {
             MissionFolderActions(nav: nav, path: f)
@@ -188,25 +179,44 @@ private struct OppRowLabel: View {
     let opp: MissionOpp
 
     var body: some View {
-        VStack(alignment: .leading, spacing: HelmSpace.xs) {
-            Text(opp.title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(HelmColor.textPrimary)
-                .lineLimit(2)
-            HStack(spacing: 6) {
-                if let d = opp.deadline {
-                    Text(MissionDate.label(d))
-                        .foregroundStyle(MissionStyle.dueTint(opp.daysLeft))
-                } else if !opp.deadlineNote.isEmpty {
-                    Text(opp.deadlineNote).lineLimit(1)
-                }
-                Text(opp.org.isEmpty ? opp.kind : opp.org).lineLimit(1)
+        HStack(spacing: HelmSpace.md) {
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
+                Text(opp.title)
+                    .font(HelmFont.body)
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .lineLimit(2)
+                meta
+                OppTags(opp: opp)
             }
-            .font(HelmFont.mono(.caption2))
-            .foregroundStyle(HelmColor.muted)
-            OppTags(opp: opp)
+            Spacer(minLength: 0)
+            if let p = opp.checklistProgress {
+                HelmRing(value: p, size: 24, tint: HelmColor.success)
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, HelmSpace.xs)
+    }
+
+    private var meta: some View {
+        HStack(spacing: HelmSpace.sm) {
+            if let d = opp.deadline {
+                Text(MissionStyle.sentence(MissionDate.label(d)))
+                    .foregroundStyle(MissionStyle.dueTint(opp.daysLeft))
+            } else if !opp.deadlineNote.isEmpty {
+                Text(opp.deadlineNote)
+            }
+            Text(opp.org.isEmpty ? opp.kind : opp.org)
+        }
+        .font(HelmFont.caption)
+        .monospacedDigit()
+        .foregroundStyle(HelmColor.muted)
+        .lineLimit(1)
+    }
+}
+
+private extension MissionOpp {
+    /// Ticked share of the checklist, nil without one.
+    var checklistProgress: Double? {
+        subs.isEmpty ? nil : Double(subs.filter(\.done).count) / Double(subs.count)
     }
 }
 
@@ -215,16 +225,23 @@ private struct OppTags: View {
 
     var body: some View {
         HStack(spacing: HelmSpace.xs) {
-            HelmTag(text: MissionStyle.sourceTitle(opp.src).lowercased())
-            if !opp.stage.isEmpty { HelmTag(text: opp.stage, tint: stageTint) }
-            if !opp.fit.isEmpty { HelmTag(text: opp.fit.lowercased(), tint: HelmColor.textSecondary) }
+            HelmTag(text: MissionStyle.sourceTitle(opp.src))
+            if !opp.stage.isEmpty { HelmTag(text: stageTitle, tint: stageTint) }
+            if !opp.fit.isEmpty { HelmTag(text: MissionStyle.sentence(opp.fit)) }
             ForEach(opp.flags.prefix(2), id: \.self) { f in
                 HelmTag(text: f)
             }
             if opp.folder != nil {
-                Image(systemName: "folder").font(.system(.caption2)).foregroundStyle(HelmColor.muted)
+                Image(systemName: "folder")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+                    .accessibilityLabel("Has a folder")
             }
         }
+    }
+
+    private var stageTitle: String {
+        OppStage(rawValue: opp.stage)?.title ?? MissionStyle.sentence(opp.stage)
     }
 
     private var stageTint: Color {
@@ -248,16 +265,16 @@ struct MissionOppDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: HelmSpace.xl) {
+            VStack(alignment: .leading, spacing: HelmSpace.section) {
                 if let o = opp {
-                    OppHeaderCard(opp: o)
+                    if let e = mission.fullError {
+                        HelmErrorCard(message: e, retry: { await mission.loadFull(store.api) })
+                    }
+                    OppHeaderCard(opp: o).fadeSlideIn()
                     OppButtons(opp: o)
                     if !o.subs.isEmpty { OppSubsCard(subs: o.subs) }
-                } else if mission.loadingFull || mission.data == nil {
-                    SkeletonBlock(height: 160, radius: HelmRadius.card)
                 } else {
-                    HelmEmptyState(title: "Not found", message: "This item is no longer in the latest build.",
-                                   showMark: false, systemImage: "scope")
+                    MissionDetailFallback(mission: mission, systemImage: "scope")
                 }
             }
             .padding(.horizontal, HelmSpace.lg)
@@ -266,6 +283,7 @@ struct MissionOppDetailView: View {
         .helmScreen()
         .navigationTitle(opp.map { MissionStyle.sourceTitle($0.src) } ?? "Opportunity")
         .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
     }
 }
@@ -280,14 +298,14 @@ private struct OppHeaderCard: View {
                 .foregroundStyle(HelmColor.textPrimary)
                 .textSelection(.enabled)
             if !opp.org.isEmpty {
-                Text(opp.org).font(.subheadline).foregroundStyle(HelmColor.textSecondary)
+                Text(opp.org).font(HelmFont.subhead).foregroundStyle(HelmColor.textSecondary)
             }
             OppTags(opp: opp)
             OppFacts(opp: opp)
             if !opp.note.isEmpty {
                 Text(opp.note)
-                    .font(.callout)
-                    .foregroundStyle(HelmColor.textPrimary)
+                    .font(HelmFont.body)
+                    .foregroundStyle(HelmColor.prose)
                     .textSelection(.enabled)
             }
         }
@@ -301,7 +319,7 @@ private struct OppFacts: View {
     let opp: MissionOpp
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: HelmSpace.md, verticalSpacing: HelmSpace.sm) {
             if let d = opp.deadline {
                 fact("Deadline", "\(d) (\(MissionDate.label(d)))", tint: MissionStyle.dueTint(opp.daysLeft))
             }
@@ -310,19 +328,21 @@ private struct OppFacts: View {
             if !opp.kind.isEmpty { fact("Kind", opp.kind) }
             if let s = opp.score, s > 0 { fact("Score", String(format: "%.0f", s)) }
             if !opp.when.isEmpty { fact("When", opp.when) }
-            if let f = opp.folder { fact("Folder", f) }
+            if let f = opp.folder { fact("Folder", f, font: HelmFont.mono(.footnote)) }
         }
     }
 
-    private func fact(_ label: String, _ value: String, tint: Color = HelmColor.textPrimary) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
+    private func fact(_ label: String, _ value: String, tint: Color = HelmColor.textPrimary,
+                      font: Font = HelmFont.subhead) -> some View {
+        GridRow {
             Text(label)
-                .font(HelmFont.mono(.caption2))
+                .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.muted)
-                .frame(width: 70, alignment: .leading)
             Text(value)
-                .font(.footnote)
+                .font(font)
+                .monospacedDigit()
                 .foregroundStyle(tint)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -347,7 +367,7 @@ private struct OppButtons: View {
                         Label("New chat", systemImage: "plus.bubble").frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.lime))
+                .buttonStyle(HelmSecondaryButtonStyle())
             }
         }
     }
@@ -356,24 +376,39 @@ private struct OppButtons: View {
 private struct OppSubsCard: View {
     let subs: [OppSub]
 
+    private var doneCount: Int { subs.filter(\.done).count }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: HelmSpace.sm) {
-            HelmSectionHeader(title: "Checklist", trailing: "\(subs.filter(\.done).count)/\(subs.count)")
-            VStack(alignment: .leading, spacing: HelmSpace.sm) {
-                ForEach(Array(subs.enumerated()), id: \.offset) { _, s in
-                    HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
-                        Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(s.done ? HelmColor.success : HelmColor.muted)
-                        Text(s.text)
-                            .font(.footnote)
-                            .foregroundStyle(s.done ? HelmColor.muted : HelmColor.textPrimary)
-                            .strikethrough(s.done)
-                    }
+        VStack(alignment: .leading, spacing: HelmSpace.md) {
+            HStack(spacing: HelmSpace.md) {
+                HelmRing(value: Double(doneCount) / Double(max(1, subs.count)), tint: HelmColor.success)
+                VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+                    Text("Checklist")
+                        .font(HelmFont.headline)
+                        .foregroundStyle(HelmColor.textPrimary)
+                    Text("\(doneCount) of \(subs.count) done")
+                        .font(HelmFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(HelmColor.muted)
                 }
             }
-            .padding(HelmSpace.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .helmCard()
+            ForEach(Array(subs.enumerated()), id: \.offset) { _, s in row(s) }
         }
+        .padding(HelmSpace.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .helmCard()
+    }
+
+    private func row(_ s: OppSub) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
+            Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(s.done ? HelmColor.success : HelmColor.muted)
+                .accessibilityLabel(s.done ? "Done" : "Not done")
+            Text(s.text)
+                .foregroundStyle(s.done ? HelmColor.muted : HelmColor.textPrimary)
+                .strikethrough(s.done)
+        }
+        .font(HelmFont.subhead)
+        .accessibilityElement(children: .combine)
     }
 }

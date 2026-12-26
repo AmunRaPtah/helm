@@ -139,7 +139,7 @@ private struct InfoRow: View {
             if copyable {
                 Button {
                     UIPasteboard.general.string = value
-                    Haptics.tap()
+                    HelmToast.success("Copied")
                 } label: { Label("Copy", systemImage: "doc.on.doc") }
             }
         }

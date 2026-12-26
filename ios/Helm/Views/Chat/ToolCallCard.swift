@@ -123,7 +123,7 @@ private struct PayloadSection: View {
                 Spacer()
                 Button {
                     UIPasteboard.general.string = text
-                    Haptics.tap()
+                    HelmToast.success("Copied")
                 } label: { Image(systemName: "doc.on.doc").font(.caption) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(HelmColor.textSecondary)

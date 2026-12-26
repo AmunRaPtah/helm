@@ -17,7 +17,11 @@ final class MissionStore {
 
     private(set) var summary: MissionSummary?
     private(set) var data: MissionData?
+    /// The summary's last failure (home screen).
     private(set) var error: String?
+    /// The full payload's last failure (every pushed screen). Kept apart from `error`
+    /// because the summary poll clears that one every 30 seconds.
+    private(set) var fullError: String?
     private(set) var lastSync: Date?
     private(set) var rebuilding = false
     private(set) var loadingFull = false
@@ -74,10 +78,11 @@ final class MissionStore {
             summary = d.summary
             DiskCache.saveMission(j)
             error = nil
+            fullError = nil
             lastSync = Date()
         } catch is CancellationError {
         } catch {
-            self.error = APIClient.describe(error)
+            fullError = APIClient.describe(error)
         }
     }
 
@@ -91,13 +96,13 @@ final class MissionStore {
         do {
             let r = try await api.missionRefresh()
             if r["ok"]?.bool == false {
-                error = r["error"]?.string ?? "The box couldn't start a rebuild."
+                HelmToast.error(r["error"]?.string ?? "The box couldn't start a rebuild.")
                 return
             }
         } catch is CancellationError {
             return
         } catch {
-            self.error = APIClient.describe(error)
+            HelmToast.error("Couldn't start a rebuild: \(APIClient.describe(error))")
             await refreshSummary(api)
             return
         }
@@ -131,8 +136,7 @@ final class MissionStore {
             await refreshSummary(api)  // also re-caches the summary without the row
         } catch {
             summary = backup
-            self.error = APIClient.describe(error)
-            Haptics.warning()
+            HelmToast.error("Couldn't update \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
         }
     }
 
@@ -143,7 +147,7 @@ final class MissionStore {
         do {
             try await api.missionAttention(u.item.id, action: "restore")
         } catch {
-            self.error = APIClient.describe(error)
+            HelmToast.error("Couldn't undo: \(APIClient.describe(error))")
         }
         await refreshSummary(api)
     }
@@ -156,7 +160,7 @@ final class MissionStore {
             undo = nil
             Haptics.success()
         } catch {
-            self.error = APIClient.describe(error)
+            HelmToast.error("Couldn't restore: \(APIClient.describe(error))")
         }
         await refreshSummary(api)
     }
@@ -184,6 +188,7 @@ final class MissionStore {
         summary = nil
         data = nil
         error = nil
+        fullError = nil
         undo = nil
         lastSync = nil
         fullFetched = nil

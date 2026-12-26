@@ -46,16 +46,14 @@ struct ChatTitle: View {
         }
     }
 
-    private var spokenState: String { failed ? "stopped on an error" : state.label }
+    private var spokenState: String {
+        if case .waiting = phase { return "offline" }
+        return failed ? "stopped on an error" : state.label
+    }
 
     private var subtitle: String {
-        switch phase {
-        case .connecting: return "Connecting\u{2026}"
-        case .waiting(let s): return "Offline, retrying in \(s)s"
-        case .idle, .live:
-            let agent = session.agentLabel + (session.profile.map { " (\($0))" } ?? "")
-            return session.cwd.isEmpty ? agent : "\(agent) \u{00B7} \(session.shortCwd)"
-        }
+        let agent = session.agentLabel + (session.profile.map { " (\($0))" } ?? "")
+        return session.cwd.isEmpty ? agent : "\(agent) \u{00B7} \(session.shortCwd)"
     }
 }
 

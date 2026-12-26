@@ -140,25 +140,14 @@ private struct CopyButton: View {
     let title: String
     var text: () -> String
 
-    @State private var copied = false
-    @State private var reset: Task<Void, Never>?
-
     var body: some View {
         Button {
             UIPasteboard.general.string = text()
-            Haptics.success()
-            withHelmAnimation(HelmMotion.snappy) { copied = true }
-            reset?.cancel()
-            reset = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard !Task.isCancelled else { return }
-                withHelmAnimation(HelmMotion.snappy) { copied = false }
-            }
+            HelmToast.success("Copied")
         } label: {
-            Label(copied ? "Copied" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(title, systemImage: "doc.on.doc")
                 .font(HelmFont.caption.weight(.medium))
-                .foregroundStyle(copied ? HelmColor.success : HelmColor.textPrimary)
-                .contentTransition(.opacity)
+                .foregroundStyle(HelmColor.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, HelmSpace.md)
                 .frame(minHeight: 44)

@@ -7,6 +7,8 @@ struct MotionDemoView: View {
     @State private var items = [1, 2]
     @State private var expanded = false
     @State private var badge = false
+    @State private var segment = 0
+    @State private var level = 0.3
 
     var body: some View {
         ScrollView {
@@ -54,6 +56,24 @@ struct MotionDemoView: View {
                             .foregroundStyle(HelmColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, HelmSpace.sm)
+                    }
+                }
+
+                section("Segmented, ring and bar", "Selection slides; values move with a smooth spring") {
+                    HelmSegmented(options: [.init(value: 0, label: "List"), .init(value: 1, label: "Grid")],
+                                  selection: $segment)
+                    HStack(spacing: HelmSpace.lg) {
+                        HelmRing(value: level)
+                        HelmBar(value: level)
+                    }
+                    button("Change") { level = level > 0.5 ? 0.3 : 0.9 }
+                }
+
+                section("Notices", "Drop in from the top; swipe up or wait") {
+                    HStack {
+                        button("Success") { HelmToast.success("Copied") }
+                        button("Error") { HelmToast.error("Could not reach the server") }
+                        button("Info") { HelmToast.info("An agent finished") }
                     }
                 }
 

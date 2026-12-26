@@ -6,55 +6,21 @@ import UniformTypeIdentifiers
 /// Also where "Open in Helm" from another app lands.
 struct BoxUploadView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("helm.uploadDir") private var dir = "/root/uploads"
     @State private var inbox = FileInbox.shared
     @State private var transfers = Transfers.shared
     @State private var started: Set<UUID> = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var error: String?
+    @State private var pending: HelmConfirm?
 
     var body: some View {
         List {
-            Section {
-                NavigationLink { DirectoryPicker(selection: $dir, startPath: dir) } label: {
-                    Label {
-                        Text(dir)
-                            .font(HelmFont.mono(.callout))
-                            .foregroundStyle(HelmColor.textPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                    } icon: {
-                        Image(systemName: "folder").foregroundStyle(HelmColor.textSecondary)
-                    }
-                }
-                .helmRow()
-            } header: {
-                HelmSectionHeader(title: "Destination")
-            }
-            Section {
-                Button { Haptics.tap(); DocumentPicker.pickFiles { send($0, owned: true) } } label: {
-                    pickerLabel("Choose files", systemImage: "doc.badge.plus")
-                }
-                .helmRow()
-                Button { Haptics.tap(); DocumentPicker.pickFolders { send($0, owned: false) } } label: {
-                    pickerLabel("Choose a folder", systemImage: "folder.badge.plus")
-                }
-                .helmRow()
-                PhotosPicker(selection: $photoItems, maxSelectionCount: 50, matching: .any(of: [.images, .videos])) {
-                    pickerLabel("Choose photos or videos", systemImage: "photo.on.rectangle")
-                }
-                .helmRow()
-            } header: {
-                HelmSectionHeader(title: "Send")
-            } footer: {
-                Text("Tip: in any app, Share \u{2192} Helm sends a file straight here. Existing files are never overwritten.")
-                    .foregroundStyle(HelmColor.muted)
-            }
+            destinationSection
+            sendSection
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(HelmColor.danger)
-                    .helmRow()
+                HelmErrorCard(message: error, dismiss: { self.error = nil }).controlPlainRow()
             }
             let mine = transfers.items.filter { started.contains($0.id) }
             if !mine.isEmpty {
@@ -74,76 +40,136 @@ struct BoxUploadView: View {
             Task { await sendPhotos(items) }
         }
         .task(id: inbox.pending.count) { drainInbox() }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }.accessibilityIdentifier("upload-done")
+            }
+        }
+        .helmConfirm($pending)
+    }
+
+    private var destinationSection: some View {
+        Section {
+            NavigationLink { DirectoryPicker(selection: $dir, startPath: dir) } label: {
+                HStack(spacing: HelmSpace.md) {
+                    HelmIconTile(systemImage: "folder")
+                    Text(dir)
+                        .font(HelmFont.mono(.callout))
+                        .foregroundStyle(HelmColor.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+            .accessibilityIdentifier("upload-destination")
+            .helmRow()
+        } header: {
+            HelmSectionHeader(title: "Destination")
+        }
+    }
+
+    private var sendSection: some View {
+        Section {
+            Button { Haptics.tap(); DocumentPicker.pickFiles { send($0, owned: true) } } label: {
+                pickerLabel("Choose files", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(.pressable)
+            .helmRow()
+            Button { Haptics.tap(); DocumentPicker.pickFolders { send($0, owned: false) } } label: {
+                pickerLabel("Choose a folder", systemImage: "folder.badge.plus")
+            }
+            .buttonStyle(.pressable)
+            .helmRow()
+            PhotosPicker(selection: $photoItems, maxSelectionCount: 50, matching: .any(of: [.images, .videos])) {
+                pickerLabel("Choose photos or videos", systemImage: "photo.on.rectangle")
+            }
+            .buttonStyle(.pressable)
+            .helmRow()
+        } header: {
+            HelmSectionHeader(title: "Send")
+        } footer: {
+            Text("Tip: in any app, Share \u{2192} Helm sends a file straight here. Existing files are never overwritten.")
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.muted)
+        }
     }
 
     private func pickerLabel(_ title: String, systemImage: String) -> some View {
-        Label {
-            Text(title).foregroundStyle(HelmColor.textPrimary)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(HelmColor.lime)
-        }
+        HelmNavRow(title: title, systemImage: systemImage, chevron: false)
+            .contentShape(Rectangle())
     }
 
     private func row(_ t: Transfer) -> some View {
         HStack(spacing: HelmSpace.md) {
             stateIcon(t)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: HelmSpace.xl)
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 Text(t.name)
-                    .font(.subheadline.weight(.medium))
+                    .font(HelmFont.body)
                     .foregroundStyle(HelmColor.textPrimary)
                     .lineLimit(1)
-                Group {
-                    switch t.state {
-                    case .running:
-                        Text(t.fraction.map { "\(Int($0 * 100))%" + (t.isFolder ? " \u{00B7} \(t.doneFiles)/\(t.totalFiles) files" : "") } ?? "Uploading\u{2026}")
-                    case .done: Text(t.remotePath ?? "")
-                    case .failed(let m): Text(m)
-                    case .cancelled: Text("Cancelled")
-                    }
-                }
-                .font(HelmFont.mono(.caption2))
-                .monospacedDigit()
-                .foregroundStyle(detailTint(t))
-                .lineLimit(2)
-                .truncationMode(.head)
+                Text(detail(t))
+                    .font(isPath(t) ? HelmFont.mono(.caption) : HelmFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(detailTint(t))
+                    .lineLimit(2)
+                    .truncationMode(.head)
                 if t.isRunning, let f = t.fraction {
-                    progressTrack(f)
+                    HelmBar(value: f)
                 }
-            }
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            if let p = t.remotePath {
-                Button { UIPasteboard.general.string = p } label: { Label("Copy path", systemImage: "doc.on.doc") }
             }
             if t.isRunning {
-                Button(role: .destructive) { transfers.cancel(t) } label: { Label("Cancel", systemImage: "xmark") }
+                Button { askCancel(t) } label: {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Cancel \(t.name)")
             }
         }
+        .frame(minHeight: 44)
+        .contextMenu {
+            if let p = t.remotePath {
+                Button {
+                    UIPasteboard.general.string = p
+                    HelmToast.success("Path copied")
+                } label: { Label("Copy path", systemImage: "doc.on.doc") }
+            }
+            if t.isRunning {
+                Button(role: .destructive) { askCancel(t) } label: { Label("Cancel", systemImage: "xmark") }
+            }
+        }
+    }
+
+    private func isPath(_ t: Transfer) -> Bool {
+        if case .done = t.state { return true }
+        return false
+    }
+
+    private func detail(_ t: Transfer) -> String {
+        switch t.state {
+        case .running:
+            guard let f = t.fraction else { return "Uploading\u{2026}" }
+            return "\(Int(f * 100))%" + (t.isFolder ? " \u{00B7} \(t.doneFiles)/\(t.totalFiles) files" : "")
+        case .done: return t.remotePath ?? ""
+        case .failed(let m): return m
+        case .cancelled: return "Cancelled"
+        }
+    }
+
+    private func askCancel(_ t: Transfer) {
+        pending = HelmConfirm(title: "Cancel \(t.name)?", message: "The upload stops where it is.",
+                              button: "Cancel upload") { transfers.cancel(t) }
     }
 
     @ViewBuilder private func stateIcon(_ t: Transfer) -> some View {
         switch t.state {
-        case .running: ProgressView().controlSize(.small).tint(HelmColor.lime)
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.lime)
+        case .running: PulseDot()
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
         case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(HelmColor.danger)
         case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(HelmColor.muted)
         }
-    }
-
-    private func progressTrack(_ f: Double) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(HelmColor.fill)
-                Capsule()
-                    .fill(HelmColor.lime)
-                    .frame(width: max(2, min(1, max(0, f)) * geo.size.width))
-            }
-        }
-        .frame(height: 3)
-        .helmAnimation(HelmMotion.gentle, value: f)
-        .accessibilityHidden(true)
     }
 
     private func detailTint(_ t: Transfer) -> Color {
@@ -172,7 +198,7 @@ struct BoxUploadView: View {
         for item in items {
             if let f = try? await item.loadTransferable(type: PhotoFile.self) { urls.append(f.url) }
         }
-        error = urls.count < items.count ? "\(items.count - urls.count) item(s) couldn't be loaded from Photos" : nil
+        error = urls.count < items.count ? "\(items.count - urls.count) of \(items.count) couldn't be loaded from Photos." : nil
         send(urls, owned: true)
     }
 }

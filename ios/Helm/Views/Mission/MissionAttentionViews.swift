@@ -22,17 +22,27 @@ struct AttentionSection: View {
             if items.count > collapsedCount + 1 {
                 Button {
                     Haptics.tap()
-                    expanded.toggle()
+                    withHelmAnimation(HelmMotion.smooth) { expanded.toggle() }
                 } label: {
-                    Text(expanded ? "Show fewer" : "Show all \(items.count)")
-                        .font(HelmFont.mono(.caption, weight: .semibold))
-                        .foregroundStyle(HelmColor.lime)
+                    HStack {
+                        Text(expanded ? "Show fewer" : "Show all \(items.count)")
+                            .font(HelmFont.subhead)
+                            .foregroundStyle(HelmColor.textSecondary)
+                        Spacer(minLength: HelmSpace.sm)
+                        DisclosureChevron(isExpanded: expanded).foregroundStyle(HelmColor.muted)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.pressable)
+                .accessibilityIdentifier("attention-more-\(priority.rawValue)")
                 .helmRow()
             }
         } header: {
-            HStack(spacing: 6) {
-                Circle().fill(MissionStyle.priorityTint(priority)).frame(width: 6, height: 6)
+            HStack(spacing: HelmSpace.sm) {
+                Circle().fill(MissionStyle.priorityTint(priority))
+                    .frame(width: HelmSpace.sm, height: HelmSpace.sm)
+                    .accessibilityHidden(true)
                 HelmSectionHeader(title: isFirst ? "Needs you \u{00B7} \(priority.title)" : priority.title,
                                   trailing: "\(items.count)")
             }
@@ -47,13 +57,14 @@ struct AttentionRow: View {
     let item: AttentionItem
 
     var body: some View {
-        Button(action: activate) { AttentionRowLabel(item: item) }
-            .buttonStyle(PressableStyle())
+        Button(action: activate) { AttentionRowLabel(item: item, opens: opens) }
+            .buttonStyle(.pressable)
+            .accessibilityIdentifier("attention-\(item.id)")
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button { done() } label: { Label("Done", systemImage: "checkmark") }
                     .tint(HelmColor.raised)
                 Button { snooze(1) } label: { Label("1 day", systemImage: "moon.zzz") }
-                    .tint(HelmColor.warning)
+                    .tint(HelmColor.raised)
             }
             .swipeActions(edge: .leading) {
                 Button { snooze(7) } label: { Label("1 week", systemImage: "calendar") }
@@ -63,7 +74,9 @@ struct AttentionRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        Button { activate() } label: { Label(openTitle, systemImage: "arrow.up.forward.square") }
+        if opens {
+            Button { activate() } label: { Label(openTitle, systemImage: "arrow.up.forward.square") }
+        }
         Button { done() } label: { Label("Done", systemImage: "checkmark.circle") }
         Menu {
             Button("1 day") { snooze(1) }
@@ -73,7 +86,12 @@ struct AttentionRow: View {
         } label: {
             Label("Snooze", systemImage: "moon.zzz")
         }
-        Button { UIPasteboard.general.string = item.title } label: { Label("Copy title", systemImage: "doc.on.doc") }
+        Button { MissionNav.copy(item.title) } label: { Label("Copy title", systemImage: "doc.on.doc") }
+    }
+
+    /// Some rows only carry a title; `activate()` has nowhere to take them.
+    private var opens: Bool {
+        item.kind == "box" || item.kind == "task" || !(item.ref ?? "").isEmpty
     }
 
     private var openTitle: String {
@@ -95,6 +113,7 @@ struct AttentionRow: View {
     /// Box alerts jump to the Box tab, summary rows drill into the matching list,
     /// tasks show their body, single opportunities open their detail.
     private func activate() {
+        guard opens else { return }
         Haptics.tap()
         if item.kind == "box" {
             HelmRouter.shared.show(tab: HelmTab.box)
@@ -114,69 +133,74 @@ struct AttentionRow: View {
 
 private struct AttentionRowLabel: View {
     let item: AttentionItem
+    let opens: Bool
 
     var body: some View {
         HStack(spacing: HelmSpace.md) {
-            MissionIconBadge(systemImage: item.icon, tint: MissionStyle.priorityTint(item.priority))
-            VStack(alignment: .leading, spacing: 3) {
+            HelmIconTile(systemImage: item.icon)
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
                 Text(item.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(HelmFont.body)
                     .foregroundStyle(HelmColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 subtitle
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(HelmColor.muted)
+            if opens {
+                Image(systemName: "chevron.right")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(HelmColor.muted)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
 
     private var subtitle: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: HelmSpace.sm) {
             if let due = item.due {
-                Text(MissionDate.label(due))
+                Text(MissionStyle.sentence(MissionDate.label(due)))
                     .foregroundStyle(MissionStyle.dueTint(MissionDate.daysFromToday(due)))
             }
             if let st = item.stage, !st.isEmpty {
-                Text(st)
+                Text(MissionStyle.sentence(st))
             }
             Text(item.org.isEmpty ? kindLabel : item.org)
-                .lineLimit(1)
         }
-        .font(HelmFont.mono(.caption2))
+        .font(HelmFont.caption)
+        .monospacedDigit()
         .foregroundStyle(HelmColor.muted)
+        .lineLimit(1)
     }
 
     private var kindLabel: String {
-        item.kind == "box" ? "box" : MissionStyle.sourceTitle(item.kind).lowercased()
+        item.kind == "box" ? "Box" : MissionStyle.sourceTitle(item.kind)
     }
 }
 
-/// "N hidden · Restore all" under the queue.
+/// "N hidden" and "Restore all" under the queue.
 struct HiddenFooter: View {
     let count: Int
     let restore: () -> Void
 
     var body: some View {
         Section {
-            HStack {
-                Text("\(count) hidden (done or snoozed)")
-                    .font(HelmFont.mono(.caption))
+            HStack(spacing: HelmSpace.md) {
+                Text("\(count) done or snoozed")
+                    .font(HelmFont.subhead)
+                    .monospacedDigit()
                     .foregroundStyle(HelmColor.muted)
-                Spacer()
+                Spacer(minLength: 0)
                 Button("Restore all") {
                     Haptics.tap()
                     restore()
                 }
-                .font(HelmFont.mono(.caption, weight: .semibold))
-                .foregroundStyle(HelmColor.lime)
-                .buttonStyle(.borderless)
+                .buttonStyle(HelmSecondaryButtonStyle())
+                .accessibilityIdentifier("mission-restore-all")
             }
-            .listRowBackground(Color.clear)
+            .missionPlainRow()
         }
     }
 }
@@ -189,26 +213,30 @@ struct UndoToast: View {
 
     var body: some View {
         HStack(spacing: HelmSpace.md) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
-            VStack(alignment: .leading, spacing: 1) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(HelmColor.success)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
                 Text(label)
-                    .font(.footnote.weight(.semibold))
+                    .font(HelmFont.subhead)
                     .foregroundStyle(HelmColor.textPrimary)
                 Text(title)
-                    .font(HelmFont.mono(.caption2))
+                    .font(HelmFont.caption)
                     .foregroundStyle(HelmColor.muted)
-                    .lineLimit(1)
             }
+            .lineLimit(1)
             Spacer(minLength: 0)
             Button("Undo") {
                 Haptics.tap()
                 undo()
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(HelmColor.lime)
+            .buttonStyle(HelmSecondaryButtonStyle())
+            .accessibilityIdentifier("mission-undo")
         }
-        .padding(HelmSpace.md)
-        .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
+        .padding(.leading, HelmSpace.lg)
+        .padding(.trailing, HelmSpace.sm)
+        .padding(.vertical, HelmSpace.sm)
+        .helmCard(fill: HelmColor.raised)
     }
 }
 
@@ -227,16 +255,16 @@ struct MissionTaskSheet: View {
                     Text(title)
                         .font(HelmFont.headline)
                         .foregroundStyle(HelmColor.textPrimary)
-                    HStack(spacing: 6) {
-                        HelmTag(text: priority.title.lowercased(), tint: MissionStyle.priorityTint(priority))
+                    HStack(spacing: HelmSpace.sm) {
+                        HelmTag(text: priority.title, tint: MissionStyle.priorityTint(priority))
                         if let due {
-                            HelmTag(text: "due \(MissionDate.label(due))",
-                                       tint: MissionStyle.dueTint(MissionDate.daysFromToday(due)))
+                            HelmTag(text: "Due \(MissionDate.label(due))",
+                                    tint: MissionStyle.dueTint(MissionDate.daysFromToday(due)))
                         }
                     }
                     Text(formatted)
-                        .font(.callout)
-                        .foregroundStyle(HelmColor.textPrimary)
+                        .font(HelmFont.body)
+                        .foregroundStyle(HelmColor.prose)
                         .textSelection(.enabled)
                         .tint(HelmColor.lime)
                 }
@@ -251,8 +279,9 @@ struct MissionTaskSheet: View {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { UIPasteboard.general.string = detail } label: { Image(systemName: "doc.on.doc") }
-                        .accessibilityLabel("Copy")
+                    Button { MissionNav.copy(detail) } label: { Image(systemName: "doc.on.doc") }
+                        .accessibilityLabel("Copy details")
+                        .disabled(detail.isEmpty)
                 }
             }
         }

@@ -19,6 +19,7 @@ struct ChatView: View {
 
     var body: some View {
         ChatScroll(model: model, accent: accent, showToolDetails: showToolDetails)
+            .overlay(alignment: .top) { ConnectionPill(stream: model.stream) }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .environment(model)
             .navigationBarTitleDisplayMode(.inline)
@@ -45,11 +46,13 @@ struct ChatView: View {
             }
             .onAppear {
                 visible = true
+                store.visibleChat = model.session.id
                 model.start()
                 Task { await model.refreshSession() }
             }
             .onDisappear {
                 visible = false
+                if store.visibleChat == model.session.id { store.visibleChat = nil }
                 TabShell.shared.isReceded = false
                 model.stop()
             }
@@ -126,10 +129,11 @@ struct ChatView: View {
             Button { showInfo = true } label: { Label("Chat info", systemImage: "info.circle") }
             Button {
                 UIPasteboard.general.string = model.session.tmuxAttachCommand
-                Haptics.tap()
+                HelmToast.success("Copied")
             } label: { Label("Copy tmux attach", systemImage: "terminal") }
             Button {
                 UIPasteboard.general.string = model.session.cwd
+                HelmToast.success("Copied")
             } label: { Label("Copy working directory", systemImage: "folder") }
             Toggle(isOn: $showToolDetails) { Label("Show every tool call", systemImage: "list.bullet.rectangle") }
             if model.isRunning {
@@ -326,7 +330,7 @@ private struct LiveAssistantRow: View {
             .contextMenu {
                 Button {
                     UIPasteboard.general.string = live.text
-                    Haptics.tap()
+                    HelmToast.success("Copied")
                 } label: { Label("Copy", systemImage: "doc.on.doc") }
             }
     }

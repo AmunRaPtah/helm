@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var inbox = CertInbox.shared
     @State private var p12Password = ""
     @State private var certError: String?
+    @State private var pending: HelmConfirm?
     @AppStorage("helm.chat.showToolDetails") private var showToolDetails = false
 
     private var draft: ServerConfig { ServerConfig(urlString: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -56,16 +57,20 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: revealToken ? "eye.slash" : "eye")
                             .foregroundStyle(HelmColor.textSecondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.pressable)
+                    .accessibilityLabel(revealToken ? "Hide token" : "Show token")
                     if token.isEmpty {
                         Button("Paste") {
                             Haptics.tap()
                             if let s = UIPasteboard.general.string { token = s.trimmingCharacters(in: .whitespacesAndNewlines) }
                         }
                         .buttonStyle(.borderless)
-                        .font(.subheadline.weight(.semibold))
-                        .tint(HelmColor.lime)
+                        .font(HelmFont.body.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .tint(HelmColor.textPrimary)
                     }
                 }
             } header: {
@@ -80,14 +85,17 @@ struct SettingsView: View {
                 if let certName {
                     LabeledContent("Installed") {
                         Text(certName)
-                            .font(HelmFont.mono(.callout))
+                            .font(HelmFont.body)
                             .foregroundStyle(HelmColor.textSecondary)
                     }
                     .foregroundStyle(HelmColor.textPrimary)
                     Button("Remove certificate", role: .destructive) {
-                        Haptics.warning()
-                        ClientIdentity.remove()
-                        self.certName = nil
+                        pending = HelmConfirm(title: "Remove the certificate?",
+                                              message: "The public https address stops working until you import it again.",
+                                              button: "Remove") {
+                            ClientIdentity.remove()
+                            self.certName = nil
+                        }
                     }
                 } else if inbox.pending != nil {
                     // Inline rather than an alert: an alert raised while the file picker is
@@ -129,7 +137,7 @@ struct SettingsView: View {
                 }
                 if let certError {
                     Label {
-                        Text(certError).font(HelmFont.mono(.caption))
+                        Text(certError).font(HelmFont.caption)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
@@ -146,14 +154,14 @@ struct SettingsView: View {
 
             Section {
                 Toggle(isOn: $showToolDetails) {
-                    Label("Show raw tool output", systemImage: "terminal")
+                    Label("Show every tool call", systemImage: "list.bullet.rectangle")
                         .foregroundStyle(HelmColor.textPrimary)
                 }
                 .tint(HelmColor.lime)
             } header: {
                 HelmSectionHeader(title: "Chat")
             } footer: {
-                Text("Off: while the agent works you see an animation for each kind of step (shell, reading, editing, searching, web, helpers), and finished steps fold into one line. Tap that line to see the commands and output. On: every tool call is shown as its own card.")
+                Text("Off: each turn is one card with its steps, and a tap opens a step's output. On: every tool call gets its own card.")
                     .foregroundStyle(HelmColor.muted)
             }
             .helmRow()
@@ -191,14 +199,14 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version") {
                         Text(Bundle.main.shortVersion)
-                            .font(HelmFont.mono(.callout))
+                            .font(HelmFont.body)
                             .foregroundStyle(HelmColor.textSecondary)
                     }
                     .contentShape(Rectangle())
                     .onLongPressGesture { Haptics.tap(); showMotion = true }
                     LabeledContent("Protocol") {
                         Text("v1")
-                            .font(HelmFont.mono(.callout))
+                            .font(HelmFont.body)
                             .foregroundStyle(HelmColor.textSecondary)
                     }
                 } header: {
@@ -210,6 +218,7 @@ struct SettingsView: View {
         }
         .helmScreen()
         .tint(HelmColor.lime)
+        .helmConfirm($pending)
         .navigationDestination(isPresented: $showMotion) { MotionDemoView() }
         .navigationTitle(isOnboarding ? "Welcome" : "Settings")
         .navigationBarTitleDisplayMode(isOnboarding ? .large : .inline)

@@ -6,6 +6,8 @@ enum APIError: LocalizedError {
     case http(Int, String)
     case decoding(String)
     case transport(String)
+    /// No connection could be made, so the server never saw the request.
+    case unreachable(String)
 
     var errorDescription: String? {
         switch self {
@@ -17,7 +19,7 @@ enum APIError: LocalizedError {
             let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
             return b.isEmpty ? "Server error \(code)." : "Server error \(code): \(b.prefix(200))"
         case .decoding(let m): return "Unexpected response: \(m)"
-        case .transport(let m): return m
+        case .transport(let m), .unreachable(let m): return m
         }
     }
 

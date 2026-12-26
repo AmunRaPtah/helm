@@ -197,3 +197,39 @@ Rules:
   numbers, scrolls both ways and draws only the visible lines.
 - ANSI colours map to our tokens. Output of a failed step is `danger`.
 - The footer shows the exit code only when it is known, then the duration.
+
+## Box
+
+The tab opens on one card per machine: icon tile, name, address, a still dot with a word
+(Online, Needs attention, Offline, Checking), and thin CPU, memory and disk bars. Bars are
+neutral until they pass a warning level. A tap pushes the machine's page. A long press offers
+the terminal, the ssh command and, for the PC only, a restart. The server can't be restarted
+from Helm.
+
+Machine pages use an inline title with the hostname. `BoxView` and `PCView` start from the
+data the cards already hold, so they never open on a skeleton if the card was filled in.
+
+Mission links go through `HelmRouter.machineRequest`, which skips the cards.
+
+## Connection, waiting messages and notices
+
+- **Connection pill** (`ConnectionPill`): hangs 8 under the chat's header. "Reconnecting…" in
+  warning with a spinner, tap to try at once; "Connected" in success, gone after 1.5 s. It follows
+  `SessionStream.isOffline`, which does not flicker with every attempt.
+- **Waiting messages**: a message written without a connection shows a clock and "Pending", with
+  Cancel. It is kept on disk and goes out by itself, in order. Only messages that certainly never
+  left the phone do this: the server does not filter duplicates, so a timeout or a lost reply
+  shows "Not sent" with Retry instead.
+- **Notices** (`HelmToast`): results of an action the user cannot see on the screen itself, such as
+  "Copied" or a failed pin. Success and error play their own haptic; do not add a second one.
+  An agent that finishes while its chat is not open gets an info notice with a way to open it,
+  unless the user stopped it.
+
+## Mission
+
+- Tasks carry no status, so they are grouped by what needs doing: Overdue, Due within a week,
+  Due later, then undated ones by priority. Rings show only real progress: a campaign goal or an
+  opportunity's checklist.
+- The tab badge counts urgent items only. A row that opens nothing has no chevron.
+- Healthy numbers are neutral; colour marks only what needs attention.
+- Done and Dismiss can be undone from a bar that sits clear of the tab bar.
