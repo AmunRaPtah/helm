@@ -68,6 +68,8 @@ final class ChatModel {
     /// Newest seq applied (deltas included; Transcript.maxSeq skips live deltas).
     @ObservationIgnored private var seenSeq = 0
     @ObservationIgnored private var isSendingHeld = false
+    /// Messages handed to the server whose answer isn't in yet.
+    @ObservationIgnored private var inFlight: Set<UUID> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var cacheLoaded = false
@@ -193,6 +195,7 @@ final class ChatModel {
         seenSeq = max(seenSeq, log.lastSeq, built.maxSeq)
         hasOlder = (log.events.first?.seq ?? 0) > 1
         restoreQueue(from: log.events)
+        dropDelivered()
         if session.awaitsAutoTitle, built.items.contains(where: \.isUser) { scheduleTitleRefresh() }
     }
 
@@ -258,6 +261,7 @@ final class ChatModel {
         await rebuild()
         seenSeq = max(seenSeq, page.compactMap(\.seq).max() ?? 0)
         restoreQueue(from: page)
+        dropDelivered()
         schedulePersist()
     }
 
@@ -404,6 +408,7 @@ final class ChatModel {
 
     private func reconcilePending(_ e: HelmEvent) {
         guard !pending.isEmpty else { return }
+        defer { saveOutbox() }
         if let i = pending.firstIndex(where: { ($0.queueId != nil && $0.queueId == e.queueId) || $0.clientId == e.clientId }) {
             pending.remove(at: i)
             return
@@ -422,7 +427,11 @@ final class ChatModel {
 
     private func markQueued(_ e: HelmEvent) {
         if let i = pending.firstIndex(where: { $0.clientId == e.clientId }) {
+            // The server has it, whatever became of the answer to our request.
             pending[i].queueId = e.queueId
+            pending[i].failed = false
+            pending[i].held = false
+            saveOutbox()
         } else if !pending.contains(where: { $0.queueId == e.queueId }) {
             // Queued from another device, or before the app was relaunched.
             pending.append(PendingMessage(id: UUID(uuidString: e.clientId ?? "") ?? UUID(),
@@ -439,6 +448,14 @@ final class ChatModel {
         for e in events where e.type == "queued" {
             if let q = e.queueId, !done.contains(q) { markQueued(e) }
         }
+    }
+
+    /// A message kept as "Not sent" may have landed after all: its echo says so.
+    private func dropDelivered() {
+        guard pending.contains(where: \.failed) else { return }
+        let landed = Set(rawEvents.filter { $0.type == "user" }.compactMap(\.clientId))
+        pending.removeAll { $0.failed && landed.contains($0.clientId) }
+        saveOutbox()
     }
 
     // MARK: Actions
@@ -463,22 +480,30 @@ final class ChatModel {
         } else if await !attempt(msg) {
             // The stream still thought it was connected; make it find out, and
             // send this once it is back.
-            hold(msg.id)
             if stream.isRunning { stream.reconnectNow() } else { start() }
         }
     }
 
-    /// Sends one message. False only when it certainly never reached the server;
-    /// any other failure marks it failed, so nothing is ever sent twice unasked.
+    /// Sends one message. False only when it certainly never reached the server,
+    /// and then it is held again; any other failure marks it failed, so nothing is ever sent twice unasked.
     private func attempt(_ msg: PendingMessage) async -> Bool {
+        inFlight.insert(msg.id)
+        saveOutbox()
         do {
             try await api.send(session.id, text: msg.text, attachments: msg.attachments, clientId: msg.clientId)
+            inFlight.remove(msg.id)
+            saveOutbox()
             banner = nil
             if !stream.isRunning, store?.visibleChat == session.id { start() }
         } catch APIError.unreachable(_) {
+            inFlight.remove(msg.id)
+            hold(msg.id)
             return false
         } catch {
-            if let i = pending.firstIndex(where: { $0.id == msg.id }) { pending[i].failed = true }
+            inFlight.remove(msg.id)
+            // Already echoed or queued: it did land, only the answer was lost.
+            if let i = pending.firstIndex(where: { $0.id == msg.id && $0.queueId == nil }) { pending[i].failed = true }
+            saveOutbox()
             banner = APIClient.describe(error)
             Haptics.warning()
         }
@@ -491,14 +516,18 @@ final class ChatModel {
         saveOutbox()
     }
 
-    /// `sending` is kept as "Not sent": if the app dies before the answer, the
-    /// message comes back with Retry instead of going out a second time.
-    private func saveOutbox(sending: PendingMessage? = nil) {
-        var out = pending.filter(\.held)
-        if var msg = sending {
-            msg.held = false
-            msg.failed = true
-            out.insert(msg, at: 0)
+    /// Keeps everything the server hasn't confirmed. One on its way is stored as
+    /// "Not sent": if the app dies before the answer, the message comes back
+    /// with Retry instead of going out a second time.
+    private func saveOutbox() {
+        // After a server change this chat is gone, and so is its outbox.
+        guard store?.owns(self) == true else { return }
+        let out = pending.compactMap { p -> PendingMessage? in
+            if p.held || p.failed { return p }
+            guard inFlight.contains(p.id), p.queueId == nil else { return nil }
+            var kept = p
+            kept.failed = true
+            return kept
         }
         guard !out.isEmpty || store?.outbox[session.id] != nil else { return }
         store?.setOutbox(out, for: session.id)
@@ -510,7 +539,7 @@ final class ChatModel {
         guard !isSendingHeld, !isExited, reachable || !stream.isOffline else { return }
         isSendingHeld = true
         defer { isSendingHeld = false }
-        while let i = pending.firstIndex(where: \.held) {
+        while store?.owns(self) == true, let i = pending.firstIndex(where: \.held) {
             let msg = pending[i]
             if rawEvents.contains(where: { $0.clientId == msg.clientId && ($0.type == "user" || $0.type == "queued") }) {
                 pending.remove(at: i)
@@ -518,12 +547,7 @@ final class ChatModel {
                 continue
             }
             pending[i].held = false
-            saveOutbox(sending: msg)
-            guard await attempt(msg) else {
-                hold(msg.id)
-                return
-            }
-            saveOutbox()
+            guard await attempt(msg) else { return }
         }
     }
 
@@ -572,6 +596,8 @@ final class ChatModel {
             store?.upsert(s)
             banner = nil
             stream.reconnectNow()
+            // Written before the chat ended: they waited for this.
+            await sendHeld(reachable: true)
         } catch {
             banner = APIClient.describe(error)
         }

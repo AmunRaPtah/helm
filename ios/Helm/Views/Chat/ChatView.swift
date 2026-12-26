@@ -187,6 +187,7 @@ private struct ChatScroll: View {
                 .coordinateSpace(name: bottomFollowViewport)
                 .startsAtBottom()
                 .scrollDismissesKeyboard(.interactively)
+                .onUserDrag { follower.cancelJump() }
                 .opacity(ready ? 1 : 0)
                 .onPreferenceChange(BottomFollowKey.self) { m in
                     // Content grew (or the keyboard moved): stay pinned if following.
@@ -370,7 +371,7 @@ private struct PendingList: View {
 
     var body: some View {
         ForEach(model.pending) { p in
-            PendingBubble(message: p, accent: accent, reconnecting: model.isReconnecting,
+            PendingBubble(message: p, accent: accent, reconnecting: model.isReconnecting, exited: model.isExited,
                           onRetry: { Task { await model.retry(p) } },
                           onDiscard: { model.discard(p) },
                           onCancel: { Task { await model.cancelQueued(p) } })

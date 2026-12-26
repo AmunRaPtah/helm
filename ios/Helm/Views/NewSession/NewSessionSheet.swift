@@ -54,7 +54,7 @@ struct NewSessionSheet: View {
 
                 Section {
                     NavigationLink {
-                        DirectoryPicker(selection: $cwd, startPath: pickerStart, pc: harness?.isPC ?? false)
+                        DirectoryPicker(selection: $cwd, startPath: pickerStart, pc: harness?.isPC ?? false, remembers: true)
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 3) {

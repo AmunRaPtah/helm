@@ -288,6 +288,9 @@ struct APIClient {
         return v["path"]?.string ?? dst
     }
 
+    /// Off until the server has `/box/fs/copy` (branch helm-server-additions).
+    static let canCopyFiles = false
+
     /// Copies a file or a whole folder on the box; never overwrites (409).
     func fsCopy(_ src: String, to dst: String) async throws -> String {
         var req = try makeRequest("POST", "/box/fs/copy", query: [], auth: true)

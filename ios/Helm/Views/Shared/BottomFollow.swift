@@ -92,6 +92,9 @@ final class BottomFollower {
         hasUnseen = false
     }
 
+    /// The user took over: scrolling up counts again, even mid-jump.
+    func cancelJump() { jumpEnds = .distantPast }
+
     func noteNew() {
         if !following, !hasUnseen { hasUnseen = true }
     }
@@ -103,6 +106,19 @@ final class BottomFollower {
 }
 
 extension View {
+    /// Runs when a finger starts moving the scroll view. iOS 17 has no scroll
+    /// phases, and a drag gesture there would compete with the scrolling.
+    @ViewBuilder
+    func onUserDrag(_ action: @escaping () -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onScrollPhaseChange { _, phase in
+                if phase == .interacting { action() }
+            }
+        } else {
+            self
+        }
+    }
+
     /// Open scrolled to the bottom without pinning to the bottom when content
     /// grows. The one-argument `defaultScrollAnchor(.bottom)` also governs
     /// size changes, which drags the reader along with new output. iOS 17 has

@@ -117,17 +117,20 @@ struct FileBrowserView: View {
         Button { destination = MoveRequest(kind: .move, entries: [e]) } label: {
             Label("Move\u{2026}", systemImage: "folder")
         }
-        Button { destination = MoveRequest(kind: .copy, entries: [e]) } label: {
-            Label("Copy\u{2026}", systemImage: "plus.square.on.square")
+        if APIClient.canCopyFiles {
+            Button { destination = MoveRequest(kind: .copy, entries: [e]) } label: {
+                Label("Copy\u{2026}", systemImage: "plus.square.on.square")
+            }
         }
     }
 
     private var actions: [FileAction] {
-        [
+        let copy = FileAction(title: "Copy", systemImage: "plus.square.on.square") {
+            destination = MoveRequest(kind: .copy, entries: picked)
+        }
+        return [
             FileAction(title: "Move", systemImage: "folder") { destination = MoveRequest(kind: .move, entries: picked) },
-            FileAction(title: "Copy", systemImage: "plus.square.on.square") {
-                destination = MoveRequest(kind: .copy, entries: picked)
-            },
+        ] + (APIClient.canCopyFiles ? [copy] : []) + [
             FileAction(title: "Download", systemImage: "arrow.down.circle") {
                 for e in picked { transfers.download(e, api: store.api) }
                 endSelection()

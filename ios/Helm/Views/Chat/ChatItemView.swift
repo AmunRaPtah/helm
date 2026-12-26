@@ -88,6 +88,8 @@ struct PendingBubble: View {
     let accent: Color
     /// The runner is being restarted to take this message; it is still sending, not failed.
     var reconnecting = false
+    /// The chat ended: a waiting message goes out only after Resume.
+    var exited = false
     var onRetry: () -> Void
     var onDiscard: () -> Void
     var onCancel: () -> Void = {}
@@ -109,9 +111,9 @@ struct PendingBubble: View {
                 .buttonStyle(.borderless)
             } else if message.held {
                 HStack(spacing: HelmSpace.md) {
-                    Label("Pending", systemImage: "clock")
+                    Label(exited ? "Sends after Resume" : "Pending", systemImage: "clock")
                         .foregroundStyle(HelmColor.textSecondary)
-                        .accessibilityLabel("Pending, sends when you are back online")
+                        .accessibilityLabel(exited ? "Pending, sends after you resume the chat" : "Pending, sends when you are back online")
                     Button("Cancel", role: .destructive, action: onDiscard)
                         .foregroundStyle(HelmColor.textSecondary)
                         .frame(minWidth: 44, minHeight: 44)

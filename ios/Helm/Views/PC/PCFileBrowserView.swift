@@ -18,6 +18,7 @@ struct PCFileBrowserView: View {
     @State private var drives: [PCDrive] = []
     @State private var loaded = false
     @State private var loading = false
+    @State private var reloadPending = false
     @State private var offline = false
     @State private var error: String?
     @State private var filter = ""
@@ -267,9 +268,13 @@ struct PCFileBrowserView: View {
     }
 
     private func load() async {
-        guard !loading else { return }
+        // Asked again mid-load (an upload finished, say): run once more after.
+        if loading { reloadPending = true; return }
         loading = true
-        defer { loading = false }
+        defer {
+            loading = false
+            if reloadPending { reloadPending = false; Task { await load() } }
+        }
         do {
             if let path {
                 let l = try await store.api.pcList(path)

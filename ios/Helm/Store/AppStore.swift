@@ -77,7 +77,7 @@ final class AppStore {
             }
             for s in list {
                 chats[s.id]?.mergeSession(s)
-                if outbox[s.id] != nil { Task { await chat(for: s).sendHeld(reachable: true) } }
+                if outbox[s.id]?.contains(where: \.held) == true { Task { await chat(for: s).sendHeld(reachable: true) } }
             }
         } catch is CancellationError {
         } catch {
@@ -102,6 +102,9 @@ final class AppStore {
     }
 
     func expectStop(_ id: String) { stopped.insert(id) }
+
+    /// False once the chat was deleted or the server changed under it.
+    func owns(_ chat: ChatModel) -> Bool { chats[chat.session.id] === chat }
 
     func setOutbox(_ messages: [PendingMessage], for id: String) {
         outbox[id] = messages.isEmpty ? nil : messages

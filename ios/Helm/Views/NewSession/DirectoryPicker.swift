@@ -8,6 +8,8 @@ struct DirectoryPicker: View {
     var prompt = "Use this folder"
     /// Shows Cancel, for when nothing pushed this screen.
     var inSheet = false
+    /// Only folders picked for a new chat belong in its recents.
+    var remembers = false
     /// Called with the chosen folder, before the picker closes.
     var onChoose: ((String) -> Void)? = nil
 
@@ -230,7 +232,7 @@ struct DirectoryPicker: View {
 
     private func choose(_ p: String) {
         selection = p
-        Recents.add(p)
+        if remembers { Recents.add(p) }
         Haptics.tap()
         onChoose?(p)
         dismiss()
