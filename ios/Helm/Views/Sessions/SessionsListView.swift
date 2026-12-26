@@ -18,6 +18,8 @@ struct SessionsListView: View {
     /// Grouped, filtered rows. Rebuilt only when the sessions, filter or
     /// search change, not on every render (the list polls every 4 s).
     @State private var groups: [SessionGroup] = []
+    /// Pairs a row's avatar with the chat it opens.
+    @Namespace private var zoom
     @State private var archived: [Session] = []
 
     /// Actions that ask first.
@@ -48,6 +50,8 @@ struct SessionsListView: View {
                 .helmTabRoot(HelmTab.chats)
                 .navigationDestination(for: String.self) { id in
                     ChatScreen(sessionId: id)
+                        .helmPushed()
+                        .helmZoomDestination(id, in: zoom)
                 }
         }
         .sheet(isPresented: $showNew) {
@@ -267,7 +271,7 @@ struct SessionsListView: View {
             // Replaces rather than appends, so a double tap cannot open two screens.
             path = [s.id]
         } label: {
-            SessionRow(session: s)
+            SessionRow(session: s, zoom: zoom)
         }
         .buttonStyle(.pressable)
         .accessibilityIdentifier("chat-\(s.id)")

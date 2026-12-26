@@ -55,7 +55,7 @@ struct FileBrowserView: View {
             }
             .helmConfirm($confirm)
             .photoUploads(isPresented: $showPhotos) { upload($0, owned: true) }
-            .navigationDestination(item: $jumpPath) { FileBrowserView(path: $0) }
+            .navigationDestination(item: $jumpPath) { FileBrowserView(path: $0).helmPushed() }
             .quickLookPreview($previewURL)
             .sheet(isPresented: $showTransfers) {
                 NavigationStack { TransfersView() }

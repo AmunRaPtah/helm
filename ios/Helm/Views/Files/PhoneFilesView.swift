@@ -94,7 +94,7 @@ struct PhoneFilesView: View {
     @ViewBuilder private func row(_ e: LocalEntry) -> some View {
         Group {
             if e.isDir {
-                NavigationLink { PhoneFilesView(url: e.url) } label: { label(e) }
+                NavigationLink { PhoneFilesView(url: e.url).helmPushed() } label: { label(e) }
             } else {
                 Button {
                     Haptics.tap()

@@ -53,10 +53,13 @@ struct DropView: View {
                 }
             }
             .navigationDestination(item: $folder) { f in
-                switch f {
-                case .box: FileBrowserView(path: drop.boxDir)
-                case .phone: PhoneFilesView(url: DropStore.phoneDir)
+                Group {
+                    switch f {
+                    case .box: FileBrowserView(path: drop.boxDir)
+                    case .phone: PhoneFilesView(url: DropStore.phoneDir)
+                    }
                 }
+                .helmPushed()
             }
             .tint(HelmColor.lime)
             .quickLookPreview($previewURL)

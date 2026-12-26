@@ -44,7 +44,7 @@ struct TmuxListView: View {
             }
             ForEach(sessions) { s in
                 NavigationLink {
-                    TmuxCaptureView(name: s.name)
+                    TmuxCaptureView(name: s.name).helmPushed()
                 } label: {
                     sessionLabel(s)
                 }

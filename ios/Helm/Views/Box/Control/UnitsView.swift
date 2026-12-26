@@ -75,7 +75,7 @@ struct UnitsView: View {
                 emptyState.controlPlainRow()
             }
             ForEach(shown) { u in
-                NavigationLink { UnitDetailView(unit: u) } label: { UnitRow(unit: u) }
+                NavigationLink { UnitDetailView(unit: u).helmPushed() } label: { UnitRow(unit: u) }
                     .helmRow()
             }
         } header: {
@@ -220,6 +220,7 @@ struct UnitDetailView: View {
         Section {
             NavigationLink {
                 LogView(title: unit.name) { try await store.api.boxUnitLogs(unit.name, lines: 400) }
+                    .helmPushed()
             } label: {
                 HelmNavRow(title: "Journal", systemImage: "text.alignleft", chevron: false)
             }
@@ -229,6 +230,7 @@ struct UnitDetailView: View {
                 LogView(title: "\(unit.name) errors") {
                     try await store.api.boxUnitLogs(unit.name, lines: 300, priority: "err")
                 }
+                .helmPushed()
             } label: {
                 HelmNavRow(title: "Errors only", systemImage: "exclamationmark.bubble", chevron: false)
             }

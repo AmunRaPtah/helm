@@ -63,6 +63,7 @@ struct PCView: View {
         }
         .navigationDestination(item: $chatId) { id in
             ChatScreen(sessionId: id)
+                .helmPushed()
         }
         .sheet(isPresented: $showNew) {
             NewSessionSheet(initialHarness: "pc") { session in

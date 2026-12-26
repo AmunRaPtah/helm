@@ -20,7 +20,7 @@ struct FilesHomeView: View {
                 }
                 .helmRow()
                 Section {
-                    NavigationLink { PhoneFilesView() } label: {
+                    NavigationLink { PhoneFilesView().helmPushed() } label: {
                         HelmNavRow(title: "On this iPhone", subtitle: "On My iPhone \u{203A} Helm",
                                    systemImage: "iphone", chevron: false)
                     }
@@ -29,7 +29,7 @@ struct FilesHomeView: View {
                 }
                 .helmRow()
                 Section {
-                    NavigationLink { TransfersView(pushed: true) } label: { transfersRow }
+                    NavigationLink { TransfersView(pushed: true).helmPushed() } label: { transfersRow }
                         .accessibilityIdentifier("files-home-transfers")
                 } header: {
                     HelmSectionHeader(title: "Activity")
@@ -49,7 +49,7 @@ struct FilesHomeView: View {
     }
 
     private func place(_ title: String, _ path: String, _ icon: String) -> some View {
-        NavigationLink { FileBrowserView(path: path) } label: {
+        NavigationLink { FileBrowserView(path: path).helmPushed() } label: {
             HelmNavRow(title: title, subtitle: path, systemImage: icon, chevron: false)
         }
     }

@@ -143,8 +143,31 @@ enum HelmAppearance {
         UINavigationBar.appearance().compactAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = scrollEdge
 
+        installTabBar()
+
         UITableView.appearance().backgroundColor = .clear
         UIRefreshControl.appearance().tintColor = lime
+    }
+
+    /// iOS 26 draws its own Liquid Glass bar when the app is built with its SDK
+    /// (Swift 6.2 and later). Older systems get the same frosted fill as the navigation bar.
+    private static func installTabBar() {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { return }
+        #endif
+        let bar = UITabBarAppearance()
+        bar.configureWithTransparentBackground()
+        bar.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        bar.backgroundColor = HelmColor.uiColor(HelmColor.Hex.bg, alpha: 0.72)
+        bar.shadowColor = HelmColor.uiColor(HelmColor.Hex.line)
+        for item in [bar.stackedLayoutAppearance, bar.inlineLayoutAppearance, bar.compactInlineLayoutAppearance] {
+            for state in [item.normal, item.selected] {
+                state.badgeBackgroundColor = UIColor(HelmColor.danger)
+                state.badgeTextAttributes = [.foregroundColor: UIColor(HelmColor.bg)]
+            }
+        }
+        UITabBar.appearance().standardAppearance = bar
+        UITabBar.appearance().scrollEdgeAppearance = bar
     }
 }
 

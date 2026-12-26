@@ -137,15 +137,14 @@ Rules:
 
 `ios/Helm/App/TabShell.swift`.
 
-- `FloatingTabBar`: a 60pt frosted pill, 12pt from the sides, just above the home
-  indicator. The selected tab is `lime` on a `raised` capsule that slides (`smooth`).
-  Badges are 16pt `danger` pills. The system `TabView` stays underneath with its own bar hidden.
-- Every root screen ends its content with `.helmTabRoot(HelmTab.x)`, after any other bottom
-  inset. That leaves room for the bar, hides it while a screen is pushed or the keyboard is
-  up, and scrolls to the top when the selected tab is tapped again.
+- The system `TabView` bar. On iOS 26 it is the Liquid Glass bar, untouched; older systems get
+  the frosted `bg` fill from `HelmAppearance`. Selected tab `lime`, badges `danger`.
+- Every root screen has `.helmTabRoot(HelmTab.x)`: tapping the selected tab again scrolls it to
+  the top. Changing tab plays `Haptics.selection()`.
+- Every pushed screen has `.helmPushed()` where it is pushed, which hides the tab bar.
 - Root screens use the large title, which collapses to the small centred one. Pushed screens
-  use the system push, so edge swipe back always works.
-- Tab labels do not grow with Dynamic Type, like the system tab bar. Long-press shows them large.
+  use the system push, so edge swipe back always works. A chat opened from its row zooms out of
+  the avatar (iOS 18 and later, not with Reduce Motion).
 
 ## Chats list
 

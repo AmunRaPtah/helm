@@ -4,6 +4,7 @@ import SwiftUI
 /// the right when and where. At accessibility text sizes the right column moves below.
 struct SessionRow: View {
     let session: Session
+    var zoom: Namespace.ID?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var exited: Bool { session.state == .exited }
@@ -11,6 +12,7 @@ struct SessionRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: HelmSpace.md) {
             HarnessBadge(harness: session.harness, size: 40)
+                .helmZoomSource(session.id, in: zoom)
                 .saturation(exited ? 0.35 : 1)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: HelmSpace.xs) {

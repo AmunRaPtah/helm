@@ -208,7 +208,7 @@ struct BoxView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(o.alerts.enumerated()), id: \.element.id) { i, a in
-                            NavigationLink { alertDestination(a) } label: { alertRow(a) }
+                            NavigationLink { alertDestination(a).helmPushed() } label: { alertRow(a) }
                                 .buttonStyle(.pressable)
                             if i < o.alerts.count - 1 { Divider().overlay(HelmColor.line).padding(.leading, 64) }
                         }
@@ -308,7 +308,7 @@ struct BoxView: View {
     }
 
     private func tile<D: View, L: View>(_ name: String, _ dest: D, @ViewBuilder label: () -> L) -> some View {
-        NavigationLink { dest } label: { label() }
+        NavigationLink { dest.helmPushed() } label: { label() }
             .buttonStyle(.pressable)
             .accessibilityIdentifier("tile-\(name)")
     }
@@ -320,7 +320,7 @@ struct BoxView: View {
             HStack {
                 HelmSectionHeader(title: "Quick actions")
                 Spacer()
-                NavigationLink { ActionsView() } label: {
+                NavigationLink { ActionsView().helmPushed() } label: {
                     Text("Edit")
                         .font(HelmFont.subhead)
                         .foregroundStyle(HelmColor.textSecondary)
@@ -336,7 +336,7 @@ struct BoxView: View {
 
     @ViewBuilder private var actionsRow: some View {
         if let actions, actions.isEmpty {
-            NavigationLink { ActionsView() } label: {
+            NavigationLink { ActionsView().helmPushed() } label: {
                 HelmNavRow(title: "Add a quick action", subtitle: "A command you run often", systemImage: "bolt")
                     .padding(.horizontal, HelmSpace.lg)
             }
@@ -583,7 +583,7 @@ struct MachineToolRow<Destination: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            NavigationLink { dest() } label: {
+            NavigationLink { dest().helmPushed() } label: {
                 HelmNavRow(title: title, systemImage: icon)
                     .padding(.horizontal, HelmSpace.lg)
             }

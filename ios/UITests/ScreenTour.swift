@@ -51,10 +51,10 @@ final class ScreenTour: XCTestCase {
         launch(chat: "demo-done", args: size); shoot("21-chat-xxl")
     }
 
-    /// The floating tab bar: switching, hiding on push, coming back, keyboard.
+    /// The tab bar: switching, hiding on push, coming back, keyboard.
     func testShell() {
         let app = launch(tab: .chats)
-        let tab = { (name: String) in app.buttons["tab-\(name)"] }
+        let tab = { (name: String) in app.tabBars.buttons[name.capitalized] }
         XCTAssertTrue(tab("chats").waitForExistence(timeout: 10))
 
         for name in ["mission", "drop", "box", "files", "chats", "files", "box", "mission"] { tab(name).tap() }
@@ -74,6 +74,18 @@ final class ScreenTour: XCTestCase {
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
         XCTAssertTrue(tab("files").waitForExistence(timeout: 3), "bar does not come back")
         shoot("34-shell-popped", after: 1)
+
+        // A chat opens out of its row, without the bar, and swipes back.
+        tab("chats").tap()
+        let chat = app.buttons["chat-demo-done"]
+        for _ in 0..<4 where !chat.isHittable { app.swipeUp() }
+        chat.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["composer-field"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(tab("chats").waitForNonExistence(timeout: 3), "bar stays up over a chat")
+        shoot("37-shell-chat", after: 1)
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(tab("chats").waitForExistence(timeout: 3), "bar does not come back after a chat")
+        shoot("38-shell-chats", after: 1)
 
         tab("box").tap()
         for _ in 0..<6 { app.swipeUp(velocity: .fast) }
@@ -232,7 +244,7 @@ final class ScreenTour: XCTestCase {
         let again = launch(tab: .box)
         XCTAssertTrue(again.buttons["machine-box"].waitForExistence(timeout: 10))
         again.buttons["machine-box"].tap()
-        XCTAssertTrue(again.buttons["tab-box"].waitForNonExistence(timeout: 3), "bar stays up over a machine page")
+        XCTAssertTrue(again.tabBars.buttons["Box"].waitForNonExistence(timeout: 3), "bar stays up over a machine page")
         shoot("72-server")
         again.swipeUp()
         shoot("73-server-middle", after: 1)
@@ -274,7 +286,7 @@ final class ScreenTour: XCTestCase {
     func testMission() {
         let app = launch(tab: .mission)
         let projects = app.buttons["mission-browse-projects"]
-        XCTAssertTrue(app.buttons["tab-mission"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 10))
         for _ in 0..<8 where !projects.isHittable { app.swipeUp() }
         XCTAssertTrue(projects.isHittable, "the way to Projects is missing or under the bar")
         shoot("90-mission-end", after: 1)
@@ -283,10 +295,10 @@ final class ScreenTour: XCTestCase {
             let row = app.buttons["mission-browse-\(page)"]
             for _ in 0..<4 where !row.isHittable { app.swipeUp() }
             row.tap()
-            XCTAssertTrue(app.buttons["tab-mission"].waitForNonExistence(timeout: 3))
+            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForNonExistence(timeout: 3))
             shoot("9\(i + 1)-\(page)", after: 2)
             app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(app.buttons["tab-mission"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 5))
         }
     }
 

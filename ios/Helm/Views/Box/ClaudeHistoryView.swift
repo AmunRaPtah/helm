@@ -22,7 +22,7 @@ struct ClaudeHistoryView: View {
                 }
                 ForEach(sessions) { s in
                     NavigationLink {
-                        ClaudeTranscriptView(ref: s)
+                        ClaudeTranscriptView(ref: s).helmPushed()
                     } label: {
                         sessionLabel(s)
                     }

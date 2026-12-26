@@ -115,7 +115,7 @@ struct ContainersView: View {
     }
 
     private func containerRow(_ c: DockerContainer) -> some View {
-        NavigationLink { ContainerDetailView(container: c) } label: { row(c) }
+        NavigationLink { ContainerDetailView(container: c).helmPushed() } label: { row(c) }
             .helmRow()
             .contextMenu { actionButtons(c) }
             .swipeActions(edge: .trailing) {
@@ -300,6 +300,7 @@ struct ContainerDetailView: View {
             Section {
                 NavigationLink {
                     LogView(title: container.name) { try await store.api.boxDockerLogs(container.name, lines: 400) }
+                        .helmPushed()
                 } label: {
                     HelmNavRow(title: "Logs", systemImage: "text.alignleft", chevron: false)
                 }

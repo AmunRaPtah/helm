@@ -15,29 +15,30 @@ struct RootView: View {
 
     var body: some View {
         if store.config.isConfigured {
-            TabView(selection: $tab) {
+            TabView(selection: selection) {
                 SessionsListView()
-                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
                     .tag(HelmTab.chats)
                 MissionView()
-                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Mission", systemImage: "scope") }
+                    .badge(mission.urgent)
                     .tag(HelmTab.mission)
                 DropView()
-                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Drop", systemImage: "paperplane") }
+                    .badge(drop.unread)
                     .tag(HelmTab.drop)
                 // Box and PC share one tab (Box | PC switch) so the bar holds five tabs
                 // and nothing lands under More, which broke Back navigation.
                 MachinesView()
-                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Box", systemImage: "server.rack") }
                     .tag(HelmTab.box)
                 FilesHomeView()
-                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Label("Files", systemImage: "folder") }
                     .tag(HelmTab.files)
             }
-            .overlay { tabBar }
             .scaleEffect(shell.isReceded && !reduceMotion ? 0.94 : 1)
             .tint(HelmColor.lime)
-            .onChange(of: tab) { _, _ in Haptics.tap() }
+            .onChange(of: tab) { _, _ in Haptics.selection() }
             // Keeps the Drop thread (and its tab badge) current while the app is open.
             .task(id: "\(scenePhase == .active)\(store.config.normalizedURLString)") {
                 guard scenePhase == .active else { return }
@@ -98,23 +99,11 @@ struct RootView: View {
         }
     }
 
-    private var tabBar: some View {
-        GeometryReader { geo in
-            let gap = FloatingTabBar.gap(safeBottom: geo.safeAreaInsets.bottom)
-            FloatingTabBar(items: [
-                HelmTabItem(id: HelmTab.chats, title: "Chats", symbol: "bubble.left.and.bubble.right"),
-                HelmTabItem(id: HelmTab.mission, title: "Mission", symbol: "scope", badge: mission.urgent),
-                HelmTabItem(id: HelmTab.drop, title: "Drop", symbol: "paperplane", badge: drop.unread),
-                HelmTabItem(id: HelmTab.box, title: "Box", symbol: "server.rack"),
-                HelmTabItem(id: HelmTab.files, title: "Files", symbol: "folder"),
-            ], selection: $tab, isVisible: shell.isBarVisible(on: tab))
-            .padding(.bottom, gap)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .onChange(of: gap, initial: true) { _, g in
-                shell.inset = FloatingTabBar.height + g + HelmSpace.sm
-            }
-        }
-        .ignoresSafeArea(.keyboard)
+    /// The tab bar sets the same value again when the selected tab is tapped.
+    private var selection: Binding<Int> {
+        Binding(get: { tab }, set: { new in
+            if new == tab { shell.scrollToTop(new) } else { tab = new }
+        })
     }
 
     private var inboxTitle: String {

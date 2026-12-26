@@ -41,7 +41,7 @@ struct PCFileBrowserView: View {
             }
             .helmConfirm($confirm)
             .photoUploads(isPresented: $showPhotos) { upload($0, owned: true) }
-            .navigationDestination(item: $jumpPath) { PCFileBrowserView(path: $0) }
+            .navigationDestination(item: $jumpPath) { PCFileBrowserView(path: $0).helmPushed() }
             .sheet(isPresented: $showTransfers) {
                 NavigationStack { TransfersView() }
                     .presentationDetents([.medium, .large])
@@ -114,10 +114,10 @@ struct PCFileBrowserView: View {
             }
             Section { driveRows }
             Section {
-                NavigationLink { PCFileBrowserView(path: PCPath.defaultHome) } label: {
+                NavigationLink { PCFileBrowserView(path: PCPath.defaultHome).helmPushed() } label: {
                     HelmNavRow(title: "Home folder", systemImage: "house", chevron: false)
                 }
-                NavigationLink { PCFileBrowserView(path: PCPath.defaultUploadDir) } label: {
+                NavigationLink { PCFileBrowserView(path: PCPath.defaultUploadDir).helmPushed() } label: {
                     HelmNavRow(title: "Downloads \u{203A} Helm", systemImage: "arrow.down.circle", chevron: false)
                 }
             }
@@ -141,7 +141,7 @@ struct PCFileBrowserView: View {
             }
         }
         ForEach(drives) { d in
-            NavigationLink { PCFileBrowserView(path: d.name) } label: { driveRow(d) }
+            NavigationLink { PCFileBrowserView(path: d.name).helmPushed() } label: { driveRow(d) }
                 .helmRow()
         }
     }

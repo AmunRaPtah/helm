@@ -41,7 +41,7 @@ struct MachinesView: View {
                 guard scenePhase == .active else { return }
                 await poll()
             }
-            .navigationDestination(item: $route) { destination($0) }
+            .navigationDestination(item: $route) { destination($0).helmPushed() }
             .onChange(of: router.machineRequest, initial: true) { _, request in
                 guard let request else { return }
                 route = request

@@ -18,6 +18,7 @@ struct MissionView: View {
                 .navigationBarTitleDisplayMode(.large)
                 .navigationDestination(for: MissionRoute.self) { route in
                     MissionDestination(route: route)
+                        .helmPushed()
                 }
         }
         .environment(nav)
