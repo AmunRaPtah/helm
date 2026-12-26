@@ -23,13 +23,6 @@ struct Attachment: Identifiable, Equatable {
     var isFailed: Bool { error != nil }
 }
 
-/// A turn that just ended, shown for a moment as the status card settles.
-struct TurnSummary: Equatable {
-    var elapsed: Double?
-    var steps: Int
-    var failures: Int
-}
-
 /// State for one open chat: transcript, live stream, composer.
 @Observable
 @MainActor
@@ -53,8 +46,8 @@ final class ChatModel {
     /// Time of the newest event seen. Kept apart from `session` so streaming
     /// doesn't invalidate every view that reads the session.
     private(set) var lastActivity: Double
-    /// Set for a couple of seconds after a turn ends.
-    private(set) var finishedTurn: TurnSummary?
+    /// The step whose output sheet is open.
+    var outputTarget: OutputTarget?
     /// seqs of trimmed tool payloads being fetched in full.
     private(set) var expanding: Set<Int> = []
 
@@ -76,7 +69,6 @@ final class ChatModel {
     @ObservationIgnored private var openTask: Task<Void, Never>?
     @ObservationIgnored private var cacheLoaded = false
     @ObservationIgnored private var titleTask: Task<Void, Never>?
-    @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var openedAt = Date().timeIntervalSince1970
     @ObservationIgnored private var turnStartedAt: Double?
     /// `updated` as last reported by the server, for judging staleness.
@@ -127,13 +119,19 @@ final class ChatModel {
         return false
     }
 
-    /// What the current turn is doing, for the status card.
-    var activity: TurnActivity { transcript.activity() }
+    /// When the current turn began, for a turn whose first message isn't loaded.
+    var turnStart: Date { Date(timeIntervalSince1970: turnStartedAt ?? openedAt) }
 
-    /// When the current turn began.
-    var turnStart: Date {
-        let t = transcript.activity().startedAt ?? turnStartedAt ?? openedAt
-        return Date(timeIntervalSince1970: t)
+    /// The last message can be sent again: nothing is running or on its way.
+    var canResendLast: Bool { !isRunning && !isExited && pending.isEmpty && lastUserMessage != nil }
+
+    private var lastUserMessage: PendingMessage? {
+        for item in transcript.items.reversed() {
+            if case .user(let text, let attachments) = item.kind {
+                return PendingMessage(text: text, attachments: attachments)
+            }
+        }
+        return nil
     }
 
     // MARK: Lifecycle
@@ -387,18 +385,8 @@ final class ChatModel {
     }
 
     private func completeTurn() {
-        let a = transcript.activity()
-        let start = a.startedAt ?? turnStartedAt
-        finishedTurn = TurnSummary(elapsed: start.map { max(0, Date().timeIntervalSince1970 - $0) },
-                                   steps: a.steps, failures: a.failures)
         turnCompletions += 1
         turnStartedAt = nil
-        settleTask?.cancel()
-        settleTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            guard !Task.isCancelled else { return }
-            self?.finishedTurn = nil
-        }
     }
 
     private func reconcilePending(_ e: HelmEvent) {
@@ -471,6 +459,12 @@ final class ChatModel {
         guard !isExited else { return }
         pending.removeAll { $0.id == p.id }
         await deliver(PendingMessage(id: p.id, text: p.text, attachments: p.attachments))
+    }
+
+    /// "Retry" on a failed turn: sends the last message again.
+    func resendLast() async {
+        guard canResendLast, let message = lastUserMessage else { return }
+        await deliver(message)
     }
 
     func discard(_ p: PendingMessage) { pending.removeAll { $0.id == p.id } }

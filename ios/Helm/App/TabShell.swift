@@ -13,6 +13,8 @@ final class TabShell {
     private(set) var keyboardUp = false
     /// Room the bar takes above the bottom safe area.
     var inset: CGFloat = 0
+    /// A tall sheet is up: the app behind it steps back a little.
+    var isReceded = false
     /// Bumped when the selected tab is tapped again.
     private(set) var topTicks: [Int: Int] = [:]
 

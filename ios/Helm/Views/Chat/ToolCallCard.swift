@@ -184,21 +184,6 @@ enum ToolSummary {
         return firstLine(call.output ?? "")
     }
 
-    /// A few words for a chip: a file name, the start of a command, a pattern.
-    static func chipLabel(_ call: ToolCallItem) -> String {
-        let o = inputObject(call)
-        if let p = o?["file_path"]?.string ?? o?["path"]?.string ?? o?["notebook_path"]?.string, !p.isEmpty {
-            return (p as NSString).lastPathComponent
-        }
-        if let c = o?["command"]?.string ?? o?["cmd"]?.string, !c.isEmpty { return clip(firstLine(c), 28) }
-        if let q = o?["pattern"]?.string ?? o?["query"]?.string, !q.isEmpty { return "\u{201C}" + clip(q, 22) + "\u{201D}" }
-        if let u = o?["url"]?.string, let host = URL(string: u)?.host { return host }
-        if let d = o?["description"]?.string, !d.isEmpty { return clip(d, 28) }
-        if let skill = o?["skill"]?.string, !skill.isEmpty { return skill }
-        let line = oneLine(call)
-        return line.isEmpty ? call.name : clip(line, 28)
-    }
-
     static func inputObject(_ call: ToolCallItem) -> [String: JSONValue]? {
         let input = call.input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard input.hasPrefix("{"), let data = input.data(using: .utf8),

@@ -37,7 +37,12 @@ struct ChatView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) { menu }
             }
-            .sensoryFeedback(.success, trigger: model.turnCompletions)
+            .onChange(of: model.turnCompletions) { _, _ in
+                if model.endedInError { Haptics.error() } else { Haptics.success() }
+            }
+            .onChange(of: model.outputTarget) { _, target in
+                withHelmAnimation(HelmMotion.gentle) { TabShell.shared.isReceded = target != nil }
+            }
             .onAppear {
                 visible = true
                 model.start()
@@ -45,6 +50,7 @@ struct ChatView: View {
             }
             .onDisappear {
                 visible = false
+                TabShell.shared.isReceded = false
                 model.stop()
             }
             .onChange(of: scenePhase) { _, phase in
@@ -55,6 +61,14 @@ struct ChatView: View {
                 ChatInfoSheet(model: model) { startRename() }
                     .presentationDetents([.medium, .large])
                     .presentationBackground { HelmChrome(hairline: false) }
+            }
+            .sheet(item: $model.outputTarget) { target in
+                OutputSheet(model: model, stepId: target.id)
+                    .presentationDetents([.fraction(0.5), .fraction(0.92)])
+                    .presentationDragIndicator(.visible)
+                    .presentationContentInteraction(.scrolls)
+                    .presentationCornerRadius(HelmRadius.card)
+                    .presentationBackground(HelmColor.well)
             }
             .alert("Rename chat", isPresented: $renaming) {
                 TextField("Title", text: $renameText)
@@ -225,7 +239,7 @@ private struct ChatScroll: View {
 }
 
 /// The rows. Reads the transcript (structural changes only); the streaming
-/// text and the status card's ticking state are read by their own views.
+/// text and the activity card's timer are read by their own views.
 private struct TranscriptStack: View {
     let model: ChatModel
     let accent: Color
@@ -233,24 +247,22 @@ private struct TranscriptStack: View {
     var onReachTop: (String?) -> Void
 
     var body: some View {
-        let rows = ChatRow.build(model.transcript.items, groupTools: !showToolDetails)
         let running = model.isRunning
-        let activeActivity = running ? ChatRow.trailingActivityId(rows) : nil
-        let showCard = running || model.finishedTurn != nil
+        let waiting = model.isReconnecting
+        let rows = ChatRow.build(model.transcript.items, groupTools: !showToolDetails, live: running && !waiting,
+                                 liveSince: model.transcript.stateChangedAt, hasOlder: model.hasOlder)
         LazyVStack(alignment: .leading, spacing: HelmSpace.lg) {
-            HistoryTop(model: model) { onReachTop(rows.first?.id) }
+            HistoryTop(model: model) { onReachTop(rows.first(where: \.isStableAnchor)?.id) }
             ForEach(rows) { row in
-                ChatRowView(row: row, accent: accent, live: model.live, liveId: model.live.itemId,
-                            activeActivity: activeActivity, running: running)
+                ChatRowView(model: model, row: row, accent: accent, liveId: model.live.itemId, running: running)
                     .id(row.id)
                     .transition(HelmMotion.appear)
             }
             PendingList(model: model, accent: accent)
-            if showCard {
-                LiveStatusCard(model: model)
-                    .id("status-card")
-                    .transition(.asymmetric(insertion: HelmMotion.appear,
-                                            removal: .opacity.combined(with: .scale(scale: 0.94, anchor: .top))))
+            if waiting {
+                WaitingCard(label: waitingLabel)
+                    .id("waiting-card")
+                    .transition(HelmMotion.appear)
             }
         }
         .padding(.horizontal, HelmSpace.lg)
@@ -258,24 +270,28 @@ private struct TranscriptStack: View {
         .padding(.bottom, HelmSpace.sm)
         .helmAnimation(HelmMotion.smooth, value: model.transcript.items.count)
         .helmAnimation(HelmMotion.smooth, value: model.pending.count)
-        .helmAnimation(HelmMotion.smooth, value: showCard)
-        .helmAnimation(HelmMotion.gentle, value: model.finishedTurn)
+        .helmAnimation(HelmMotion.smooth, value: model.state)
+    }
+
+    /// "Reconnecting to Claude…" when helmd revives a dead runner; "Starting" for a new chat.
+    private var waitingLabel: String {
+        let verb = model.transcript.isEmpty ? "Starting" : "Reconnecting to"
+        return "\(verb) \(HarnessStyle.of(model.session.harness).shortName)\u{2026}"
     }
 }
 
 private struct ChatRowView: View {
+    let model: ChatModel
     let row: ChatRow
     let accent: Color
-    let live: LiveMessage
     let liveId: String?
-    let activeActivity: String?
     let running: Bool
 
     var body: some View {
         switch row {
         case .item(let item):
             if item.id == liveId {
-                LiveAssistantRow(live: live)
+                LiveAssistantRow(live: model.live)
             } else {
                 ChatItemView(item: item, accent: accent, isLive: running)
             }
@@ -283,8 +299,10 @@ private struct ChatRowView: View {
             SystemGroupView(items: items)
         case .date(_, let date):
             DateDivider(date: date)
-        case .activity(let id, let items):
-            ToolActivityGroup(items: items, accent: accent, isActive: id == activeActivity)
+        case .activity(let turn):
+            ActivityCard(turn: turn, fallbackStart: model.turnStart,
+                         onRetry: turn.isLast && model.canResendLast ? { Task { await model.resendLast() } } : nil,
+                         onShowOutput: { model.outputTarget = OutputTarget(id: $0) })
         }
     }
 }
@@ -359,102 +377,5 @@ private struct HistoryTop: View {
         } else {
             DateDivider(date: model.session.createdDate)
         }
-    }
-}
-
-/// A chat-list row: a plain item, a run of system events, a date divider, or
-/// (when tool details are hidden) a run of consecutive tool calls and the
-/// thinking between them, shown as one group.
-enum ChatRow: Identifiable {
-    case item(ChatItem)
-    case system(id: String, items: [ChatItem])
-    case date(id: String, Date)
-    case activity(id: String, items: [ChatItem])
-
-    var id: String {
-        switch self {
-        case .item(let i): return i.id
-        case .system(let id, _), .date(let id, _), .activity(let id, _): return id
-        }
-    }
-
-    /// A quiet stretch longer than this gets a new date divider.
-    private static let dateGap: Double = 3600
-
-    static func build(_ items: [ChatItem], groupTools: Bool) -> [ChatRow] {
-        var rows: [ChatRow] = []
-        var run: [ChatItem] = []
-        var pendingThinking: [ChatItem] = []
-        var events: [ChatItem] = []
-        var lastTs: Double?
-
-        // Groups are keyed by their first item, so a row keeps its identity as it grows.
-        func flushTools() {
-            if run.contains(where: { if case .tool = $0.kind { return true } else { return false } }) {
-                rows.append(.activity(id: "activity-" + run[0].id, items: run))
-            } else {
-                rows.append(contentsOf: run.map { .item($0) })
-            }
-            run = []
-            rows.append(contentsOf: pendingThinking.map { .item($0) })
-            pendingThinking = []
-        }
-        func flushEvents() {
-            if !events.isEmpty { rows.append(.system(id: "events-" + events[0].id, items: events)) }
-            events = []
-        }
-
-        for item in items {
-            if let ts = item.ts {
-                if let last = lastTs, needsDivider(from: last, to: ts) {
-                    flushTools()
-                    flushEvents()
-                    rows.append(.date(id: "date-" + item.id, Date(timeIntervalSince1970: ts)))
-                }
-                lastTs = ts
-            }
-            // Errors stay on their own line; every other system event folds.
-            if case .system(let s) = item.kind, s.style != .error {
-                flushTools()
-                events.append(item)
-                continue
-            }
-            flushEvents()
-            switch item.kind {
-            case .tool where groupTools:
-                run.append(contentsOf: pendingThinking)
-                pendingThinking = []
-                run.append(item)
-            case .thinking where groupTools:
-                // Thinking inside a run of tools folds into it; before any tool it stands alone.
-                if run.isEmpty { rows.append(.item(item)) } else { pendingThinking.append(item) }
-            default:
-                flushTools()
-                rows.append(.item(item))
-            }
-        }
-        flushTools()
-        flushEvents()
-        return rows
-    }
-
-    private static func needsDivider(from a: Double, to b: Double) -> Bool {
-        if b - a > dateGap { return true }
-        guard b > a else { return false }
-        return !Calendar.current.isDate(Date(timeIntervalSince1970: a), inSameDayAs: Date(timeIntervalSince1970: b))
-    }
-
-    /// The activity row the agent is still inside: the last one, with only thinking after it.
-    static func trailingActivityId(_ rows: [ChatRow]) -> String? {
-        for row in rows.reversed() {
-            switch row {
-            case .activity(let id, _): return id
-            case .item(let i):
-                if case .thinking = i.kind { continue }
-                return nil
-            case .system, .date: return nil
-            }
-        }
-        return nil
     }
 }

@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inbox = FileInbox.shared
     @State private var drop = DropStore.shared
     @State private var mission = MissionStore.shared
@@ -34,6 +35,7 @@ struct RootView: View {
                     .tag(HelmTab.files)
             }
             .overlay { tabBar }
+            .scaleEffect(shell.isReceded && !reduceMotion ? 0.94 : 1)
             .tint(HelmColor.lime)
             .onChange(of: tab) { _, _ in Haptics.tap() }
             // Keeps the Drop thread (and its tab badge) current while the app is open.

@@ -120,4 +120,41 @@ final class ScreenTour: XCTestCase {
         shoot("44-thread-live-steps", after: 3)
         shoot("45-thread-live-done", after: 9)
     }
+
+    /// Activity cards (12 steps folded and open, a failure, a long command) and the output sheet.
+    func testActivity() {
+        let any = { (app: XCUIApplication, id: String) in app.descendants(matching: .any)[id].firstMatch }
+
+        var app = launch(chat: "demo-many")
+        let fold = app.buttons["earlier-steps"].firstMatch
+        XCTAssertTrue(fold.waitForExistence(timeout: 10), "12 steps are not folded")
+        XCTAssertFalse(app.buttons["step-1"].exists)
+        shoot("50-activity-folded", after: 1)
+        fold.tap()
+        XCTAssertTrue(app.buttons["step-1"].waitForExistence(timeout: 4))
+        shoot("51-activity-open", after: 1)
+
+        app = launch(chat: "demo-failed")
+        XCTAssertTrue(app.buttons["activity-retry"].waitForExistence(timeout: 10), "no Retry on a failed turn")
+        shoot("52-activity-failed", after: 1)
+        app.buttons["show-output-2"].tap()
+        XCTAssertTrue(any(app, "output-text").waitForExistence(timeout: 6))
+        shoot("53-output-failed", after: 1)
+
+        app = launch(chat: "demo-output")
+        let show = app.buttons["show-output-1"]
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        show.tap()
+        let text = any(app, "output-text")
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
+        shoot("54-output-half", after: 2)
+        // Past the last line needs the whole log, not the trimmed copy.
+        for _ in 0..<6 { text.swipeUp(velocity: .fast) }
+        shoot("55-output-scrolled", after: 1)
+        app.swipeDown(velocity: .fast)
+
+        app = launch(chat: "demo-running")
+        XCTAssertTrue(any(app, "activity-header").waitForExistence(timeout: 10))
+        shoot("56-activity-running", after: 1)
+    }
 }

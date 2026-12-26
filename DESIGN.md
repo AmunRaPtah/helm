@@ -137,3 +137,28 @@ Rules:
   floating pill says "New activity".
 - The composer has one round action button: Stop (running, empty), Send (has text), muted
   (idle, empty). It grows to five lines, then scrolls.
+
+## Activity card
+
+`ChatRows.swift` splits the transcript into turns; `ActivityCard.swift` draws one card per turn.
+
+- One card per agent turn, on `surface` with a 1px line, radius 20, padding 16. It sits after
+  the turn's last step, so the answer reads below it.
+- Header: "Working · step 3 of 5 · 1:05" with the live pulse, "Done · 5 steps · 1:42" with a
+  `success` check, "Failed at step 3" with a `danger` dot and Retry (sends the last message
+  again), or "Stopped".
+- Steps: a 24pt mark on a 1px rail, a plain title (the agent's own description, else
+  `StepText`), then the exact command in mono, two lines, tap to expand.
+- Only the running step has a highlight and a `lime` title.
+- More than five steps: the older finished ones fold into "+ N earlier steps".
+- `WaitingCard` is the same surface for "Starting" and "Reconnecting to".
+
+## Output sheet
+
+`OutputSheet.swift`, `ANSIText.swift`.
+
+- Detents 50% and 92%, grabber, background `well`. The app behind scales to 0.94.
+- Command and output are selectable, with a copy button each. Output is mono with line
+  numbers, scrolls both ways and draws only the visible lines.
+- ANSI colours map to our tokens. Output of a failed step is `danger`.
+- The footer shows the exit code only when it is known, then the duration.

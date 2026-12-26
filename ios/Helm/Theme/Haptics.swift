@@ -14,7 +14,9 @@ enum Haptics {
     static func send() { medium.impactOccurred() }
     /// Work finished, something was copied.
     static func success() { notice.notificationOccurred(.success) }
-    /// Errors, and before a destructive confirmation.
+    /// A turn that ended in an error.
+    static func error() { notice.notificationOccurred(.error) }
+    /// Something didn't go through, and before a destructive confirmation.
     static func warning() { notice.notificationOccurred(.warning) }
     /// Segmented controls, swipe thresholds.
     static func selection() { picker.selectionChanged() }

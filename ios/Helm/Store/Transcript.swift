@@ -11,6 +11,8 @@ struct ToolCallItem: Equatable {
     /// Full length when a `compact=1` load cut the payload to head + tail.
     var inputFullLength: Int? = nil
     var outputFullLength: Int? = nil
+    /// When the result arrived, seconds since 1970.
+    var resultTs: Double? = nil
 }
 
 struct SystemItem: Equatable {
@@ -41,19 +43,6 @@ struct ChatItem: Identifiable, Equatable {
     }
 
     var isUser: Bool { if case .user = kind { return true } else { return false } }
-}
-
-/// What the agent is doing in the current turn, for the live status card.
-struct TurnActivity: Equatable {
-    /// The newest tool call still waiting for its result.
-    var runningTool: ToolCallItem?
-    /// The newest tool call of the turn, finished or not.
-    var lastTool: ToolCallItem?
-    var steps = 0
-    var failures = 0
-    var isThinking = false
-    /// When the turn began (its user message), seconds since 1970.
-    var startedAt: Double?
 }
 
 /// Folds the event stream into renderable chat items. Unknown event types are
@@ -139,11 +128,13 @@ struct Transcript {
                 c.isError = e.isError
                 c.resultSeq = e.seq
                 c.outputFullLength = full
+                c.resultTs = e.ts
                 items[i].kind = .tool(c)
             } else {
                 let name = e.raw["name"]?.string ?? "tool result"
                 append(ChatItem(id: key, kind: .tool(ToolCallItem(name: name, input: "", output: e.output, isError: e.isError,
-                                                                 resultSeq: e.seq, outputFullLength: full)), ts: e.ts))
+                                                                 resultSeq: e.seq, outputFullLength: full,
+                                                                 resultTs: e.ts)), ts: e.ts))
             }
 
         case "status":
@@ -216,30 +207,6 @@ struct Transcript {
             c.outputFullLength = nil
         }
         items[i].kind = .tool(c)
-    }
-
-    // MARK: Turn summary
-
-    /// Scans back to the newest user message.
-    func activity() -> TurnActivity {
-        var a = TurnActivity()
-        for item in items.reversed() {
-            switch item.kind {
-            case .user:
-                a.startedAt = item.ts
-                return a
-            case .tool(let c):
-                a.steps += 1
-                if c.isError { a.failures += 1 }
-                if a.lastTool == nil { a.lastTool = c }
-                if a.runningTool == nil, c.output == nil, !c.isError { a.runningTool = c }
-            case .thinking:
-                if a.steps == 0, a.lastTool == nil { a.isThinking = true }
-            default:
-                break
-            }
-        }
-        return a
     }
 
     // MARK: Helpers
