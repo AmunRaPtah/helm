@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var drop = DropStore.shared
     @State private var mission = MissionStore.shared
     @State private var router = HelmRouter.shared
+    @State private var shell = TabShell.shared
     @State private var askInbox = false
     @State private var showInbox = false
     @State private var tab = HelmTab.chats
@@ -15,25 +16,24 @@ struct RootView: View {
         if store.config.isConfigured {
             TabView(selection: $tab) {
                 SessionsListView()
-                    .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(HelmTab.chats)
                 MissionView()
-                    .tabItem { Label("Mission", systemImage: "scope") }
-                    .badge(mission.urgent)
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(HelmTab.mission)
                 DropView()
-                    .tabItem { Label("Drop", systemImage: "paperplane") }
-                    .badge(drop.unread)
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(HelmTab.drop)
                 // Box and PC share one tab (Box | PC switch) so the bar holds five tabs
                 // and nothing lands under More, which broke Back navigation.
                 MachinesView()
-                    .tabItem { Label("Box", systemImage: "server.rack") }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(HelmTab.box)
                 FilesHomeView()
-                    .tabItem { Label("Files", systemImage: "folder") }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(HelmTab.files)
             }
+            .overlay { tabBar }
             .tint(HelmColor.lime)
             .onChange(of: tab) { _, _ in Haptics.tap() }
             // Keeps the Drop thread (and its tab badge) current while the app is open.
@@ -85,6 +85,25 @@ struct RootView: View {
                 SettingsView(isOnboarding: true)
             }
         }
+    }
+
+    private var tabBar: some View {
+        GeometryReader { geo in
+            let gap = FloatingTabBar.gap(safeBottom: geo.safeAreaInsets.bottom)
+            FloatingTabBar(items: [
+                HelmTabItem(id: HelmTab.chats, title: "Chats", symbol: "bubble.left.and.bubble.right"),
+                HelmTabItem(id: HelmTab.mission, title: "Mission", symbol: "scope", badge: mission.urgent),
+                HelmTabItem(id: HelmTab.drop, title: "Drop", symbol: "paperplane", badge: drop.unread),
+                HelmTabItem(id: HelmTab.box, title: "Box", symbol: "server.rack"),
+                HelmTabItem(id: HelmTab.files, title: "Files", symbol: "folder"),
+            ], selection: $tab, isVisible: shell.isBarVisible(on: tab))
+            .padding(.bottom, gap)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .onChange(of: gap, initial: true) { _, g in
+                shell.inset = FloatingTabBar.height + g + HelmSpace.sm
+            }
+        }
+        .ignoresSafeArea(.keyboard)
     }
 
     private var inboxTitle: String {

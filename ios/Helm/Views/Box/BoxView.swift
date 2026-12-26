@@ -24,6 +24,7 @@ struct BoxView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: HelmSpace.xl) {
+                    MachinePicker()
                     if let error { errorBanner(error) }
                     hero
                     alertsSection
@@ -37,7 +38,9 @@ struct BoxView: View {
                 .padding(.bottom, HelmSpace.xxl)
             }
             .helmScreen()
+            .helmTabRoot(HelmTab.box)
             .navigationTitle("Box")
+            .navigationBarTitleDisplayMode(.large)
             .refreshable { await refreshAll() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }

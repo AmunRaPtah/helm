@@ -9,24 +9,32 @@ struct MachinesView: View {
     @AppStorage("helm.machine") private var machine = "box"
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Machine", selection: $machine.animation(HelmMotion.animation())) {
-                Label("Box", systemImage: "server.rack").tag("box")
-                Label("PC", systemImage: "desktopcomputer").tag("pc")
+        ZStack {
+            if machine == "pc" {
+                PCView().transition(.opacity)
+            } else {
+                BoxView().transition(.opacity)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, HelmSpace.lg)
-            .padding(.vertical, HelmSpace.sm)
-            .background { HelmChrome() }
-            .accessibilityLabel("Show the box or the PC")
-            ZStack {
-                if machine == "pc" {
-                    PCView().transition(.opacity)
-                } else {
-                    BoxView().transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .animation(HelmMotion.standard, value: machine)
+    }
+}
+
+/// The Box | PC switch. First item on both root screens, so it scrolls with them
+/// and is not shown over pushed screens.
+struct MachinePicker: View {
+    @AppStorage("helm.machine") private var machine = "box"
+
+    var body: some View {
+        Picker("Machine", selection: Binding(get: { machine }, set: { new in
+            guard new != machine else { return }
+            Haptics.selection()
+            machine = new
+        })) {
+            Label("Box", systemImage: "server.rack").tag("box")
+            Label("PC", systemImage: "desktopcomputer").tag("pc")
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel("Show the box or the PC")
     }
 }

@@ -29,10 +29,11 @@ struct DropView: View {
         NavigationStack {
             thread
             .safeAreaInset(edge: .bottom) { composer }
+            .helmTabRoot(HelmTab.drop)
             .safeAreaInset(edge: .top) { errorBanner }
             .background(HelmBackground())
             .navigationTitle("Drop")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     // Buttons + navigationDestination, not NavigationLinks inside a Menu:

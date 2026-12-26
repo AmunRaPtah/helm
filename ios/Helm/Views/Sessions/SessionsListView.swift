@@ -18,7 +18,8 @@ struct SessionsListView: View {
     var body: some View {
         NavigationStack(path: $path) {
             list
-                .navigationTitle("Helm")
+                .navigationTitle("Chats")
+                .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { Haptics.tap(); showSettings = true } label: { Image(systemName: "gearshape") }
@@ -31,6 +32,7 @@ struct SessionsListView: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom) { newChatButton }
+                .helmTabRoot(HelmTab.chats)
                 .navigationDestination(for: String.self) { id in
                     ChatScreen(sessionId: id)
                 }

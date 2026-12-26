@@ -13,7 +13,9 @@ struct MissionView: View {
     var body: some View {
         NavigationStack(path: $nav.path) {
             home
+                .helmTabRoot(HelmTab.mission)
                 .navigationTitle("Mission")
+                .navigationBarTitleDisplayMode(.large)
                 .navigationDestination(for: MissionRoute.self) { route in
                     MissionDestination(route: route)
                 }

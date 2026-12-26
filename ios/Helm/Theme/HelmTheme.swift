@@ -116,7 +116,6 @@ enum HelmAppearance {
     static func install() {
         let bg = HelmColor.uiColor(HelmColor.Hex.bg, alpha: 0.72)
         let primary = HelmColor.uiColor(HelmColor.Hex.text)
-        let secondary = HelmColor.uiColor(HelmColor.Hex.muted)
         let lime = HelmColor.uiColor(HelmColor.Hex.lime)
         let hairline = HelmColor.uiColor(HelmColor.Hex.line)
 
@@ -141,20 +140,6 @@ enum HelmAppearance {
         UINavigationBar.appearance().standardAppearance = nav
         UINavigationBar.appearance().compactAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = scrollEdge
-
-        let tab = UITabBarAppearance()
-        tab.configureWithTransparentBackground()
-        tab.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-        tab.backgroundColor = bg
-        tab.shadowColor = hairline
-        for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
-            item.normal.iconColor = secondary
-            item.normal.titleTextAttributes = [.foregroundColor: secondary, .font: UIFont.systemFont(ofSize: 10, weight: .medium)]
-            item.selected.iconColor = lime
-            item.selected.titleTextAttributes = [.foregroundColor: lime, .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
-        }
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
 
         UITableView.appearance().backgroundColor = .clear
         UIRefreshControl.appearance().tintColor = lime

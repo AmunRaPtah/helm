@@ -50,4 +50,37 @@ final class ScreenTour: XCTestCase {
         launch(tab: .chats, args: size); shoot("20-chats-xxl")
         launch(chat: "demo-done", args: size); shoot("21-chat-xxl")
     }
+
+    /// The floating tab bar: switching, hiding on push, coming back, keyboard.
+    func testShell() {
+        let app = launch(tab: .chats)
+        let tab = { (name: String) in app.buttons["tab-\(name)"] }
+        XCTAssertTrue(tab("chats").waitForExistence(timeout: 10))
+
+        for name in ["mission", "drop", "box", "files", "chats", "files", "box", "mission"] { tab(name).tap() }
+        XCTAssertTrue(tab("mission").isSelected)
+        shoot("30-shell-mission")
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        shoot("31-shell-mission-end", after: 1)
+        tab("mission").tap()
+        shoot("32-shell-mission-top", after: 1)
+
+        tab("files").tap()
+        app.staticTexts["Projects"].firstMatch.tap()
+        XCTAssertTrue(tab("files").waitForNonExistence(timeout: 3), "bar stays up over a pushed screen")
+        shoot("33-shell-pushed", after: 1)
+        // Edge swipe back.
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(tab("files").waitForExistence(timeout: 3), "bar does not come back")
+        shoot("34-shell-popped", after: 1)
+
+        tab("box").tap()
+        for _ in 0..<6 { app.swipeUp(velocity: .fast) }
+        shoot("35-shell-box-end", after: 1)
+
+        tab("drop").tap()
+        app.textFields.firstMatch.exists ? app.textFields.firstMatch.tap() : app.textViews.firstMatch.tap()
+        shoot("36-shell-drop-keyboard", after: 2)
+    }
 }

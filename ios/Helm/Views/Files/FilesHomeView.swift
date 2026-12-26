@@ -55,7 +55,9 @@ struct FilesHomeView: View {
             }
             .helmScreen()
             .tint(HelmColor.lime)
+            .helmTabRoot(HelmTab.files)
             .navigationTitle("Files")
+            .navigationBarTitleDisplayMode(.large)
         }
     }
 

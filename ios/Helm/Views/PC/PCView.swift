@@ -28,6 +28,7 @@ struct PCView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: HelmSpace.xl) {
+                    MachinePicker()
                     if let error, online { errorBanner(error) }
                     statusCard
                     if online {
@@ -43,7 +44,9 @@ struct PCView: View {
                 .padding(.bottom, HelmSpace.xxl)
             }
             .helmScreen()
+            .helmTabRoot(HelmTab.box)
             .navigationTitle("PC")
+            .navigationBarTitleDisplayMode(.large)
             .refreshable { await refreshAll() }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
