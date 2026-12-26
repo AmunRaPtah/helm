@@ -1,0 +1,86 @@
+name: UI check
+
+# Compiles the app for the simulator and takes screenshots against a fixture
+# server with invented data. Publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ui-redesign]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ui-check.yml'
+      - '!ios/**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+
+      - name: Generate project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild build-for-testing \
+            -project Helm.xcodeproj -scheme HelmUITests -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 || {
+              grep -E 'error:' "$RUNNER_TEMP/build.log" | sort -u | head -80
+              tail -5 "$RUNNER_TEMP/build.log"; exit 1; }
+          grep -E 'warning:' "$RUNNER_TEMP/build.log" | grep '/Helm/' | sort -u | head -30 || true
+
+      - name: Start fixture server
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" -q install -r ios/UITests/fixture/requirements.txt
+          nohup "$RUNNER_TEMP/venv/bin/python" ios/UITests/fixture/server.py --port 3340 > "$RUNNER_TEMP/fixture.log" 2>&1 &
+          for i in $(seq 20); do curl -sf -H 'Authorization: Bearer fixture' http://127.0.0.1:3340/sessions > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/fixture.log"; exit 1
+
+      - name: Screenshots
+        run: |
+          shoot() {  # label, device type, runtime prefix
+            RT=$(xcrun simctl list runtimes -j | jq -r --arg v "$3" '[.runtimes[]|select(.isAvailable and .platform=="iOS" and (.version|startswith($v)))][-1].identifier')
+            ID=$(xcrun simctl create "$1" "$2" "$RT")
+            xcrun simctl bootstatus "$ID" -b > /dev/null
+            curl -s -X POST -H 'Authorization: Bearer fixture' http://127.0.0.1:3340/__reset > /dev/null
+            mkdir -p "$RUNNER_TEMP/shots/$1"
+            TEST_RUNNER_SHOT_DIR="$RUNNER_TEMP/shots/$1" xcodebuild test-without-building \
+              -project ios/Helm.xcodeproj -scheme HelmUITests -configuration Debug \
+              -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/test-$1.log" 2>&1
+            RC=$?
+            grep -E "error:|Test Case.*(passed|failed)|\*\* TEST" "$RUNNER_TEMP/test-$1.log" | sort -u | head -60
+            xcrun simctl shutdown "$ID"
+            return $RC
+          }
+          set +e
+          shoot 393x852 'iPhone 16' 26; A=$?
+          shoot 375x667 'iPhone SE (3rd generation)' 18; B=$?
+          exit $((A + B))
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/fixture.log
+          if-no-files-found: ignore

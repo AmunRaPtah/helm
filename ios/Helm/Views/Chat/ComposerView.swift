@@ -11,7 +11,7 @@ struct ComposerView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: HelmSpace.sm) {
             commandHints
             if !model.attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -28,20 +28,20 @@ struct ComposerView: View {
                     Label(failedHint, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .lineLimit(3)
-                        .foregroundStyle(HelmColor.red)
+                        .foregroundStyle(HelmColor.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, HelmSpace.xs)
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: HelmSpace.sm) {
                 Menu {
                     Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     Button { DocumentPicker.pickFiles(attachFiles) } label: { Label("Files", systemImage: "folder") }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(.body, weight: .semibold))
                         .frame(width: 36, height: 36)
-                        .background(Color(.tertiarySystemFill), in: Circle())
+                        .background(HelmColor.fill, in: Circle())
                         .foregroundStyle(.secondary)
                 }
                 .disabled(model.isExited)
@@ -51,19 +51,19 @@ struct ComposerView: View {
                     .lineLimit(1...8)
                     .focused($focused)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, HelmSpace.sm)
                     .frame(minHeight: 36)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                    .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous).strokeBorder(HelmColor.line))
                     .disabled(model.isExited)
 
                 actionButton
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        .background(.bar)
+        .padding(.horizontal, HelmSpace.md)
+        .padding(.top, HelmSpace.sm)
+        .padding(.bottom, HelmSpace.sm)
+        .background { HelmChrome() }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
@@ -93,7 +93,7 @@ struct ComposerView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, HelmSpace.xs)
         } else if d.hasPrefix("/"), !d.contains(" "), !matches.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -106,7 +106,7 @@ struct ComposerView: View {
                                 .font(.caption.monospaced())
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(Color(.tertiarySystemFill), in: Capsule())
+                                .background(HelmColor.fill, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -136,10 +136,10 @@ struct ComposerView: View {
             Task { await model.interrupt() }
         } label: {
             Image(systemName: "stop.fill")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(.subheadline, weight: .bold))
                 .frame(width: 36, height: 36)
-                .background(Color.primary, in: Circle())
-                .foregroundStyle(Color(.systemBackground))
+                .background(HelmColor.lime, in: Circle())
+                .foregroundStyle(HelmColor.onLime)
         }
         .accessibilityLabel("Stop")
         .transition(.scale.combined(with: .opacity))
@@ -150,10 +150,10 @@ struct ComposerView: View {
             Task { await model.send() }
         } label: {
             Image(systemName: "arrow.up")
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(.callout, weight: .bold))
                 .frame(width: 36, height: 36)
-                .background(model.canSend ? accent : Color(.tertiarySystemFill), in: Circle())
-                .foregroundStyle(model.canSend ? Color.white : Color.secondary)
+                .background(model.canSend ? HelmColor.lime : HelmColor.raised, in: Circle())
+                .foregroundStyle(model.canSend ? HelmColor.onLime : HelmColor.muted)
         }
         .disabled(!model.canSend)
         .accessibilityLabel(model.isRunning ? "Queue message" : "Send")
@@ -214,7 +214,7 @@ struct AttachmentChip: View {
                             .lineLimit(1)
                             .frame(maxWidth: 160)
                     }
-                    .foregroundStyle(HelmColor.red)
+                    .foregroundStyle(HelmColor.danger)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -239,7 +239,7 @@ struct AttachmentChip: View {
         .font(.caption)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(attachment.isFailed ? HelmColor.red.opacity(0.12) : Color(uiColor: .tertiarySystemFill), in: Capsule())
-        .overlay(Capsule().strokeBorder(attachment.isFailed ? HelmColor.red.opacity(0.5) : Color.clear, lineWidth: 1))
+        .background(attachment.isFailed ? HelmColor.danger.opacity(0.12) : HelmColor.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(attachment.isFailed ? HelmColor.danger.opacity(0.5) : Color.clear, lineWidth: 1))
     }
 }

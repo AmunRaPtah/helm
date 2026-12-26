@@ -5,8 +5,8 @@ import Charts
 
 /// Threshold tint used across gauges, meters and tiles.
 func levelTint(_ pct: Double, warn: Double = 75, crit: Double = 90) -> Color {
-    if pct >= crit { return HelmColor.red }
-    if pct >= warn { return HelmColor.amber }
+    if pct >= crit { return HelmColor.danger }
+    if pct >= warn { return HelmColor.warning }
     return HelmColor.lime
 }
 
@@ -23,15 +23,14 @@ struct RingGauge: View {
         let color = tint ?? levelTint(value)
         VStack(spacing: 6) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.06), lineWidth: 5)
+                Circle().stroke(HelmColor.fill, lineWidth: 5)
                 Circle()
                     .trim(from: 0, to: max(0.004, fraction))
                     .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: color.opacity(0.5), radius: 4)
                     .helmAnimation(HelmMotion.gentle, value: fraction)
                 Text(display ?? "\(Int(value.rounded()))")
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .font(.system(.subheadline, design: .monospaced, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(HelmColor.textPrimary)
                     .contentTransition(.numericText())
@@ -41,9 +40,9 @@ struct RingGauge: View {
             }
             .frame(width: 58, height: 58)
             Text(label.uppercased())
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced, weight: .semibold))
                 .tracking(0.8)
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -70,14 +69,14 @@ struct MetricChart: View {
                     LineMark(x: .value("t", p.date), y: .value("rate", p.rx), series: .value("dir", "in"))
                         .foregroundStyle(HelmColor.lime)
                     LineMark(x: .value("t", p.date), y: .value("rate", p.tx), series: .value("dir", "out"))
-                        .foregroundStyle(HelmColor.amber)
+                        .foregroundStyle(HelmColor.warning)
                 }
             case .disk:
                 ForEach(points) { p in
                     LineMark(x: .value("t", p.date), y: .value("rate", p.rd), series: .value("dir", "read"))
                         .foregroundStyle(HelmColor.lime)
                     LineMark(x: .value("t", p.date), y: .value("rate", p.wr), series: .value("dir", "write"))
-                        .foregroundStyle(HelmColor.amber)
+                        .foregroundStyle(HelmColor.warning)
                 }
             default:
                 ForEach(points) { p in
@@ -92,7 +91,7 @@ struct MetricChart: View {
                 }
                 if series == .load {
                     RuleMark(y: .value("cpus", Double(cpus)))
-                        .foregroundStyle(HelmColor.amber.opacity(0.6))
+                        .foregroundStyle(HelmColor.warning.opacity(0.6))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             }
@@ -100,19 +99,19 @@ struct MetricChart: View {
         .chartYScale(domain: yDomain)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                AxisGridLine().foregroundStyle(HelmColor.hairline)
+                AxisGridLine().foregroundStyle(HelmColor.line)
                 AxisValueLabel(format: .dateTime.hour().minute())
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(HelmColor.muted)
             }
         }
         .chartYAxis {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { v in
-                AxisGridLine().foregroundStyle(HelmColor.hairline)
+                AxisGridLine().foregroundStyle(HelmColor.line)
                 AxisValueLabel {
                     if let d = v.as(Double.self) {
-                        Text(axisLabel(d)).font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(HelmColor.textTertiary)
+                        Text(axisLabel(d)).font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(HelmColor.muted)
                     }
                 }
             }
@@ -163,16 +162,16 @@ struct StatTile: View {
     var alert: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
             HStack {
                 Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(alert ? HelmColor.red : tint)
+                    .font(.system(.footnote, weight: .semibold))
+                    .foregroundStyle(alert ? HelmColor.danger : tint)
                 Spacer()
-                if alert { PulseDot(color: HelmColor.red, size: 6) }
+                if alert { PulseDot(color: HelmColor.danger, size: 6) }
             }
             Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.system(.title2, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(HelmColor.textPrimary)
                 .contentTransition(.numericText())
@@ -185,14 +184,14 @@ struct StatTile: View {
                 if !caption.isEmpty {
                     Text(caption)
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(alert ? HelmColor.red.opacity(0.9) : HelmColor.textTertiary)
+                        .foregroundStyle(alert ? HelmColor.danger.opacity(0.9) : HelmColor.muted)
                         .lineLimit(1)
                 }
             }
         }
         .padding(HelmSpace.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .helmCard(stroke: alert ? HelmColor.red.opacity(0.35) : nil)
+        .helmCard(stroke: alert ? HelmColor.danger.opacity(0.35) : nil)
         .accessibilityElement(children: .combine)
     }
 }
@@ -238,15 +237,15 @@ struct LogView: View {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(HelmColor.amber)
-                            .padding(.bottom, 8)
+                            .font(.footnote).foregroundStyle(HelmColor.warning)
+                            .padding(.bottom, HelmSpace.sm)
                     }
                     if text.isEmpty && loading {
                         ForEach(0..<10, id: \.self) { _ in SkeletonBlock(height: 10).padding(.vertical, 3) }
                     }
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         Text(String(line).isEmpty ? " " : String(line))
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(tint(for: line))
                             .lineLimit(wrap ? nil : 1)
                             .fixedSize(horizontal: !wrap, vertical: false)
@@ -260,7 +259,7 @@ struct LogView: View {
                 if follow { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
-        .background(HelmColor.obsidian)
+        .background(HelmColor.bg)
         .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Filter lines")
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -304,9 +303,9 @@ struct LogView: View {
     private func tint(for line: Substring) -> Color {
         let l = line.lowercased()
         if l.contains("error") || l.contains("fatal") || l.contains("panic") || l.contains("traceback") {
-            return HelmColor.red
+            return HelmColor.danger
         }
-        if l.contains("warn") { return HelmColor.amber }
+        if l.contains("warn") { return HelmColor.warning }
         return HelmColor.textSecondary
     }
 }
@@ -328,22 +327,22 @@ struct CommandOutputSheet: View {
                             ProgressView().controlSize(.small)
                             Text("Running…").font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary)
                         } else if let r = result {
-                            StatusChip(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.lime : HelmColor.red)
+                            StatusChip(text: r.ok ? "exit 0" : "exit \(r.exit)", tint: r.ok ? HelmColor.success : HelmColor.danger)
                             if let duration {
                                 Text(String(format: "%.1fs", duration))
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                             }
                         }
                         Spacer()
                     }
                     if let r = result {
                         Text(r.output.isEmpty ? "(no output)" : r.output)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(HelmColor.textPrimary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(HelmSpace.md)
-                            .helmCard(fill: HelmColor.surface)
+                            .helmCard(fill: HelmColor.well)
                     }
                 }
                 .padding(HelmSpace.lg)

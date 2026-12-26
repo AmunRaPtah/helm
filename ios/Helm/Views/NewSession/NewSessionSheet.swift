@@ -47,7 +47,7 @@ struct NewSessionSheet: View {
                     if let h = harness, !h.available {
                         Label(h.note ?? "\(h.name) is unavailable right now.", systemImage: "exclamationmark.circle")
                             .font(.footnote)
-                            .foregroundStyle(HelmColor.amber)
+                            .foregroundStyle(HelmColor.warning)
                     }
                 }
                 .helmRow()
@@ -59,17 +59,17 @@ struct NewSessionSheet: View {
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(cwdName)
-                                    .font(HelmFont.rowTitle)
+                                    .font(HelmFont.headline)
                                     .foregroundStyle(HelmColor.textPrimary)
                                 Text(cwd)
                                     .font(HelmFont.mono(.caption))
-                                    .foregroundStyle(HelmColor.textTertiary)
+                                    .foregroundStyle(HelmColor.muted)
                                     .lineLimit(1)
                                     .truncationMode(.head)
                             }
                         } icon: {
                             Image(systemName: "folder.fill")
-                                .foregroundStyle(HelmColor.lime.opacity(0.85))
+                                .foregroundStyle(HelmColor.textSecondary)
                         }
                     }
                 } header: {
@@ -89,7 +89,7 @@ struct NewSessionSheet: View {
                     HelmSectionHeader(title: "Options")
                 } footer: {
                     Text("Bypass runs every tool without asking, like your terminal sessions on the box.")
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 }
                 .helmRow()
 
@@ -110,10 +110,10 @@ struct NewSessionSheet: View {
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
                         }
-                        .foregroundStyle(HelmColor.red)
+                        .foregroundStyle(HelmColor.danger)
                         .font(.footnote)
                     }
-                    .listRowBackground(HelmColor.red.opacity(0.08))
+                    .listRowBackground(HelmColor.danger.opacity(0.08))
                     .transition(.opacity)
                 }
             }

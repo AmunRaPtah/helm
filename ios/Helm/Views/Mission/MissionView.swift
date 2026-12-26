@@ -144,7 +144,7 @@ private struct MissionHeaderSection: View {
                 ForEach(buildErrors, id: \.self) { e in
                     Label(e, systemImage: "exclamationmark.triangle")
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.amber)
+                        .foregroundStyle(HelmColor.warning)
                         .lineLimit(2)
                 }
             }
@@ -170,10 +170,10 @@ private struct MissionHeaderSection: View {
                 }
                 Text(freshText(ctx.date))
                     .font(HelmFont.mono(.caption))
-                    .foregroundStyle(isStale(ctx.date) ? HelmColor.amber : HelmColor.textSecondary)
+                    .foregroundStyle(isStale(ctx.date) ? HelmColor.warning : HelmColor.textSecondary)
                 Spacer()
                 if isStale(ctx.date) && !busy {
-                    StatusChip(text: "stale", tint: HelmColor.amber)
+                    StatusChip(text: "stale", tint: HelmColor.warning)
                 }
             }
         }
@@ -182,7 +182,7 @@ private struct MissionHeaderSection: View {
     private func isStale(_ now: Date) -> Bool { mission.summary?.isStale(now: now) ?? false }
 
     private func dotColor(_ now: Date) -> Color {
-        if mission.error != nil || isStale(now) { return HelmColor.amber }
+        if mission.error != nil || isStale(now) { return HelmColor.warning }
         return HelmColor.lime
     }
 

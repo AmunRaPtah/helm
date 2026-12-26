@@ -17,7 +17,7 @@ struct MachinesView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, HelmSpace.lg)
             .padding(.vertical, HelmSpace.sm)
-            .background(.bar)
+            .background { HelmChrome() }
             .accessibilityLabel("Show the box or the PC")
             ZStack {
                 if machine == "pc" {

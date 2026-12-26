@@ -80,7 +80,7 @@ private struct ProjectRow: View {
 
     var body: some View {
         NavigationLink(value: MissionRoute.project(project.path)) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 HStack(spacing: 6) {
                     Text(project.name)
                         .font(HelmFont.mono(.subheadline, weight: .semibold))
@@ -101,11 +101,11 @@ private struct ProjectRow: View {
         }
         .swipeActions(edge: .leading) {
             Button { nav.startChat(in: project.path) } label: { Label("New chat", systemImage: "plus.bubble") }
-                .tint(HelmColor.limeDeep)
+                .tint(HelmColor.raised)
         }
         .swipeActions(edge: .trailing) {
             Button { nav.openFolder(project.path) } label: { Label("Folder", systemImage: "folder") }
-                .tint(HelmColor.raisedHigh)
+                .tint(HelmColor.raised)
         }
         .contextMenu { MissionFolderActions(nav: nav, path: project.path) }
     }
@@ -116,16 +116,16 @@ private struct ProjectActivity: View {
     let project: MissionProject
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HelmSpace.sm) {
             Text(MissionStyle.ago(project.last))
             if project.git {
                 ActivityMeter(commits30: project.commits30)
                 Text("\(project.commits30) in 30d")
-                    .foregroundStyle(project.commits30 > 0 ? HelmColor.lime : HelmColor.textTertiary)
+                    .foregroundStyle(project.commits30 > 0 ? HelmColor.lime : HelmColor.muted)
             }
         }
         .font(HelmFont.mono(.caption2))
-        .foregroundStyle(HelmColor.textTertiary)
+        .foregroundStyle(HelmColor.muted)
     }
 }
 
@@ -148,7 +148,7 @@ private struct ActivityMeter: View {
         HStack(spacing: 2) {
             ForEach(0..<5, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(i < level ? HelmColor.lime : HelmColor.hairlineStrong)
+                    .fill(i < level ? HelmColor.lime : HelmColor.line)
                     .frame(width: 4, height: 8)
             }
         }
@@ -166,12 +166,12 @@ struct LiveBadges: View {
             HStack(spacing: 3) {
                 ForEach(kinds, id: \.self) { k in
                     Image(systemName: Self.icon(k))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundStyle(HelmColor.lime)
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 ForEach(live, id: \.self) { l in
                     MonoTag(text: l, systemImage: Self.icon(Self.kind(l)), tint: HelmColor.lime)
                 }
@@ -264,7 +264,7 @@ private struct ProjectHeaderCard: View {
             }
             Text(project.path)
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .textSelection(.enabled)
             HStack(spacing: HelmSpace.lg) {
                 stat("Last touched", MissionStyle.ago(project.last))
@@ -286,7 +286,7 @@ private struct ProjectHeaderCard: View {
                 .foregroundStyle(HelmColor.textPrimary)
             Text(label)
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
     }
 }

@@ -54,8 +54,8 @@ struct UserBubble: View {
                             .lineLimit(1)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(HelmColor.raised))
-                            .overlay(Capsule().strokeBorder(HelmColor.hairline, lineWidth: 1))
+                            .background(Capsule().fill(HelmColor.surface))
+                            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
                     }
                 }
                 if !text.isEmpty {
@@ -64,15 +64,14 @@ struct UserBubble: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background {
-                            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18,
-                                                   bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
-                                .fill(LinearGradient(colors: [HelmColor.raisedHigh, HelmColor.raised],
-                                                     startPoint: .top, endPoint: .bottom))
+                            UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
+                                                   bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
+                                .fill(HelmColor.raised)
                         }
                         .overlay {
-                            UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18,
-                                                   bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
-                                .stroke(HelmColor.hairlineStrong, lineWidth: 1)
+                            UnevenRoundedRectangle(topLeadingRadius: HelmRadius.card, bottomLeadingRadius: HelmRadius.card,
+                                                   bottomTrailingRadius: HelmRadius.tail, topTrailingRadius: HelmRadius.card, style: .continuous)
+                                .stroke(HelmColor.line, lineWidth: 1)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -92,11 +91,11 @@ struct PendingBubble: View {
     var onCancel: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: HelmSpace.xs) {
             UserBubble(text: message.text, attachments: message.attachments, accent: accent, dimmed: true)
             if message.failed {
-                HStack(spacing: 12) {
-                    Label("Not sent", systemImage: "exclamationmark.circle.fill").foregroundStyle(HelmColor.red)
+                HStack(spacing: HelmSpace.md) {
+                    Label("Not sent", systemImage: "exclamationmark.circle.fill").foregroundStyle(HelmColor.danger)
                     Button("Retry") { Haptics.tap(); onRetry() }
                         .foregroundStyle(HelmColor.lime)
                     Button("Discard", role: .destructive, action: onDiscard)
@@ -105,12 +104,12 @@ struct PendingBubble: View {
                 .font(.system(.caption, weight: .medium))
                 .buttonStyle(.borderless)
             } else if message.queueId != nil {
-                HStack(spacing: 12) {
+                HStack(spacing: HelmSpace.md) {
                     HStack(spacing: 5) {
-                        PulseDot(color: HelmColor.amber, size: 5, isActive: true)
-                        Text("QUEUED").font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(0.6)
+                        PulseDot(color: HelmColor.warning, size: 5, isActive: true)
+                        Text("QUEUED").font(.system(.caption2, design: .monospaced, weight: .semibold)).tracking(0.6)
                     }
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
                     Button("Cancel", role: .destructive, action: onCancel)
                         .foregroundStyle(HelmColor.textSecondary)
                 }
@@ -119,7 +118,7 @@ struct PendingBubble: View {
             } else {
                 Text(reconnecting ? "Sending\u{2026} waiting for the runner" : "Sending\u{2026}")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -140,14 +139,14 @@ struct ThinkingBlock: View {
                     Image(systemName: "brain")
                         .imageScale(.small)
                     Text("THINKING")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
                         .tracking(0.8)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(.caption2, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer()
                 }
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -163,14 +162,14 @@ struct ThinkingBlock: View {
                 } else if let first = text.split(separator: "\n").first {
                     Text(first)
                         .font(.footnote)
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                         .lineLimit(1)
                         .transition(.opacity)
                 }
             }
             .padding(.leading, 10)
             .overlay(alignment: .leading) {
-                Rectangle().fill(HelmColor.hairlineStrong).frame(width: 1.5)
+                Rectangle().fill(HelmColor.line).frame(width: 1.5)
             }
         }
         .accessibilityElement(children: .combine)
@@ -188,13 +187,13 @@ struct SystemLineView: View {
                 .multilineTextAlignment(.center)
         }
         .font(HelmFont.mono(.caption2, weight: item.style == .error ? .medium : .regular))
-        .foregroundStyle(item.style == .error ? HelmColor.red : HelmColor.textTertiary)
+        .foregroundStyle(item.style == .error ? HelmColor.danger : HelmColor.muted)
         .padding(.horizontal, item.style == .error ? 10 : 0)
         .padding(.vertical, item.style == .error ? 6 : 0)
         .background {
             if item.style == .error {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(HelmColor.red.opacity(0.10))
-                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(HelmColor.red.opacity(0.3), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.danger.opacity(0.10))
+                RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.danger.opacity(0.3), lineWidth: 0.75)
             }
         }
         .frame(maxWidth: .infinity)

@@ -30,10 +30,10 @@ struct PCProcessesView: View {
                 .helmRow()
                 if offline {
                     Label("The PC is offline. Processes come back when it does.", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
-                        .font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
                 } else if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
                 }
                 if let toast {
                     Label(toast, systemImage: "checkmark.circle")
@@ -106,7 +106,7 @@ struct PCProcessesView: View {
                     .lineLimit(1)
                 Text(p.title.isEmpty ? "pid \(p.pid)" : "pid \(p.pid) · \(p.title)")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -120,7 +120,7 @@ struct PCProcessesView: View {
                         .foregroundStyle(sort == "cpu" ? HelmColor.lime : HelmColor.textSecondary)
                     Text(Fmt.bytes(p.rssMB * 1_000_000))
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(sort == "mem" ? HelmColor.lime : HelmColor.textTertiary)
+                        .foregroundStyle(sort == "mem" ? HelmColor.lime : HelmColor.muted)
                 }
                 .monospacedDigit()
             }

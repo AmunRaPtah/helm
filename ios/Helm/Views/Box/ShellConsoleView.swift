@@ -42,7 +42,7 @@ struct ShellConsoleView: View {
                     VStack(spacing: 0) {
                         Text(output.isEmpty ? "Run a command to see output here." : output)
                             .font(HelmFont.mono(.caption))
-                            .foregroundStyle(output.isEmpty ? HelmColor.textTertiary : HelmColor.textPrimary)
+                            .foregroundStyle(output.isEmpty ? HelmColor.muted : HelmColor.textPrimary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                             .padding(HelmSpace.md)
@@ -65,11 +65,11 @@ struct ShellConsoleView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-                .fill(HelmColor.obsidian)
+                .fill(HelmColor.bg)
         )
         .overlay(
             RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-                .strokeBorder(HelmColor.hairlineStrong, lineWidth: 1)
+                .strokeBorder(HelmColor.line, lineWidth: 1)
         )
         .overlay(alignment: .topTrailing) {
             if running {
@@ -83,11 +83,11 @@ struct ShellConsoleView: View {
     private func exitRow(_ code: Int) -> some View {
         HStack(spacing: 6) {
             Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(code == 0 ? HelmColor.lime : HelmColor.red)
+                .foregroundStyle(code == 0 ? HelmColor.success : HelmColor.danger)
             Text("exit \(code)")
                 .font(HelmFont.mono(.caption, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(code == 0 ? HelmColor.textSecondary : HelmColor.red)
+                .foregroundStyle(code == 0 ? HelmColor.textSecondary : HelmColor.danger)
             Spacer()
         }
         .padding(.horizontal, HelmSpace.lg)
@@ -99,7 +99,7 @@ struct ShellConsoleView: View {
             HStack(spacing: 6) {
                 Image(systemName: "folder")
                     .font(.caption2)
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                 TextField("cwd", text: $cwd)
                     .font(HelmFont.mono(.caption))
                     .foregroundStyle(HelmColor.textSecondary)
@@ -107,7 +107,7 @@ struct ShellConsoleView: View {
                     .textInputAutocapitalization(.never)
             }
             .padding(.horizontal, HelmSpace.md)
-            .padding(.vertical, 8)
+            .padding(.vertical, HelmSpace.sm)
             .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
             HStack(alignment: .bottom, spacing: HelmSpace.sm) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -123,7 +123,7 @@ struct ShellConsoleView: View {
                 }
                 .padding(.horizontal, HelmSpace.md)
                 .padding(.vertical, 10)
-                .helmCard(radius: HelmRadius.control, fill: HelmColor.raised)
+                .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
                 Button { run() } label: {
                     Group {
                         if running {
@@ -141,7 +141,7 @@ struct ShellConsoleView: View {
         .padding(HelmSpace.sm)
         .background(HelmColor.surface)
         .overlay(alignment: .top) {
-            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Rectangle().fill(HelmColor.line).frame(height: 1)
         }
     }
 

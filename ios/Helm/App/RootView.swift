@@ -60,6 +60,9 @@ struct RootView: View {
             // Files shared into Helm from another app ("Open in Helm"): Drop or a box folder.
             .onChange(of: inbox.pending.count) { _, n in if n > 0 { askInbox = true } }
             .onAppear { if !inbox.pending.isEmpty { askInbox = true } }
+            #if DEBUG
+            .task { DebugLaunch.route() }
+            #endif
             .confirmationDialog(inboxTitle, isPresented: $askInbox, titleVisibility: .visible) {
                 Button("Send to Drop") {
                     let urls = inbox.pending

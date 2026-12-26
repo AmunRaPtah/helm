@@ -36,20 +36,20 @@ struct ConnectionTestResult: View {
             EmptyView()
         case .running:
             HStack(spacing: HelmSpace.sm) {
-                PulseDot(color: HelmColor.amber, size: 7)
+                PulseDot(color: HelmColor.warning, size: 7)
                 Text("probing /health")
                     .font(HelmFont.mono(.caption, weight: .medium))
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
             }
             .padding(.vertical, 2)
             .transition(.opacity)
         case .success(let version, let harnesses):
             VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 HStack(spacing: HelmSpace.sm) {
-                    PulseDot(color: HelmColor.lime, size: 7, isActive: false)
+                    PulseDot(color: HelmColor.success, size: 7, isActive: false)
                     Text("Connected")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(HelmColor.lime)
+                        .foregroundStyle(HelmColor.success)
                     Spacer(minLength: 0)
                     Text("helmd v\(version)")
                         .font(HelmFont.mono(.caption, weight: .medium))
@@ -58,7 +58,7 @@ struct ConnectionTestResult: View {
                 if harnesses.isEmpty {
                     Text("no harnesses reported")
                         .font(HelmFont.mono(.caption))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 } else {
                     FlowRow(harnesses: harnesses)
                 }
@@ -76,7 +76,7 @@ struct ConnectionTestResult: View {
                     Text(step)
                         .font(HelmFont.mono(.caption, weight: .medium))
                 }
-                .foregroundStyle(HelmColor.red)
+                .foregroundStyle(HelmColor.danger)
                 Text(message)
                     .font(HelmFont.mono(.caption))
                     .foregroundStyle(HelmColor.textSecondary)
@@ -95,16 +95,16 @@ private struct FlowRow: View {
             HStack(spacing: 6) {
                 ForEach(harnesses) { h in
                     let style = HarnessStyle.of(h.id)
-                    HStack(spacing: 4) {
+                    HStack(spacing: HelmSpace.xs) {
                         Image(systemName: style.symbol)
                         Text(h.name)
                     }
                     .font(HelmFont.mono(.caption2, weight: .medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, HelmSpace.sm)
+                    .padding(.vertical, HelmSpace.xs)
                     .background(Capsule().fill(style.color.opacity(h.available ? 0.14 : 0.05)))
-                    .overlay(Capsule().strokeBorder(h.available ? style.color.opacity(0.3) : HelmColor.hairline, lineWidth: 0.5))
-                    .foregroundStyle(h.available ? style.color : HelmColor.textTertiary)
+                    .overlay(Capsule().strokeBorder(h.available ? style.color.opacity(0.3) : HelmColor.line, lineWidth: 0.5))
+                    .foregroundStyle(h.available ? style.color : HelmColor.muted)
                 }
             }
         }

@@ -68,7 +68,7 @@ private struct PaperRow: View {
 
     var body: some View {
         NavigationLink(value: MissionRoute.folder(paper.path)) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 Text(paper.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HelmColor.textPrimary)
@@ -77,10 +77,10 @@ private struct PaperRow: View {
                     if !paper.project.isEmpty { Text(paper.project).lineLimit(1) }
                     Text("\(paper.files) files")
                     Text(MissionStyle.ago(paper.last))
-                    if paper.inferred { MonoTag(text: "stage inferred", tint: HelmColor.textTertiary) }
+                    if paper.inferred { MonoTag(text: "stage inferred", tint: HelmColor.muted) }
                 }
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
             }
             .padding(.vertical, 2)
         }
@@ -122,7 +122,7 @@ private struct DossierRow: View {
                         .lineLimit(1)
                     Text("\(dossier.files) files \u{00B7} \(MissionStyle.ago(dossier.last))")
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 }
             }
         }

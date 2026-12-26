@@ -49,7 +49,7 @@ struct FilesHomeView: View {
                     HelmSectionHeader(title: "Activity")
                 } footer: {
                     Text("Open a box folder and use + to upload files or whole folders into it. Swipe right on anything to download it; folders come down with all their subfolders.")
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 }
                 .helmRow()
             }
@@ -74,7 +74,7 @@ struct FilesHomeView: View {
                     .foregroundStyle(HelmColor.textPrimary)
                 Text(detail)
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
                     .truncationMode(.head)
             }
@@ -83,10 +83,10 @@ struct FilesHomeView: View {
 
     private func iconBadge(_ name: String, live: Bool) -> some View {
         Image(systemName: name)
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(.subheadline, weight: .medium))
             .foregroundStyle(live ? HelmColor.lime : HelmColor.textSecondary)
             .frame(width: 32, height: 32)
-            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(Color.white.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
+            .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 0.5))
     }
 }

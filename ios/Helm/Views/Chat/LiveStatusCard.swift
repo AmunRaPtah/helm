@@ -37,16 +37,16 @@ struct StatusCardContent: View {
     let waitingLabel: String
 
     var body: some View {
-        let tint = mode == .waiting ? HelmColor.amber : HelmColor.lime
+        let tint = mode == .waiting ? HelmColor.warning : HelmColor.lime
         HStack(spacing: 14) {
             StatusOrb(mode: mode, kind: orbKind, tint: tint)
                 .frame(width: 64, height: 64)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                 PhraseLine(headline: headline, pool: pool, start: start, animated: mode == .working)
                 if let detail {
                     Text(detail)
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .transition(.opacity)
@@ -56,8 +56,8 @@ struct StatusCardContent: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .helmGlass(radius: 18, tint: tint, glow: mode == .done ? 0.35 : 1)
+        .padding(HelmSpace.md)
+        .helmCard()
         .accessibilityElement(children: .combine)
     }
 
@@ -138,7 +138,7 @@ private struct StatsLine: View {
     let elapsed: Double?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HelmSpace.sm) {
             HStack(spacing: 3) {
                 Image(systemName: "clock")
                 if let elapsed {
@@ -161,11 +161,11 @@ private struct StatsLine: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Text("\(failures) failed")
                 }
-                .foregroundStyle(HelmColor.amber)
+                .foregroundStyle(HelmColor.warning)
             }
         }
         .font(HelmFont.mono(.caption2, weight: .medium))
-        .foregroundStyle(HelmColor.textTertiary)
+        .foregroundStyle(HelmColor.muted)
         .monospacedDigit()
         .animation(HelmMotion.animation(HelmMotion.snappy), value: steps)
     }
@@ -202,7 +202,7 @@ struct StatusOrb: View {
             }
             if mode == .done {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .heavy))
+                    .font(.system(.title2, weight: .heavy))
                     .foregroundStyle(HelmColor.onLime)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
             }
@@ -232,8 +232,8 @@ enum OrbPainter {
         // Sphere body, lit from the top left.
         let sphere = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
         let body: [Color] = solid
-            ? [HelmColor.limeGlow, tint, HelmColor.limeDeep.opacity(0.9)]
-            : [tint.opacity(0.55), tint.opacity(0.16), HelmColor.obsidian.opacity(0.96)]
+            ? [HelmColor.lime, tint, HelmColor.lime.opacity(0.9)]
+            : [tint.opacity(0.55), tint.opacity(0.16), HelmColor.bg.opacity(0.96)]
         ctx.fill(sphere, with: .radialGradient(Gradient(colors: body),
                                                center: CGPoint(x: c.x - r * 0.35, y: c.y - r * 0.42),
                                                startRadius: 0, endRadius: r * 1.75))
@@ -306,7 +306,7 @@ enum OrbPainter {
         // A bright mote drifting over the surface.
         let a = t * 0.8
         let p = CGPoint(x: c.x + CGFloat(cos(a)) * r * 0.55, y: c.y + CGFloat(sin(a * 1.3)) * r * 0.4)
-        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)), with: .color(HelmColor.limeGlow.opacity(0.8)))
+        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)), with: .color(HelmColor.lime.opacity(0.8)))
     }
 }
 

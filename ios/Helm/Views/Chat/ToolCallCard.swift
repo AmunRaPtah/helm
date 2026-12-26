@@ -8,24 +8,24 @@ struct ToolCallCard: View {
     private var isRunning: Bool { !call.isError && call.output == nil && isLive }
 
     private var statusTint: Color {
-        if call.isError { return HelmColor.red }
+        if call.isError { return HelmColor.danger }
         if isRunning { return HelmColor.lime }
-        return HelmColor.textTertiary.opacity(0.6)
+        return HelmColor.muted.opacity(0.6)
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 Haptics.tap()
                 withHelmAnimation { expanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: HelmSpace.sm) {
                     statusIcon
                         .frame(width: 16)
                     Text(call.name)
                         .font(HelmFont.mono(.footnote, weight: .semibold))
-                        .foregroundStyle(call.isError ? HelmColor.red : HelmColor.textPrimary)
+                        .foregroundStyle(call.isError ? HelmColor.danger : HelmColor.textPrimary)
                     Text(ToolSummary.oneLine(call))
                         .font(HelmFont.mono(.footnote))
                         .foregroundStyle(HelmColor.textSecondary)
@@ -33,35 +33,34 @@ struct ToolCallCard: View {
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .font(.system(.caption2, weight: .bold))
+                        .foregroundStyle(HelmColor.muted)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .padding(.leading, 14)
-                .padding(.trailing, 12)
+                .padding(.trailing, HelmSpace.md)
                 .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if expanded {
-                Rectangle().fill(HelmColor.hairline).frame(height: 1)
+                Rectangle().fill(HelmColor.line).frame(height: 1)
                 ToolCallDetail(call: call, isLive: isLive)
                     .padding(.leading, 14)
-                    .padding(.trailing, 12)
-                    .padding(.vertical, 12)
+                    .padding(.trailing, HelmSpace.md)
+                    .padding(.vertical, HelmSpace.md)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(shape.fill(call.isError ? HelmColor.red.opacity(0.07) : HelmColor.surface))
+        .background(shape.fill(call.isError ? HelmColor.danger.opacity(0.07) : HelmColor.surface))
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(statusTint)
                 .frame(width: 2.5)
-                .shadow(color: isRunning ? HelmColor.lime.opacity(0.6) : .clear, radius: 4)
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(call.isError ? HelmColor.red.opacity(0.35) : HelmColor.hairline, lineWidth: 1))
+        .overlay(shape.strokeBorder(call.isError ? HelmColor.danger.opacity(0.35) : HelmColor.line, lineWidth: 1))
         .helmAnimation(HelmMotion.spring, value: isRunning)
         .helmAnimation(HelmMotion.spring, value: call.isError)
     }
@@ -69,7 +68,7 @@ struct ToolCallCard: View {
     @ViewBuilder
     private var statusIcon: some View {
         if call.isError {
-            Image(systemName: "xmark.octagon.fill").foregroundStyle(HelmColor.red).font(.footnote)
+            Image(systemName: "xmark.octagon.fill").foregroundStyle(HelmColor.danger).font(.footnote)
         } else if isRunning {
             ProgressView().controlSize(.mini).tint(HelmColor.lime)
         } else {
@@ -86,7 +85,7 @@ struct ToolCallDetail: View {
     @Environment(ChatModel.self) private var chat: ChatModel?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: HelmSpace.md) {
             if !call.input.isEmpty {
                 PayloadSection(title: "Input", text: call.input, isError: false,
                                fullLength: call.inputFullLength, seq: call.callSeq, chat: chat)
@@ -97,7 +96,7 @@ struct ToolCallDetail: View {
             } else if isLive && !call.isError {
                 Label("Waiting for output\u{2026}", systemImage: "hourglass")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
     }
@@ -118,9 +117,9 @@ private struct PayloadSection: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title.uppercased())
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .tracking(0.8)
-                    .foregroundStyle(isError ? HelmColor.red : HelmColor.textTertiary)
+                    .foregroundStyle(isError ? HelmColor.danger : HelmColor.muted)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = text
@@ -133,14 +132,14 @@ private struct PayloadSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(text.count > Self.displayLimit ? String(text.prefix(Self.displayLimit)) + "\n\u{2026}" : text)
                     .font(HelmFont.mono(.caption))
-                    .foregroundStyle(isError ? HelmColor.red : HelmColor.textPrimary.opacity(0.9))
+                    .foregroundStyle(isError ? HelmColor.danger : HelmColor.textPrimary.opacity(0.9))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(10)
             }
             .frame(maxHeight: 320)
-            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.obsidian))
-            .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.bg))
+            .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
             if let fullLength, let seq, let chat {
                 showAll(fullLength, seq: seq, chat: chat)
             }

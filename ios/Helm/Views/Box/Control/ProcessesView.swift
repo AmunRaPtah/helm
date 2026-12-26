@@ -26,7 +26,7 @@ struct ProcessesView: View {
                 .helmRow()
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
                 }
                 if let toast {
                     Label(toast, systemImage: "checkmark.circle")
@@ -49,7 +49,7 @@ struct ProcessesView: View {
                             Button { Task { await signal(p, "TERM") } } label: {
                                 Label("Term", systemImage: "stop.circle")
                             }
-                            .tint(HelmColor.amber)
+                            .tint(HelmColor.warning)
                         }
                 }
             } header: {
@@ -93,13 +93,13 @@ struct ProcessesView: View {
                         .font(HelmFont.mono(.subheadline, weight: .medium))
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
-                    Text("\(p.pid)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
-                    if p.stat.hasPrefix("D") { StatusChip(text: "D-state", tint: HelmColor.red) }
-                    if p.stat.hasPrefix("Z") { StatusChip(text: "zombie", tint: HelmColor.amber) }
+                    Text("\(p.pid)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
+                    if p.stat.hasPrefix("D") { StatusChip(text: "D-state", tint: HelmColor.danger) }
+                    if p.stat.hasPrefix("Z") { StatusChip(text: "zombie", tint: HelmColor.warning) }
                 }
                 Text(p.args)
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -107,10 +107,10 @@ struct ProcessesView: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.0f%%", p.cpu))
                     .font(HelmFont.mono(.caption, weight: .semibold))
-                    .foregroundStyle(p.cpu >= 90 ? HelmColor.amber : HelmColor.textPrimary)
+                    .foregroundStyle(p.cpu >= 90 ? HelmColor.warning : HelmColor.textPrimary)
                 Text(p.rssMB >= 1024 ? String(format: "%.1f GB", p.rssMB / 1024) : String(format: "%.0f MB", p.rssMB))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .frame(minWidth: 56, alignment: .trailing)
         }
@@ -176,8 +176,8 @@ private struct ProcessSheet: View {
                         .helmRow()
                 } header: { HelmSectionHeader(title: "Command") }
                 Section {
-                    signalRow("Terminate", "TERM", "stop.circle", HelmColor.amber)
-                    signalRow("Kill", "KILL", "xmark.octagon", HelmColor.red)
+                    signalRow("Terminate", "TERM", "stop.circle", HelmColor.warning)
+                    signalRow("Kill", "KILL", "xmark.octagon", HelmColor.danger)
                     signalRow("Hang up (reload)", "HUP", "arrow.triangle.2.circlepath", HelmColor.textPrimary)
                     signalRow("Interrupt", "INT", "hand.raised", HelmColor.textPrimary)
                     if process.stat.hasPrefix("T") {
@@ -205,7 +205,7 @@ private struct ProcessSheet: View {
 
     private func fact(_ k: String, _ v: String) -> some View {
         HStack {
-            Text(k).font(.footnote).foregroundStyle(HelmColor.textTertiary)
+            Text(k).font(.footnote).foregroundStyle(HelmColor.muted)
             Spacer()
             Text(v).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textPrimary)
         }
@@ -217,7 +217,7 @@ private struct ProcessSheet: View {
             HStack {
                 Label(title, systemImage: icon).foregroundStyle(tint)
                 Spacer()
-                Text("SIG\(sig)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                Text("SIG\(sig)").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
             }
         }
         .helmRow()

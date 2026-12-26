@@ -10,28 +10,28 @@ struct NetworkView: View {
     var body: some View {
         List {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
             }
             if let net {
                 Section {
                     if net.peers.isEmpty {
-                        Text("No WireGuard peers").font(.footnote).foregroundStyle(HelmColor.textTertiary).helmRow()
+                        Text("No WireGuard peers").font(.footnote).foregroundStyle(HelmColor.muted).helmRow()
                     }
                     ForEach(net.peers) { p in
                         HStack(spacing: HelmSpace.md) {
-                            PulseDot(color: p.online ? HelmColor.lime : HelmColor.textTertiary, size: 7, isActive: p.online)
+                            PulseDot(color: p.online ? HelmColor.lime : HelmColor.muted, size: 7, isActive: p.online)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.allowed.components(separatedBy: ",").first ?? p.allowed)
                                     .font(HelmFont.mono(.subheadline, weight: .medium)).foregroundStyle(HelmColor.textPrimary)
                                 Text("\(p.iface) · \(p.key)… · \(p.endpoint.isEmpty ? "no endpoint" : p.endpoint)")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary).lineLimit(1)
+                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted).lineLimit(1)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(p.handshakeAgo.map { "\(Fmt.duration($0)) ago" } ?? "never")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(p.online ? HelmColor.lime : HelmColor.textTertiary)
+                                    .font(HelmFont.mono(.caption2)).foregroundStyle(p.online ? HelmColor.lime : HelmColor.muted)
                                 Text("↓\(Fmt.bytes(p.rx)) ↑\(Fmt.bytes(p.tx))")
-                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                                    .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                             }
                         }
                         .helmRow()
@@ -58,11 +58,11 @@ struct NetworkView: View {
                         HStack(spacing: HelmSpace.md) {
                             Text(":\(p.port)")
                                 .font(HelmFont.mono(.subheadline, weight: .semibold))
-                                .foregroundStyle(p.isPublic ? HelmColor.amber : HelmColor.textPrimary)
+                                .foregroundStyle(p.isPublic ? HelmColor.warning : HelmColor.textPrimary)
                                 .frame(width: 64, alignment: .leading)
                             Text(p.proc.isEmpty ? "?" : p.proc).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textSecondary)
                             Spacer()
-                            Text(p.addr).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                            Text(p.addr).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                         }
                         .helmRow()
                     }
@@ -108,7 +108,7 @@ struct CronView: View {
     var body: some View {
         List {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
             }
             Section {
                 Toggle("Show disabled", isOn: $showDisabled).font(.footnote).tint(HelmColor.lime).helmRow()
@@ -116,17 +116,17 @@ struct CronView: View {
             Section {
                 if jobs == nil { ForEach(0..<6, id: \.self) { _ in SkeletonRow().helmRow() } }
                 ForEach(shown) { j in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: HelmSpace.xs) {
                         HStack(spacing: 6) {
                             Text(j.schedule).font(HelmFont.mono(.caption, weight: .semibold))
-                                .foregroundStyle(j.enabled ? HelmColor.lime : HelmColor.textTertiary)
-                            Text(describeSchedule(j.schedule)).font(.caption2).foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(j.enabled ? HelmColor.lime : HelmColor.muted)
+                            Text(describeSchedule(j.schedule)).font(.caption2).foregroundStyle(HelmColor.muted)
                             Spacer()
-                            if !j.enabled { StatusChip(text: "off", tint: HelmColor.textTertiary) }
+                            if !j.enabled { StatusChip(text: "off", tint: HelmColor.muted) }
                         }
                         Text(j.command)
                             .font(HelmFont.mono(.caption2))
-                            .foregroundStyle(j.enabled ? HelmColor.textPrimary : HelmColor.textTertiary)
+                            .foregroundStyle(j.enabled ? HelmColor.textPrimary : HelmColor.muted)
                             .lineLimit(3)
                             .textSelection(.enabled)
                     }

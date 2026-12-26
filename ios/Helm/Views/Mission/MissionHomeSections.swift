@@ -33,34 +33,34 @@ struct MissionHealthSection: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(HelmColor.hairline).frame(width: 1, height: 34)
+        Rectangle().fill(HelmColor.line).frame(width: 1, height: 34)
     }
 
     private var disk: some View {
         let pct = health.diskUsedPct
         return HealthCell(label: "Disk", value: pct.map { "\(Int($0))%" } ?? "\u{2013}",
                           caption: health.diskFreeGB.map { "\(Int($0)) GB free" } ?? "",
-                          tint: pct.map { levelTint($0, warn: 80, crit: 90) } ?? HelmColor.textTertiary)
+                          tint: pct.map { levelTint($0, warn: 80, crit: 90) } ?? HelmColor.muted)
     }
 
     private var memory: some View {
         let pct = health.memUsedPct
         return HealthCell(label: "Memory", value: pct.map { "\(Int($0))%" } ?? "\u{2013}",
                           caption: health.memAvailGB.map { String(format: "%.1f GB free", $0) } ?? "",
-                          tint: pct.map { levelTint($0, warn: 80, crit: 92) } ?? HelmColor.textTertiary)
+                          tint: pct.map { levelTint($0, warn: 80, crit: 92) } ?? HelmColor.muted)
     }
 
     private var load: some View {
         HealthCell(label: "Load", value: health.load.map { String(format: "%.1f", $0) } ?? "\u{2013}",
                    caption: health.cores.map { "\($0) cores" } ?? "",
-                   tint: health.loadPct.map { levelTint($0, warn: 100, crit: 200) } ?? HelmColor.textTertiary)
+                   tint: health.loadPct.map { levelTint($0, warn: 100, crit: 200) } ?? HelmColor.muted)
     }
 
     private var failed: some View {
         let n = health.failed.count
         return HealthCell(label: "Failed", value: n == 0 ? "OK" : "\(n)",
                           caption: n == 0 ? "services" : "service\(n == 1 ? "" : "s")",
-                          tint: n == 0 ? HelmColor.lime : HelmColor.red)
+                          tint: n == 0 ? HelmColor.success : HelmColor.danger)
     }
 }
 
@@ -73,7 +73,7 @@ private struct HealthCell: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .font(.system(.body, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
@@ -83,7 +83,7 @@ private struct HealthCell: View {
                 .foregroundStyle(HelmColor.textPrimary)
             Text(caption)
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -123,7 +123,7 @@ private struct FunnelCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: HelmSpace.sm) {
             HStack {
-                Text(funnel.title).font(HelmFont.rowTitle).foregroundStyle(HelmColor.textPrimary)
+                Text(funnel.title).font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
                 Spacer()
                 if let o = funnel.outcome {
                     Text("\(o.count) \(o.label.lowercased())")
@@ -162,7 +162,7 @@ private struct FunnelBar: View {
                 .frame(width: 130, alignment: .leading)
             GeometryReader { geo in
                 Capsule()
-                    .fill(isOutcome ? HelmColor.lime : HelmColor.textTertiary.opacity(0.55))
+                    .fill(isOutcome ? HelmColor.lime : HelmColor.muted.opacity(0.55))
                     .frame(width: max(3, geo.size.width * fraction), height: 6)
                     .frame(maxHeight: .infinity, alignment: .center)
             }
@@ -181,12 +181,12 @@ private struct GoalBar: View {
     let goal: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: HelmSpace.xs) {
             ProgressView(value: Double(min(done, goal)), total: Double(goal))
                 .tint(HelmColor.lime)
             Text("\(done) of \(goal) goal \u{00B7} \(Int(Double(done) / Double(goal) * 100))%")
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
         .padding(.top, 2)
     }
@@ -247,7 +247,7 @@ private struct BrowseRow: View {
                 if !detail.isEmpty {
                     Text(detail)
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                         .lineLimit(1)
                 }
             }

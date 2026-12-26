@@ -65,13 +65,13 @@ struct BoxView: View {
                     Text(overview?.system.hostname ?? "box")
                         .font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
                     Text(heroSubtitle)
-                        .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                        .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                 }
                 Spacer()
                 if let l = overview?.latest {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text("↓ \(Fmt.rate(l.rx))").foregroundStyle(HelmColor.lime)
-                        Text("↑ \(Fmt.rate(l.tx))").foregroundStyle(HelmColor.amber)
+                        Text("↑ \(Fmt.rate(l.tx))").foregroundStyle(HelmColor.warning)
                     }
                     .font(HelmFont.mono(.caption2))
                 }
@@ -97,18 +97,18 @@ struct BoxView: View {
                                 .font(HelmFont.mono(.caption2, weight: .semibold))
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .foregroundStyle(series == s ? HelmColor.onLime : HelmColor.textSecondary)
-                                .background(Capsule().fill(series == s ? HelmColor.lime : HelmColor.raisedHigh))
+                                .background(Capsule().fill(series == s ? HelmColor.lime : HelmColor.raised))
                         }
                         .buttonStyle(HelmPressStyle())
                     }
-                    Divider().frame(height: 16).overlay(HelmColor.hairlineStrong)
+                    Divider().frame(height: 16).overlay(HelmColor.line)
                     ForEach([15, 60], id: \.self) { m in
                         Button { minutes = m; Haptics.tap() } label: {
                             Text(m == 60 ? "1h" : "\(m)m")
                                 .font(HelmFont.mono(.caption2, weight: .semibold))
                                 .padding(.horizontal, 9).padding(.vertical, 5)
-                                .foregroundStyle(minutes == m ? HelmColor.textPrimary : HelmColor.textTertiary)
-                                .overlay(Capsule().strokeBorder(minutes == m ? HelmColor.hairlineStrong : .clear))
+                                .foregroundStyle(minutes == m ? HelmColor.textPrimary : HelmColor.muted)
+                                .overlay(Capsule().strokeBorder(minutes == m ? HelmColor.line : .clear))
                         }
                         .buttonStyle(HelmPressStyle())
                     }
@@ -127,7 +127,7 @@ struct BoxView: View {
             if series == .net || series == .disk {
                 HStack(spacing: HelmSpace.lg) {
                     legend(series == .net ? "in" : "read", HelmColor.lime)
-                    legend(series == .net ? "out" : "write", HelmColor.amber)
+                    legend(series == .net ? "out" : "write", HelmColor.warning)
                 }
             }
         }
@@ -138,14 +138,14 @@ struct BoxView: View {
     private func legend(_ t: String, _ c: Color) -> some View {
         HStack(spacing: 5) {
             Capsule().fill(c).frame(width: 12, height: 3)
-            Text(t).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+            Text(t).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
         }
     }
 
     private var heroColor: Color {
-        guard error == nil, let o = overview else { return HelmColor.amber }
-        if o.critCount > 0 { return HelmColor.red }
-        return o.alerts.isEmpty ? HelmColor.lime : HelmColor.amber
+        guard error == nil, let o = overview else { return HelmColor.warning }
+        if o.critCount > 0 { return HelmColor.danger }
+        return o.alerts.isEmpty ? HelmColor.lime : HelmColor.warning
     }
 
     private var heroSubtitle: String {
@@ -169,7 +169,7 @@ struct BoxView: View {
                 HelmSectionHeader(title: "Attention", trailing: o.alerts.isEmpty ? "all clear" : "\(o.alerts.count)")
                 if o.alerts.isEmpty {
                     HStack(spacing: HelmSpace.sm) {
-                        Image(systemName: "checkmark.seal.fill").foregroundStyle(HelmColor.lime)
+                        Image(systemName: "checkmark.seal.fill").foregroundStyle(HelmColor.success)
                         Text("Nothing needs you right now.").font(.footnote).foregroundStyle(HelmColor.textSecondary)
                         Spacer()
                     }
@@ -180,31 +180,31 @@ struct BoxView: View {
                         ForEach(Array(o.alerts.enumerated()), id: \.element.id) { i, a in
                             NavigationLink { alertDestination(a) } label: { alertRow(a) }
                                 .buttonStyle(HelmPressStyle())
-                            if i < o.alerts.count - 1 { Divider().overlay(HelmColor.hairline).padding(.leading, 40) }
+                            if i < o.alerts.count - 1 { Divider().overlay(HelmColor.line).padding(.leading, 40) }
                         }
                     }
-                    .helmCard(stroke: o.critCount > 0 ? HelmColor.red.opacity(0.3) : nil)
+                    .helmCard(stroke: o.critCount > 0 ? HelmColor.danger.opacity(0.3) : nil)
                 }
             }
         }
     }
 
     private func alertRow(_ a: BoxAlert) -> some View {
-        let tint = a.level == .crit ? HelmColor.red : HelmColor.amber
+        let tint = a.level == .crit ? HelmColor.danger : HelmColor.warning
         return HStack(spacing: HelmSpace.md) {
             Image(systemName: alertIcon(a.kind))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(.footnote, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(tint.opacity(0.12)))
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.title).font(.system(.subheadline, weight: .medium)).foregroundStyle(HelmColor.textPrimary).lineLimit(1)
                 if !a.detail.isEmpty {
-                    Text(a.detail).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary).lineLimit(1)
+                    Text(a.detail).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted).lineLimit(1)
                 }
             }
             Spacer()
-            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.textTertiary)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.muted)
         }
         .padding(.horizontal, HelmSpace.md)
         .padding(.vertical, 10)
@@ -307,15 +307,15 @@ struct BoxView: View {
                                 if runner.running?.id == a.id {
                                     ProgressView().controlSize(.mini)
                                 } else {
-                                    Image(systemName: a.icon).font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(a.confirm ? HelmColor.amber : HelmColor.lime)
+                                    Image(systemName: a.icon).font(.system(.caption, weight: .semibold))
+                                        .foregroundStyle(a.confirm ? HelmColor.warning : HelmColor.lime)
                                 }
                                 Text(a.title).font(.system(.footnote, weight: .semibold))
                                     .foregroundStyle(HelmColor.textPrimary)
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(Capsule().fill(HelmColor.raised))
-                            .overlay(Capsule().strokeBorder(HelmColor.hairlineStrong))
+                            .padding(.horizontal, HelmSpace.md).padding(.vertical, 9)
+                            .background(Capsule().fill(HelmColor.surface))
+                            .overlay(Capsule().strokeBorder(HelmColor.line))
                         }
                         .buttonStyle(HelmPressStyle())
                         .disabled(runner.running != nil)
@@ -340,11 +340,11 @@ struct BoxView: View {
                                   tint: levelTint(Double(d.usedPct)))
                         } else {
                             HStack(spacing: HelmSpace.sm) {
-                                PulseDot(color: HelmColor.red, size: 6)
-                                Text(d.mount).font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                PulseDot(color: HelmColor.danger, size: 6)
+                                Text(d.mount).font(.system(.caption2, design: .monospaced, weight: .semibold))
                                     .foregroundStyle(HelmColor.textPrimary)
                                 Spacer()
-                                Text(d.error ?? "not responding").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.red)
+                                Text(d.error ?? "not responding").font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.danger)
                             }
                         }
                     }
@@ -376,12 +376,12 @@ struct BoxView: View {
         HStack(spacing: HelmSpace.md) {
             HarnessBadge(harness: m.model, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(m.model.uppercased()).font(HelmFont.rowTitle).foregroundStyle(HelmColor.textPrimary)
+                Text(m.model.uppercased()).font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
                 HStack(spacing: 5) {
                     if m.held { PulseDot(color: HelmColor.lime, size: 6) }
                     Text(m.held ? "container pinned" : "scaled to zero")
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(m.held ? HelmColor.lime : HelmColor.textTertiary)
+                        .foregroundStyle(m.held ? HelmColor.lime : HelmColor.muted)
                 }
             }
             Spacer()
@@ -389,7 +389,7 @@ struct BoxView: View {
                 ProgressView().tint(HelmColor.textSecondary)
             } else if m.held {
                 Button("Release") { Task { await burstAction(m.model, "release") } }
-                    .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.red))
+                    .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.danger))
             } else {
                 Button("Warm") { Task { await burstAction(m.model, "warm") } }
                     .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.lime))
@@ -421,17 +421,17 @@ struct BoxView: View {
         VStack(spacing: 0) {
             NavigationLink { dest() } label: {
                 HStack(spacing: HelmSpace.md) {
-                    Image(systemName: icon).font(.system(size: 14)).foregroundStyle(HelmColor.textSecondary).frame(width: 22)
+                    Image(systemName: icon).font(.system(.subheadline)).foregroundStyle(HelmColor.textSecondary).frame(width: 22)
                     Text(title).font(.subheadline).foregroundStyle(HelmColor.textPrimary)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.textTertiary)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.muted)
                 }
                 .padding(.horizontal, HelmSpace.lg)
                 .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
             .buttonStyle(HelmPressStyle())
-            if !last { Divider().overlay(HelmColor.hairline).padding(.leading, 50) }
+            if !last { Divider().overlay(HelmColor.line).padding(.leading, 50) }
         }
     }
 
@@ -442,9 +442,9 @@ struct BoxView: View {
             Spacer()
         }
         .font(.footnote)
-        .foregroundStyle(HelmColor.amber)
+        .foregroundStyle(HelmColor.warning)
         .padding(HelmSpace.md)
-        .helmCard(stroke: HelmColor.amber.opacity(0.3))
+        .helmCard(stroke: HelmColor.warning.opacity(0.3))
     }
 
     // MARK: Loading
@@ -514,9 +514,9 @@ struct Meter: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(label.uppercased())
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .tracking(0.8)
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
                 Spacer()
                 Text(text)
@@ -526,11 +526,10 @@ struct Meter: View {
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.06))
+                    Capsule().fill(HelmColor.fill)
                     Capsule()
                         .fill(tint)
                         .frame(width: max(2, fraction * geo.size.width))
-                        .shadow(color: tint.opacity(0.45), radius: 4)
                 }
             }
             .frame(height: 3)

@@ -34,7 +34,7 @@ struct HarnessCard: View {
 
     var body: some View {
         let style = HarnessStyle.of(harness.id)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
             HStack {
                 HarnessBadge(harness: harness.id, size: 30)
                 Spacer()
@@ -50,14 +50,14 @@ struct HarnessCard: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(12)
+        .padding(HelmSpace.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isSelected ? style.color.opacity(0.14) : Color(.tertiarySystemFill))
+            RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
+                .fill(isSelected ? style.color.opacity(0.14) : HelmColor.fill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
                 .strokeBorder(isSelected ? style.color : .clear, lineWidth: 1.5)
         )
         .opacity(harness.available ? 1 : 0.45)

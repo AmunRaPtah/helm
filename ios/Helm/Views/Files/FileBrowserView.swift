@@ -41,8 +41,8 @@ struct FileBrowserView: View {
                     Image(systemName: "exclamationmark.triangle")
                 }
                 .font(.footnote)
-                .foregroundStyle(HelmColor.red)
-                .listRowBackground(HelmColor.red.opacity(0.08))
+                .foregroundStyle(HelmColor.danger)
+                .listRowBackground(HelmColor.danger.opacity(0.08))
             }
             if listing == nil && error == nil {
                 ForEach(0..<8, id: \.self) { _ in
@@ -66,7 +66,7 @@ struct FileBrowserView: View {
                 if !listing.entries.isEmpty {
                     Text(summary(listing))
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -142,24 +142,24 @@ struct FileBrowserView: View {
         .contextMenu { menu(e) }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
-                .tint(HelmColor.red)
+                .tint(HelmColor.danger)
         }
         .swipeActions(edge: .leading) {
             Button { download(e) } label: { Label("Download", systemImage: "arrow.down.circle") }
-                .tint(HelmColor.limeDeep)
+                .tint(HelmColor.raised)
         }
     }
 
     private func label(_ e: FsEntry) -> some View {
         HStack(spacing: HelmSpace.md) {
             Image(systemName: e.isDir ? "folder.fill" : PickedFile.icon(for: e.name))
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(e.isDir ? HelmColor.lime.opacity(0.75) : HelmColor.textSecondary)
+                .font(.system(.body, weight: .regular))
+                .foregroundStyle(e.isDir ? HelmColor.textSecondary : HelmColor.textSecondary)
                 .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(Color.white.opacity(0.04)))
-                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
+                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+                HStack(spacing: HelmSpace.xs) {
                     Text(e.name)
                         .font(HelmFont.body)
                         .foregroundStyle(HelmColor.textPrimary)
@@ -168,13 +168,13 @@ struct FileBrowserView: View {
                     if e.isLink {
                         Image(systemName: "arrow.turn.up.right")
                             .font(.caption2)
-                            .foregroundStyle(HelmColor.textTertiary)
+                            .foregroundStyle(HelmColor.muted)
                     }
                 }
                 Text(e.isDir ? e.mtime.formatted(.relative(presentation: .named))
                              : "\(e.sizeText) \u{00B7} \(e.mtime.formatted(.relative(presentation: .named)))")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -211,7 +211,7 @@ struct FileBrowserView: View {
                     .overlay(alignment: .topTrailing) {
                         if transfers.activeCount > 0 {
                             Text("\(transfers.activeCount)")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced, weight: .bold))
                                 .foregroundStyle(HelmColor.onLime)
                                 .padding(3)
                                 .frame(minWidth: 15)

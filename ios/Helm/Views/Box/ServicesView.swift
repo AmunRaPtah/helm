@@ -13,7 +13,7 @@ struct ServicesView: View {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
                     .helmRow()
             }
             if !loaded && services.isEmpty && error == nil {
@@ -32,7 +32,7 @@ struct ServicesView: View {
 
     private func serviceRow(_ svc: BoxService) -> some View {
         HStack(spacing: HelmSpace.md) {
-            PulseDot(color: svc.isActive ? HelmColor.lime : HelmColor.textTertiary,
+            PulseDot(color: svc.isActive ? HelmColor.lime : HelmColor.muted,
                      size: 8, isActive: svc.isActive)
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 3) {
@@ -41,7 +41,7 @@ struct ServicesView: View {
                     .foregroundStyle(HelmColor.textPrimary)
                 Text("\(svc.active) · \(svc.enabled)")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             Spacer()
             if busy == svc.name {

@@ -12,7 +12,7 @@ struct ClaudeHistoryView: View {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
                     .helmRow()
             }
             if !loaded && sessions.isEmpty && error == nil {
@@ -46,14 +46,14 @@ struct ClaudeHistoryView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(s.summary.isEmpty ? "(no summary)" : s.summary)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(s.summary.isEmpty ? HelmColor.textTertiary : HelmColor.textPrimary)
+                .foregroundStyle(s.summary.isEmpty ? HelmColor.muted : HelmColor.textPrimary)
                 .lineLimit(2)
             HStack(spacing: 6) {
                 MonoTag(text: s.projectLabel, systemImage: "folder")
                 Spacer()
                 Text(relative(s.modified))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
         .padding(.vertical, 2)
@@ -90,7 +90,7 @@ struct ClaudeTranscriptView: View {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(HelmColor.amber)
+                        .foregroundStyle(HelmColor.warning)
                 }
                 ForEach(turns) { t in
                     turnCard(t)
@@ -110,7 +110,7 @@ struct ClaudeTranscriptView: View {
     }
 
     private var turnSkeleton: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
             SkeletonBlock(width: 44, height: 8)
             SkeletonBlock(height: 11)
             SkeletonBlock(width: 200, height: 11)
@@ -124,9 +124,9 @@ struct ClaudeTranscriptView: View {
         let isUser = t.role == "user"
         return VStack(alignment: .leading, spacing: 6) {
             Text(t.role.uppercased())
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced, weight: .bold))
                 .tracking(0.8)
-                .foregroundStyle(isUser ? HelmColor.lime : HelmColor.textTertiary)
+                .foregroundStyle(isUser ? HelmColor.lime : HelmColor.muted)
             Text(t.text)
                 .font(.callout)
                 .foregroundStyle(HelmColor.textPrimary)
@@ -134,7 +134,7 @@ struct ClaudeTranscriptView: View {
                 .textSelection(.enabled)
         }
         .padding(HelmSpace.md)
-        .helmCard(fill: isUser ? HelmColor.raisedHigh : HelmColor.raised,
+        .helmCard(fill: isUser ? HelmColor.raised : HelmColor.surface,
                   stroke: isUser ? HelmColor.lime.opacity(0.18) : nil)
     }
 }

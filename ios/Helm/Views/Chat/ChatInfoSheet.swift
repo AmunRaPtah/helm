@@ -62,7 +62,7 @@ struct ChatInfoSheet: View {
                     .transition(.blurReplace)
                 Text(titleSourceText(s))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .helmAnimation(.easeInOut(duration: 0.35), value: s.displayTitle)
             Spacer()
@@ -100,7 +100,7 @@ struct ChatInfoSheet: View {
                 CategoryChip(category: s.categoryName)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2)
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
     }
@@ -122,7 +122,7 @@ private struct InfoRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .frame(width: 18)
             Text(label)
                 .foregroundStyle(HelmColor.textSecondary)

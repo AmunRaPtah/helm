@@ -51,8 +51,8 @@ struct PCFileBrowserView: View {
                         Image(systemName: "exclamationmark.triangle")
                     }
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.red)
-                    .listRowBackground(HelmColor.red.opacity(0.08))
+                    .foregroundStyle(HelmColor.danger)
+                    .listRowBackground(HelmColor.danger.opacity(0.08))
                 }
                 if let toast {
                     Label(toast, systemImage: "checkmark.circle")
@@ -80,7 +80,7 @@ struct PCFileBrowserView: View {
                     if !listing.entries.isEmpty {
                         Text(summary(listing))
                             .font(HelmFont.mono(.caption2))
-                            .foregroundStyle(HelmColor.textTertiary)
+                            .foregroundStyle(HelmColor.muted)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -139,10 +139,10 @@ struct PCFileBrowserView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: HelmSpace.md) {
                         Image(systemName: "internaldrive")
-                            .font(.system(size: 17))
-                            .foregroundStyle(HelmColor.lime.opacity(0.75))
+                            .font(.system(.body))
+                            .foregroundStyle(HelmColor.textSecondary)
                             .frame(width: 34, height: 34)
-                            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(Color.white.opacity(0.04)))
+                            .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
                         Text(d.name)
                             .font(HelmFont.mono(.body, weight: .semibold))
                             .foregroundStyle(HelmColor.textPrimary)
@@ -155,7 +155,7 @@ struct PCFileBrowserView: View {
                               tint: levelTint(d.usedGB / total * 100))
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, HelmSpace.xs)
             }
             .helmRow()
         }
@@ -183,24 +183,24 @@ struct PCFileBrowserView: View {
         .contextMenu { menu(e) }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
-                .tint(HelmColor.red)
+                .tint(HelmColor.danger)
         }
         .swipeActions(edge: .leading) {
             Button { download(e) } label: { Label("Download", systemImage: "arrow.down.circle") }
-                .tint(HelmColor.limeDeep)
+                .tint(HelmColor.raised)
             Button { Task { await sendToDrop(e) } } label: { Label("To Drop", systemImage: "tray.and.arrow.down") }
-                .tint(HelmColor.amber)
+                .tint(HelmColor.warning)
         }
     }
 
     private func label(_ e: FsEntry) -> some View {
         HStack(spacing: HelmSpace.md) {
             Image(systemName: e.isDir ? "folder.fill" : PickedFile.icon(for: e.name))
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(e.isDir ? HelmColor.lime.opacity(0.75) : HelmColor.textSecondary)
+                .font(.system(.body, weight: .regular))
+                .foregroundStyle(e.isDir ? HelmColor.textSecondary : HelmColor.textSecondary)
                 .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(Color.white.opacity(0.04)))
-                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
+                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 3) {
                 Text(e.name)
                     .font(HelmFont.body)
@@ -210,7 +210,7 @@ struct PCFileBrowserView: View {
                 Text(e.isDir ? e.mtime.formatted(.relative(presentation: .named))
                              : "\(e.sizeText) \u{00B7} \(e.mtime.formatted(.relative(presentation: .named)))")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -241,7 +241,7 @@ struct PCFileBrowserView: View {
                     .overlay(alignment: .topTrailing) {
                         if transfers.activeCount > 0 {
                             Text("\(transfers.activeCount)")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced, weight: .bold))
                                 .foregroundStyle(HelmColor.onLime)
                                 .padding(3)
                                 .frame(minWidth: 15)

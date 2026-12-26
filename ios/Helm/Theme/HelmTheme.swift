@@ -3,43 +3,64 @@ import UIKit
 
 // MARK: - Palette
 //
-// "Instrument panel": obsidian surfaces, steel-white type, one phosphor-lime
-// signal accent. Lime is reserved for primary actions, live state, selection
-// and the needle. Everything else is greyscale or a status colour.
+// The single source of truth for colour, type, spacing and radii.
+// Rules and exceptions live in /DESIGN.md. Lime means live state, the primary
+// action or the current selection, and nothing else.
 
 enum HelmColor {
-    // Surfaces, darkest to lightest.
-    static let obsidian = Color(hex: 0x07090B)
-    static let surface = Color(hex: 0x0E1116)
-    static let raised = Color(hex: 0x161A21)
-    static let raisedHigh = Color(hex: 0x1D222B)
-
-    // Hairlines.
-    static let hairline = Color.white.opacity(0.07)
-    static let hairlineStrong = Color.white.opacity(0.11)
+    // Surfaces.
+    static let bg = Color(hex: Hex.bg)
+    /// Cards and inputs.
+    static let surface = Color(hex: 0x141618)
+    /// User bubbles, sheets, controls sitting on a card.
+    static let raised = Color(hex: 0x1D2023)
+    /// Sunken background for code and command output.
+    static let well = Color(hex: 0x08090A)
+    /// 1px borders and dividers.
+    static let line = Color(hex: Hex.line)
+    /// Neutral translucent fill: tracks, tags, icon tiles.
+    static let fill = Color.white.opacity(0.06)
 
     // Text.
-    static let textPrimary = Color(hex: 0xE8ECF1)
-    static let textSecondary = Color(hex: 0x8A93A0)
-    static let textTertiary = Color(hex: 0x5B6573)
+    static let textPrimary = Color(hex: Hex.text)
+    static let textSecondary = Color.white.opacity(0.7)
+    static let muted = Color(hex: Hex.muted)
 
     // Signal.
-    static let lime = Color(hex: 0xC6F432)
-    static let limeDeep = Color(hex: 0xA6E022)
-    static let limeGlow = Color(hex: 0xEAFF8A)
+    static let lime = Color(hex: Hex.lime)
     /// Ink used on top of lime fills.
-    static let onLime = Color(hex: 0x0B0F03)
+    static let onLime = Color(hex: Hex.bg)
 
     // Status.
-    static let amber = Color(hex: 0xF5B14C)
-    static let red = Color(hex: 0xF0605A)
+    static let success = Color(hex: 0x5BD68A)
+    static let warning = Color(hex: 0xF5B544)
+    static let danger = Color(hex: 0xFF5A52)
 
-    static var limeGradient: LinearGradient {
-        LinearGradient(colors: [limeDeep, lime, limeGlow], startPoint: .bottomLeading, endPoint: .topTrailing)
+    /// Values also needed by UIKit appearance proxies.
+    enum Hex {
+        static let bg: UInt32 = 0x0B0C0D
+        static let line: UInt32 = 0x24272A
+        static let text: UInt32 = 0xECEDEE
+        static let muted: UInt32 = 0x8A8F94
+        static let lime: UInt32 = 0xC6F24E
     }
 
-    static var cardHighlight: LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)
+    /// Chat category hues (documented exception: they identify, not signal).
+    enum Category {
+        static let teal = Color(hex: 0x6FD3C1)
+        static let violet = Color(hex: 0xB79CFF)
+        static let green = Color(hex: 0x7FD98A)
+        static let orange = Color(hex: 0xFF9F6E)
+        static let blue = Color(hex: 0x8CB8FF)
+        static let sky = Color(hex: 0x8FD3FF)
+    }
+
+    /// Code highlighting (documented exception).
+    enum Syntax {
+        static let keyword = Color(hex: 0xB79CFF)
+        static let string = Color(hex: 0xF2C27B)
+        static let number = Color(hex: 0x8FD3FF)
+        static let typeName = Color(hex: 0x9EE6C4)
     }
 
     static func uiColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
@@ -52,15 +73,16 @@ enum HelmColor {
 
 // MARK: - Type
 
+/// Roles map onto Dynamic Type styles whose default sizes match the spec
+/// (title 20, headline 16, body 15, subhead 13, caption 12).
 enum HelmFont {
-    static let screenTitle = Font.system(.title2, design: .default, weight: .bold)
-    static let headline = Font.system(.headline, design: .default, weight: .semibold)
-    static let rowTitle = Font.system(.body, design: .default, weight: .semibold)
-    static let body = Font.system(.body)
-    static let callout = Font.system(.callout)
+    static let title = Font.system(.title3, weight: .semibold)
+    static let headline = Font.system(.callout, weight: .semibold)
+    static let body = Font.system(.subheadline)
+    static let subhead = Font.system(.footnote, weight: .medium)
     static let caption = Font.system(.caption)
 
-    /// SF Mono, for metadata, paths, tokens, timestamps and code.
+    /// SF Mono, for commands, paths and output.
     static func mono(_ style: Font.TextStyle = .caption, weight: Font.Weight = .regular) -> Font {
         .system(style, design: .monospaced, weight: weight)
     }
@@ -74,15 +96,18 @@ enum HelmSpace {
     static let sm: CGFloat = 8
     static let md: CGFloat = 12
     static let lg: CGFloat = 16
+    /// Gap between sections.
+    static let section: CGFloat = 20
     static let xl: CGFloat = 24
     static let xxl: CGFloat = 36
 }
 
 enum HelmRadius {
-    static let chip: CGFloat = 8
-    static let control: CGFloat = 12
-    static let card: CGFloat = 14
-    static let sheet: CGFloat = 22
+    /// Tags, icon tiles, code blocks. Pills use Capsule().
+    static let chip: CGFloat = 10
+    static let card: CGFloat = 20
+    /// The tight corner on a user bubble.
+    static let tail: CGFloat = 6
 }
 
 enum HelmMotion {
@@ -111,11 +136,11 @@ func withHelmAnimation<Result>(_ animation: Animation = HelmMotion.spring, _ bod
 
 enum HelmAppearance {
     static func install() {
-        let bg = HelmColor.uiColor(0x07090B, alpha: 0.82)
-        let primary = HelmColor.uiColor(0xE8ECF1)
-        let secondary = HelmColor.uiColor(0x5B6573)
-        let lime = HelmColor.uiColor(0xC6F432)
-        let hairline = UIColor.white.withAlphaComponent(0.07)
+        let bg = HelmColor.uiColor(HelmColor.Hex.bg, alpha: 0.72)
+        let primary = HelmColor.uiColor(HelmColor.Hex.text)
+        let secondary = HelmColor.uiColor(HelmColor.Hex.muted)
+        let lime = HelmColor.uiColor(HelmColor.Hex.lime)
+        let hairline = HelmColor.uiColor(HelmColor.Hex.line)
 
         let nav = UINavigationBarAppearance()
         nav.configureWithTransparentBackground()
@@ -124,11 +149,11 @@ enum HelmAppearance {
         nav.shadowColor = hairline
         nav.titleTextAttributes = [
             .foregroundColor: primary,
-            .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+            .font: UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold), maximumPointSize: 22),
         ]
         nav.largeTitleTextAttributes = [
             .foregroundColor: primary,
-            .font: UIFont.systemFont(ofSize: 32, weight: .bold),
+            .font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 32, weight: .semibold), maximumPointSize: 44),
             .kern: -0.6,
         ]
         let scrollEdge = UINavigationBarAppearance()
@@ -160,35 +185,42 @@ enum HelmAppearance {
 
 // MARK: - Background
 
-/// The obsidian backdrop: a faint top lift and a whisper of lime from the needle's corner.
 struct HelmBackground: View {
+    var body: some View { HelmColor.bg.ignoresSafeArea() }
+}
+
+/// Frosted fill for floating chrome: sticky bars, tab bar, sheets.
+struct HelmChrome: View {
+    /// Draws the line along the top edge.
+    var hairline = true
+
     var body: some View {
-        ZStack {
-            HelmColor.obsidian
-            LinearGradient(colors: [HelmColor.surface, HelmColor.obsidian], startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
-            RadialGradient(colors: [HelmColor.lime.opacity(0.045), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 380)
-        }
-        .ignoresSafeArea()
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(HelmColor.bg.opacity(0.72))
+            .overlay(alignment: .top) {
+                if hairline { Rectangle().fill(HelmColor.line).frame(height: 1) }
+            }
+            .ignoresSafeArea()
     }
 }
 
 extension View {
-    /// Obsidian screen background for List/Form/ScrollView screens.
+    /// Screen background for List/Form/ScrollView screens.
     func helmScreen() -> some View {
         self
             .scrollContentBackground(.hidden)
             .background { HelmBackground() }
     }
 
-    /// Raised card: surface fill, continuous corners, hairline with a top highlight.
-    func helmCard(radius: CGFloat = HelmRadius.card, fill: Color = HelmColor.raised, stroke: Color? = nil) -> some View {
+    /// Card: surface fill, continuous corners, 1px line. No shadows.
+    func helmCard(radius: CGFloat = HelmRadius.card, fill: Color = HelmColor.surface, stroke: Color? = nil) -> some View {
         modifier(HelmCardModifier(radius: radius, fill: fill, stroke: stroke))
     }
 
     /// Row background for inset-grouped Lists and Forms.
     func helmRow() -> some View {
-        listRowBackground(HelmColor.raised)
+        listRowBackground(HelmColor.surface)
     }
 
     /// Animation that is dropped when Reduce Motion is on.
@@ -207,11 +239,7 @@ struct HelmCardModifier: ViewModifier {
         content
             .background(shape.fill(fill))
             .overlay {
-                if let stroke {
-                    shape.strokeBorder(stroke, lineWidth: 1)
-                } else {
-                    shape.strokeBorder(HelmColor.cardHighlight, lineWidth: 1)
-                }
+                shape.strokeBorder(stroke ?? HelmColor.line, lineWidth: 1)
             }
     }
 }
@@ -236,17 +264,13 @@ struct HelmPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(HelmFont.headline)
-            .foregroundStyle(isEnabled ? HelmColor.onLime : HelmColor.textTertiary)
+            .foregroundStyle(isEnabled ? HelmColor.onLime : HelmColor.muted)
             .padding(.vertical, 14)
             .padding(.horizontal, 22)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .background {
-                Capsule().fill(isEnabled ? AnyShapeStyle(HelmColor.limeGradient) : AnyShapeStyle(HelmColor.raised))
+                Capsule().fill(isEnabled ? HelmColor.lime : HelmColor.raised)
             }
-            .overlay {
-                Capsule().strokeBorder(Color.white.opacity(isEnabled ? 0.28 : 0.08), lineWidth: 0.75)
-            }
-            .shadow(color: HelmColor.lime.opacity(isEnabled ? (configuration.isPressed ? 0.15 : 0.32) : 0), radius: 16, y: 4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .helmAnimation(HelmMotion.snappy, value: configuration.isPressed)
             .helmAnimation(HelmMotion.spring, value: isEnabled)
@@ -263,8 +287,8 @@ struct HelmSecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(tint)
             .padding(.vertical, 8)
             .padding(.horizontal, 14)
-            .background(Capsule().fill(HelmColor.raisedHigh))
-            .overlay(Capsule().strokeBorder(HelmColor.hairlineStrong, lineWidth: 1))
+            .background(Capsule().fill(HelmColor.raised))
+            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .helmAnimation(HelmMotion.snappy, value: configuration.isPressed)
@@ -307,7 +331,6 @@ struct PulseDot: View {
             Circle()
                 .fill(color)
                 .frame(width: size, height: size)
-                .shadow(color: isActive ? color.opacity(0.8) : .clear, radius: isActive ? size * 0.5 : 0)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -318,9 +341,9 @@ extension SessionState {
     var tint: Color {
         switch self {
         case .running: return HelmColor.lime
-        case .starting: return HelmColor.amber
+        case .starting: return HelmColor.warning
         case .idle: return HelmColor.textSecondary
-        case .exited, .unknown: return HelmColor.textTertiary
+        case .exited, .unknown: return HelmColor.muted
         }
     }
 
@@ -347,7 +370,7 @@ struct StatePill: View {
             PulseDot(color: state.tint, size: 6, isActive: state.isLive)
             if !compact {
                 Text(state.label)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .tracking(0.6)
             }
         }
@@ -355,7 +378,7 @@ struct StatePill: View {
         .padding(.horizontal, compact ? 5 : 7)
         .padding(.vertical, 3.5)
         .background(Capsule().fill(state.tint.opacity(state.isLive ? 0.12 : 0.08)))
-        .overlay(Capsule().strokeBorder(state.tint.opacity(0.22), lineWidth: 0.5))
+        .overlay(Capsule().strokeBorder(state.tint.opacity(0.22), lineWidth: 1))
         .helmAnimation(HelmMotion.spring, value: state)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.rawValue)
@@ -369,7 +392,7 @@ struct MonoTag: View {
     var tint: Color = HelmColor.textSecondary
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HelmSpace.xs) {
             if let systemImage {
                 Image(systemName: systemImage).imageScale(.small)
             }
@@ -379,8 +402,8 @@ struct MonoTag: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
         .padding(.vertical, 2.5)
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: HelmRadius.tail, style: .continuous).fill(HelmColor.fill))
+        .overlay(RoundedRectangle(cornerRadius: HelmRadius.tail, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
     }
 }
 
@@ -392,7 +415,7 @@ struct ThinkingIndicator: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HelmSpace.sm) {
             if reduceMotion {
                 bars(phase: 0)
             } else {
@@ -409,7 +432,7 @@ struct ThinkingIndicator: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Capsule().fill(HelmColor.raised))
-        .overlay(Capsule().strokeBorder(HelmColor.hairline, lineWidth: 1))
+        .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label ?? "Working")
     }
@@ -421,7 +444,6 @@ struct ThinkingIndicator: View {
                 Capsule()
                     .fill(color.opacity(0.35 + 0.65 * v))
                     .frame(width: 3, height: 5 + 9 * v)
-                    .shadow(color: color.opacity(0.5 * v), radius: 3)
             }
         }
         .frame(height: 14)
@@ -430,10 +452,9 @@ struct ThinkingIndicator: View {
 
 // MARK: - Brand
 
-/// The helm-wheel mark from the launch screen, optionally with a lime halo.
+/// The helm-wheel mark from the launch screen.
 struct HelmMark: View {
     var size: CGFloat = 72
-    var glow = true
 
     var body: some View {
         Image("LaunchLogo")
@@ -441,13 +462,6 @@ struct HelmMark: View {
             .interpolation(.high)
             .scaledToFit()
             .frame(width: size, height: size)
-            .background {
-                if glow {
-                    RadialGradient(colors: [HelmColor.lime.opacity(0.18), .clear],
-                                   center: .center, startRadius: 0, endRadius: size * 0.7)
-                        .frame(width: size * 1.6, height: size * 1.6)
-                }
-            }
             .accessibilityHidden(true)
     }
 }
@@ -475,11 +489,11 @@ struct HelmEmptyState<Actions: View>: View {
         VStack(spacing: 14) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 30, weight: .light))
+                    .font(.system(.title, weight: .light))
                     .foregroundStyle(HelmColor.textSecondary)
                     .frame(width: 72, height: 72)
                     .background(Circle().fill(HelmColor.raised))
-                    .overlay(Circle().strokeBorder(HelmColor.hairline, lineWidth: 1))
+                    .overlay(Circle().strokeBorder(HelmColor.line, lineWidth: 1))
             } else if showMark {
                 HelmMark(size: 84)
             }
@@ -517,14 +531,14 @@ struct HelmSectionHeader: View {
     var body: some View {
         HStack {
             Text(title.uppercased())
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced, weight: .semibold))
                 .tracking(1.0)
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
             Spacer()
             if let trailing {
                 Text(trailing)
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
     }
@@ -544,11 +558,11 @@ struct SkeletonBlock: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         Group {
             if reduceMotion {
-                shape.fill(Color.white.opacity(0.06))
+                shape.fill(HelmColor.fill)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { ctx in
                     let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                    shape.fill(Color.white.opacity(0.05 + 0.04 * sin(t * .pi)))
+                    shape.fill(HelmColor.raised.opacity(0.6 + 0.4 * sin(t * .pi)))
                 }
             }
         }
@@ -560,9 +574,9 @@ struct SkeletonBlock: View {
 /// A list-row-shaped skeleton: badge, two text lines.
 struct SkeletonRow: View {
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: HelmSpace.md) {
             SkeletonBlock(width: 40, height: 40, radius: 11)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 SkeletonBlock(width: 170, height: 12)
                 SkeletonBlock(width: 110, height: 9)
             }

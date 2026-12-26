@@ -49,7 +49,7 @@ struct TransfersView: View {
                 Image(systemName: t.kind == .upload ? "arrow.up.circle" : "arrow.down.circle")
                     .foregroundStyle(color(t))
                 Image(systemName: t.isFolder ? "folder" : PickedFile.icon(for: t.name))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                 Text(t.name)
                     .font(HelmFont.body)
                     .foregroundStyle(HelmColor.textPrimary)
@@ -61,7 +61,7 @@ struct TransfersView: View {
                         Haptics.warning()
                         transfers.cancel(t)
                     } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).foregroundStyle(HelmColor.textTertiary)
+                        .buttonStyle(.borderless).foregroundStyle(HelmColor.muted)
                         .accessibilityLabel("Cancel")
                 } else if let url = t.localURL, !t.isFolder {
                     Button {
@@ -78,15 +78,15 @@ struct TransfersView: View {
             }
             Text(detail(t))
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(isFailed(t) ? HelmColor.red : HelmColor.textTertiary)
+                .foregroundStyle(isFailed(t) ? HelmColor.danger : HelmColor.muted)
                 .lineLimit(2).truncationMode(.head)
             if !t.failures.isEmpty {
                 DisclosureGroup("\(t.failures.count) failed") {
-                    ForEach(t.failures, id: \.self) { Text($0).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.red) }
+                    ForEach(t.failures, id: \.self) { Text($0).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.danger) }
                 }
                 .font(HelmFont.mono(.caption, weight: .medium))
-                .foregroundStyle(HelmColor.red)
-                .tint(HelmColor.red)
+                .foregroundStyle(HelmColor.danger)
+                .tint(HelmColor.danger)
             }
         }
         .padding(.vertical, HelmSpace.xs)
@@ -128,9 +128,9 @@ struct TransfersView: View {
     private func color(_ t: Transfer) -> Color {
         switch t.state {
         case .running: return HelmColor.lime
-        case .done: return HelmColor.lime
-        case .failed: return HelmColor.red
-        case .cancelled: return HelmColor.textTertiary
+        case .done: return HelmColor.success
+        case .failed: return HelmColor.danger
+        case .cancelled: return HelmColor.muted
         }
     }
 }
@@ -143,11 +143,10 @@ private struct TransferBar: View {
         let value = min(max(fraction ?? 0, 0), 1)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.06))
+                Capsule().fill(HelmColor.fill)
                 Capsule()
                     .fill(HelmColor.lime)
                     .frame(width: geo.size.width * value)
-                    .shadow(color: HelmColor.lime.opacity(0.45), radius: 3)
             }
         }
         .frame(height: 3)

@@ -48,12 +48,12 @@ struct BoxUploadView: View {
                 HelmSectionHeader(title: "Send")
             } footer: {
                 Text("Tip: in any app, Share \u{2192} Helm sends a file straight here. Existing files are never overwritten.")
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.red)
+                    .foregroundStyle(HelmColor.danger)
                     .helmRow()
             }
             let mine = transfers.items.filter { started.contains($0.id) }
@@ -127,15 +127,15 @@ struct BoxUploadView: View {
         switch t.state {
         case .running: ProgressView().controlSize(.small).tint(HelmColor.lime)
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.lime)
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(HelmColor.red)
-        case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(HelmColor.textTertiary)
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(HelmColor.danger)
+        case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(HelmColor.muted)
         }
     }
 
     private func progressTrack(_ f: Double) -> some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.06))
+                Capsule().fill(HelmColor.fill)
                 Capsule()
                     .fill(HelmColor.lime)
                     .frame(width: max(2, min(1, max(0, f)) * geo.size.width))
@@ -148,8 +148,8 @@ struct BoxUploadView: View {
 
     private func detailTint(_ t: Transfer) -> Color {
         switch t.state {
-        case .failed: return HelmColor.red
-        default: return HelmColor.textTertiary
+        case .failed: return HelmColor.danger
+        default: return HelmColor.muted
         }
     }
 

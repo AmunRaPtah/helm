@@ -145,7 +145,7 @@ struct DropView: View {
 
     @ViewBuilder private var errorBanner: some View {
         if let e = drop.error {
-            HStack(spacing: 8) {
+            HStack(spacing: HelmSpace.sm) {
                 Label(e, systemImage: "exclamationmark.triangle")
                     .lineLimit(3)
                 Spacer(minLength: 0)
@@ -154,11 +154,11 @@ struct DropView: View {
                     .foregroundStyle(HelmColor.textSecondary)
             }
             .font(.footnote)
-            .foregroundStyle(HelmColor.red)
+            .foregroundStyle(HelmColor.danger)
             .padding(.horizontal, HelmSpace.md)
-            .padding(.vertical, 8)
+            .padding(.vertical, HelmSpace.sm)
             .frame(maxWidth: .infinity)
-            .background(.bar)
+            .background { HelmChrome() }
             .contentShape(Rectangle())
             .onTapGesture { drop.error = nil }
             .accessibilityHint("Tap to dismiss")
@@ -175,9 +175,9 @@ struct DropView: View {
                 Button { paste() } label: { Label("Paste", systemImage: "doc.on.clipboard") }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(.body, weight: .semibold))
                     .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.06), in: Circle())
+                    .background(HelmColor.fill, in: Circle())
                     .foregroundStyle(HelmColor.textSecondary)
             }
             .accessibilityLabel("Attach")
@@ -186,27 +186,27 @@ struct DropView: View {
                 .lineLimit(1...6)
                 .focused($focused)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.vertical, HelmSpace.sm)
                 .frame(minHeight: 36)
-                .background(HelmColor.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(HelmColor.hairline))
+                .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous).strokeBorder(HelmColor.line))
 
             Button {
                 drop.sendNote(draft)
                 draft = ""
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(.callout, weight: .bold))
                     .frame(width: 36, height: 36)
-                    .background(canSend ? HelmColor.lime : Color.white.opacity(0.06), in: Circle())
-                    .foregroundStyle(canSend ? HelmColor.onLime : HelmColor.textTertiary)
+                    .background(canSend ? HelmColor.lime : HelmColor.fill, in: Circle())
+                    .foregroundStyle(canSend ? HelmColor.onLime : HelmColor.muted)
             }
             .disabled(!canSend)
             .accessibilityLabel("Send note")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, HelmSpace.md)
+        .padding(.vertical, HelmSpace.sm)
+        .background { HelmChrome() }
     }
 
     /// Clipboard into the thread: an image is sent as a file, text lands in the draft.
@@ -260,7 +260,7 @@ struct DropView: View {
         let mine = item.sender == .phone
         return HStack {
             if mine { Spacer(minLength: 48) }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+            VStack(alignment: mine ? .trailing : .leading, spacing: HelmSpace.xs) {
                 VStack(alignment: .leading, spacing: 6) {
                     if item.kind == .file { fileCard(item) }
                     if !item.text.isEmpty {
@@ -271,16 +271,16 @@ struct DropView: View {
                     }
                 }
                 .padding(10)
-                .background(mine ? HelmColor.lime.opacity(0.13) : HelmColor.raised,
+                .background(mine ? HelmColor.raised : HelmColor.surface,
                             in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
-                    .strokeBorder(mine ? HelmColor.lime.opacity(0.25) : HelmColor.hairline, lineWidth: 0.5))
+                    .strokeBorder(HelmColor.line, lineWidth: 1))
                 .contentShape(RoundedRectangle(cornerRadius: HelmRadius.card))
                 .onTapGesture { open(item) }
                 .contextMenu { menu(item) }
                 Text(footer(item))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             if !mine { Spacer(minLength: 48) }
         }
@@ -294,13 +294,13 @@ struct DropView: View {
         HStack(spacing: HelmSpace.md) {
             ZStack {
                 RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
+                    .fill(HelmColor.fill)
                     .frame(width: 40, height: 40)
                 if drop.downloading.contains(item.id) {
                     ProgressView().controlSize(.small).tint(HelmColor.lime)
                 } else {
                     Image(systemName: local != nil ? icon(for: item) : (item.exists ? "arrow.down" : "questionmark"))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(.callout, weight: .semibold))
                         .foregroundStyle(local != nil ? HelmColor.textSecondary : HelmColor.lime)
                 }
             }
@@ -312,7 +312,7 @@ struct DropView: View {
                     .truncationMode(.middle)
                 Text(status(item, local: local))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(drop.downloadErrors[item.id] != nil ? HelmColor.red : HelmColor.textTertiary)
+                    .foregroundStyle(drop.downloadErrors[item.id] != nil ? HelmColor.danger : HelmColor.muted)
                     .lineLimit(2)
             }
         }
@@ -364,9 +364,9 @@ struct DropView: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(HelmColor.textSecondary)
             .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(HelmColor.raised.opacity(0.9), in: Capsule())
-            .overlay(Capsule().strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+            .padding(.vertical, HelmSpace.xs)
+            .background(HelmColor.surface.opacity(0.9), in: Capsule())
+            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
             .frame(maxWidth: .infinity)
             .padding(.vertical, HelmSpace.xs)
             .accessibilityAddTraits(.isHeader)
@@ -432,15 +432,15 @@ struct DropView: View {
     private func pendingBubble(_ p: DropStore.Pending) -> some View {
         HStack {
             Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: HelmSpace.xs) {
                 VStack(alignment: .leading, spacing: 6) {
                     if p.file != nil {
                         HStack(spacing: HelmSpace.md) {
                             Image(systemName: p.error == nil ? "arrow.up" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(p.error == nil ? HelmColor.lime : HelmColor.red)
+                                .foregroundStyle(p.error == nil ? HelmColor.lime : HelmColor.danger)
                                 .frame(width: 40, height: 40)
-                                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: HelmRadius.chip))
-                            VStack(alignment: .leading, spacing: 4) {
+                                .background(HelmColor.fill, in: RoundedRectangle(cornerRadius: HelmRadius.chip))
+                            VStack(alignment: .leading, spacing: HelmSpace.xs) {
                                 Text(p.name).font(.subheadline.weight(.medium)).foregroundStyle(HelmColor.textPrimary).lineLimit(1)
                                 if p.error == nil && p.size > 0 {
                                     ProgressView(value: min(1, Double(p.sent) / Double(p.size))).tint(HelmColor.lime)
@@ -464,7 +464,7 @@ struct DropView: View {
                 .onTapGesture { if p.error != nil { drop.retry(p) } }
                 Text(p.error.map { "Failed: \($0) \u{00B7} tap to retry" } ?? progressText(p))
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(p.error == nil ? HelmColor.textTertiary : HelmColor.red)
+                    .foregroundStyle(p.error == nil ? HelmColor.muted : HelmColor.danger)
                     .lineLimit(2)
             }
         }
@@ -483,7 +483,7 @@ private struct DropThumbnail: View {
                     .resizable()
                     .scaledToFill()
                     .frame(maxWidth: 240, maxHeight: 240)
-                    .clipShape(RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous))
             }
         }
         .task(id: url) {

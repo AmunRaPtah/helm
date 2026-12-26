@@ -14,7 +14,7 @@ struct TmuxListView: View {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
                     .helmRow()
             }
             if let r = reaper {
@@ -66,7 +66,7 @@ struct TmuxListView: View {
             Stepper(value: Binding(
                 get: { r.idleHours },
                 set: { v in saveReaper(idleHours: v) }), in: 1...336, step: 1) {
-                HStack(spacing: 4) {
+                HStack(spacing: HelmSpace.xs) {
                     Text("After")
                     Text("\(Int(r.idleHours))h")
                         .font(HelmFont.mono(.body, weight: .medium))
@@ -82,7 +82,7 @@ struct TmuxListView: View {
                 .helmRow()
             Button(role: .destructive) { runReaper() } label: {
                 Text(r.candidates.isEmpty ? "No stale sessions" : "Kill \(r.candidates.count) stale now")
-                    .foregroundStyle(r.candidates.isEmpty ? HelmColor.textTertiary : HelmColor.red)
+                    .foregroundStyle(r.candidates.isEmpty ? HelmColor.muted : HelmColor.danger)
             }
             .disabled(r.candidates.isEmpty)
             .helmRow()
@@ -90,7 +90,7 @@ struct TmuxListView: View {
             HelmSectionHeader(title: "Auto-kill")
         } footer: {
             Text("Checked every 15 min. Attached sessions and \"main\" are never killed. Killed chats can be resumed.")
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
     }
 
@@ -98,7 +98,7 @@ struct TmuxListView: View {
         HStack(spacing: HelmSpace.md) {
             Image(systemName: s.isHelm ? "bubble.left.and.text.bubble.right" : "rectangle.split.3x1")
                 .font(.callout)
-                .foregroundStyle(s.isHelm ? HelmColor.lime : HelmColor.textTertiary)
+                .foregroundStyle(s.isHelm ? HelmColor.lime : HelmColor.muted)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.name)
@@ -106,7 +106,7 @@ struct TmuxListView: View {
                     .foregroundStyle(HelmColor.textPrimary)
                 Text("\(s.windows) window\(s.windows == 1 ? "" : "s")\(s.attached ? " · attached" : "")\(s.idleLabel.map { " · " + $0 } ?? "")")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
         }
         .padding(.vertical, 2)
@@ -172,7 +172,7 @@ struct TmuxCaptureView: View {
                         VStack(spacing: 0) {
                             Text(text.isEmpty ? "…" : text)
                                 .font(HelmFont.mono(.caption))
-                                .foregroundStyle(text.isEmpty ? HelmColor.textTertiary : HelmColor.textPrimary)
+                                .foregroundStyle(text.isEmpty ? HelmColor.muted : HelmColor.textPrimary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                                 .padding(HelmSpace.md)
@@ -183,7 +183,7 @@ struct TmuxCaptureView: View {
                     }
                     .coordinateSpace(name: bottomFollowViewport)
                     .startsAtBottom()
-                    .background(HelmColor.obsidian)
+                    .background(HelmColor.bg)
                     .onPreferenceChange(BottomFollowKey.self) { m in
                         follower.update(m, viewport: outer.size.height)
                     }
@@ -197,14 +197,14 @@ struct TmuxCaptureView: View {
             if let error {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(HelmColor.amber)
+                    .foregroundStyle(HelmColor.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, HelmSpace.md)
                     .padding(.vertical, HelmSpace.xs)
             }
             sendBar
         }
-        .background(HelmColor.obsidian.ignoresSafeArea())
+        .background(HelmColor.bg.ignoresSafeArea())
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -238,18 +238,18 @@ struct TmuxCaptureView: View {
                 .onSubmit(send)
             Button { send() } label: {
                 Image(systemName: "paperplane.fill")
-                    .foregroundStyle(keys.isEmpty ? HelmColor.textTertiary : HelmColor.lime)
+                    .foregroundStyle(keys.isEmpty ? HelmColor.muted : HelmColor.lime)
             }
             .disabled(keys.isEmpty)
         }
         .padding(.horizontal, HelmSpace.md)
         .padding(.vertical, 10)
-        .helmCard(radius: HelmRadius.control, fill: HelmColor.raised)
+        .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
         .padding(.horizontal, HelmSpace.sm)
         .padding(.vertical, HelmSpace.sm)
         .background(HelmColor.surface)
         .overlay(alignment: .top) {
-            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Rectangle().fill(HelmColor.line).frame(height: 1)
         }
     }
 

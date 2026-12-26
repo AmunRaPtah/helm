@@ -40,18 +40,18 @@ struct MarkdownBlockView: View, Equatable {
         case .code(let lang, let code):
             CodeBlockView(language: lang, code: code)
         case .listItem(let indent, let marker, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
                 Text(marker)
                     .font(HelmFont.mono(.callout, weight: .medium))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .frame(minWidth: 14, alignment: .trailing)
                 StyledInlineText(source: t)
             }
             .padding(.leading, CGFloat(indent) * 16)
         case .quote(let t):
-            HStack(spacing: 12) {
+            HStack(spacing: HelmSpace.md) {
                 Rectangle()
-                    .fill(HelmColor.hairlineStrong)
+                    .fill(HelmColor.line)
                     .frame(width: 2)
                 StyledInlineText(source: t)
                     .foregroundStyle(HelmColor.textSecondary)
@@ -62,7 +62,7 @@ struct MarkdownBlockView: View, Equatable {
             TableBlock(rows: rows)
         case .rule:
             Rectangle()
-                .fill(HelmColor.hairlineStrong)
+                .fill(HelmColor.line)
                 .frame(height: 1)
                 .padding(.vertical, 6)
         }
@@ -89,8 +89,8 @@ struct StyledInlineText: View {
 
     static func styled(_ s: String) -> AttributedString {
         var out = InlineText.attributed(s)
-        let codeInk: Color = HelmColor.limeGlow
-        let codeFill: Color = Color.white.opacity(0.07)
+        let codeInk: Color = HelmColor.textPrimary
+        let codeFill: Color = HelmColor.fill
         let linkInk: Color = HelmColor.lime
         for run in out.runs {
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
@@ -148,15 +148,15 @@ private struct TableBlock: View {
                     }
                     if idx == 0 {
                         Rectangle()
-                            .fill(HelmColor.hairlineStrong)
+                            .fill(HelmColor.line)
                             .frame(height: 1)
                             .gridCellUnsizedAxes(.horizontal)
                     }
                 }
             }
-            .padding(12)
+            .padding(HelmSpace.md)
         }
-        .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 1))
+        .background(HelmColor.well, in: RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
     }
 }

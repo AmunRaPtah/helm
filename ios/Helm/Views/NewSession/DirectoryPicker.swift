@@ -28,7 +28,7 @@ struct DirectoryPicker: View {
                                     .truncationMode(.head)
                             } icon: {
                                 Image(systemName: "clock.arrow.circlepath")
-                                    .foregroundStyle(HelmColor.textTertiary)
+                                    .foregroundStyle(HelmColor.muted)
                             }
                         }
                     }
@@ -49,7 +49,7 @@ struct DirectoryPicker: View {
                                 .foregroundStyle(HelmColor.textSecondary)
                         } icon: {
                             Image(systemName: "arrow.turn.left.up")
-                                .foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(HelmColor.muted)
                         }
                     }
                 }
@@ -59,7 +59,7 @@ struct DirectoryPicker: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle")
                     }
-                    .foregroundStyle(HelmColor.red)
+                    .foregroundStyle(HelmColor.danger)
                     .font(.footnote)
                 }
                 if loading && listing == nil {
@@ -84,7 +84,7 @@ struct DirectoryPicker: View {
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(HelmColor.muted)
                         }
                     }
                     .foregroundStyle(HelmColor.textPrimary)
@@ -98,10 +98,10 @@ struct DirectoryPicker: View {
                 }
             } header: {
                 HStack(spacing: HelmSpace.sm) {
-                    if pc { MonoTag(text: "PC", systemImage: "desktopcomputer", tint: HelmColor.lime) }
+                    if pc { MonoTag(text: "PC", systemImage: "desktopcomputer") }
                     Text(path)
                         .font(HelmFont.mono(.caption, weight: .medium))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                         .textCase(nil)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -127,7 +127,7 @@ struct DirectoryPicker: View {
             }
             .buttonStyle(HelmPrimaryButtonStyle())
             .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+            .padding(.bottom, HelmSpace.sm)
             .disabled(path.isEmpty)
         }
         .task {

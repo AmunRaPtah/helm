@@ -8,7 +8,7 @@ struct CodeBlockView: View {
     @State private var copied = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: HelmRadius.control, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView(.horizontal, showsIndicators: true) {
@@ -16,12 +16,12 @@ struct CodeBlockView: View {
                     .font(HelmFont.mono(.footnote))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
-                    .padding(12)
+                    .padding(HelmSpace.md)
             }
         }
-        .background(HelmColor.surface, in: shape)
+        .background(HelmColor.well, in: shape)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(HelmColor.hairlineStrong, lineWidth: 1))
+        .overlay(shape.strokeBorder(HelmColor.line, lineWidth: 1))
         .overlay {
             if streaming { CodeShimmer(shape: shape) }
         }
@@ -41,7 +41,7 @@ struct CodeBlockView: View {
             Text(language.isEmpty ? "code" : language.lowercased())
                 .font(HelmFont.mono(.caption2, weight: .medium))
                 .tracking(0.6)
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
             Spacer()
             Button {
                 UIPasteboard.general.string = code
@@ -57,14 +57,14 @@ struct CodeBlockView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .foregroundStyle(copied ? HelmColor.lime : HelmColor.textSecondary)
+            .foregroundStyle(copied ? HelmColor.success : HelmColor.textSecondary)
             .helmAnimation(HelmMotion.snappy, value: copied)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, HelmSpace.md)
         .padding(.vertical, 7)
-        .background(Color.white.opacity(0.025))
+        .background(HelmColor.fill)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Rectangle().fill(HelmColor.line).frame(height: 1)
         }
     }
 }
@@ -91,11 +91,11 @@ private struct CodeShimmer: View {
 /// Small lexer-based highlighter: comments, strings, numbers, keywords, types.
 /// Not a parser; good enough to make code scannable.
 enum SyntaxHighlighter {
-    private static let keyword = HelmColor.lime.opacity(0.92)
-    private static let string = Color(hex: 0xF2C27B)
-    private static let number = Color(hex: 0x8FD3FF)
-    private static let comment = HelmColor.textTertiary
-    private static let typeName = Color(hex: 0x9EE6C4)
+    private static let keyword = HelmColor.Syntax.keyword
+    private static let string = HelmColor.Syntax.string
+    private static let number = HelmColor.Syntax.number
+    private static let comment = HelmColor.muted
+    private static let typeName = HelmColor.Syntax.typeName
     private static let plain = HelmColor.textPrimary
 
     private static let keywords: Set<String> = [

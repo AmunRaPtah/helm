@@ -62,7 +62,32 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
+  HelmUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: ["fixture/**"]
+    dependencies:
+      - target: Helm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.zyco.helm.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
+  # Separate from Helm so the release build never touches the tests.
+  HelmUITests:
+    build:
+      targets:
+        Helm: all
+        HelmUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - HelmUITests
   Helm:
     build:
       targets:

@@ -56,11 +56,11 @@ struct ContainersView: View {
                 .helmRow()
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
                 }
             } footer: {
                 if let l = listing {
-                    Text(footer(l)).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                    Text(footer(l)).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                 }
             }
 
@@ -81,10 +81,10 @@ struct ContainersView: View {
                             .swipeActions(edge: .trailing) {
                                 if c.isRunning {
                                     Button { Task { await act(c, "restart") } } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                                        .tint(HelmColor.amber)
+                                        .tint(HelmColor.warning)
                                 } else {
                                     Button { Task { await act(c, "start") } } label: { Label("Start", systemImage: "play.fill") }
-                                        .tint(.green)
+                                        .tint(HelmColor.success)
                                 }
                             }
                     }
@@ -125,7 +125,7 @@ struct ContainersView: View {
                     .lineLimit(1)
                 Text(c.status)
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(c.isTrouble ? HelmColor.red : HelmColor.textTertiary)
+                    .foregroundStyle(c.isTrouble ? HelmColor.danger : HelmColor.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -135,10 +135,10 @@ struct ContainersView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(String(format: "%.1f%%", cpu))
                         .font(HelmFont.mono(.caption, weight: .medium))
-                        .foregroundStyle(cpu > 80 ? HelmColor.amber : HelmColor.textSecondary)
+                        .foregroundStyle(cpu > 80 ? HelmColor.warning : HelmColor.textSecondary)
                     if let m = c.mem {
                         Text(m.components(separatedBy: " /").first ?? m)
-                            .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary)
+                            .font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted)
                     }
                 }
             }
@@ -159,9 +159,9 @@ struct ContainersView: View {
     }
 
     private func dotColor(_ c: DockerContainer) -> Color {
-        if c.isTrouble { return HelmColor.red }
-        if c.state == "paused" { return HelmColor.amber }
-        return c.isRunning ? HelmColor.lime : HelmColor.textTertiary
+        if c.isTrouble { return HelmColor.danger }
+        if c.state == "paused" { return HelmColor.warning }
+        return c.isRunning ? HelmColor.lime : HelmColor.muted
     }
 
     private func footer(_ l: DockerListing) -> String {
@@ -223,14 +223,14 @@ struct ContainerDetailView: View {
 
             Section {
                 HStack(spacing: HelmSpace.sm) {
-                    actionButton("Restart", "arrow.clockwise", "restart", HelmColor.amber)
+                    actionButton("Restart", "arrow.clockwise", "restart", HelmColor.warning)
                     if container.isRunning {
-                        actionButton("Stop", "stop.fill", "stop", HelmColor.red)
+                        actionButton("Stop", "stop.fill", "stop", HelmColor.danger)
                     } else {
                         actionButton("Start", "play.fill", "start", HelmColor.lime)
                     }
                     Button { confirmKill = true } label: { Label("Kill", systemImage: "xmark.octagon") }
-                        .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.red))
+                        .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.danger))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .helmRow()
@@ -258,7 +258,7 @@ struct ContainerDetailView: View {
 
     private func fact(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.footnote).foregroundStyle(HelmColor.textTertiary).frame(width: 70, alignment: .leading)
+            Text(k).font(.footnote).foregroundStyle(HelmColor.muted).frame(width: 70, alignment: .leading)
             Text(v).font(HelmFont.mono(.caption)).foregroundStyle(HelmColor.textPrimary).textSelection(.enabled)
             Spacer(minLength: 0)
         }

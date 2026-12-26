@@ -57,10 +57,10 @@ private struct LiveLastBlock: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, level <= 2 ? 6 : 2)
         case .listItem(let indent, let marker, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
                 Text(marker)
                     .font(HelmFont.mono(.callout, weight: .medium))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .frame(minWidth: 14, alignment: .trailing)
                 Text(LiveInk.ink(t, fresh: fresh))
                     .fixedSize(horizontal: false, vertical: true)

@@ -22,7 +22,7 @@ struct ChatView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .environment(model)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(HelmColor.obsidian.opacity(0.85), for: .navigationBar)
+            .toolbarBackground(HelmColor.bg.opacity(0.85), for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Button {
@@ -53,7 +53,7 @@ struct ChatView: View {
             .sheet(isPresented: $showInfo) {
                 ChatInfoSheet(model: model) { startRename() }
                     .presentationDetents([.medium, .large])
-                    .presentationBackground(.ultraThinMaterial)
+                    .presentationBackground { HelmChrome(hairline: false) }
             }
             .alert("Rename chat", isPresented: $renaming) {
                 TextField("Title", text: $renameText)
@@ -248,9 +248,9 @@ private struct TranscriptStack: View {
                                             removal: .opacity.combined(with: .scale(scale: 0.94, anchor: .top))))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, HelmSpace.lg)
+        .padding(.top, HelmSpace.md)
+        .padding(.bottom, HelmSpace.sm)
         .helmAnimation(HelmMotion.spring, value: model.transcript.items.count)
         .helmAnimation(HelmMotion.spring, value: model.pending.count)
         .helmAnimation(HelmMotion.spring, value: showCard)
@@ -333,9 +333,9 @@ private struct HistoryTop: View {
                 }
                 .font(HelmFont.mono(.caption, weight: .medium))
                 .foregroundStyle(HelmColor.textSecondary)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, HelmSpace.md)
                 .padding(.vertical, 7)
-                .helmGlass(radius: 14)
+                .helmCard()
             }
             .buttonStyle(HelmPressStyle())
             .frame(maxWidth: .infinity)

@@ -122,7 +122,7 @@ private struct StageChips: View {
             .padding(.horizontal, HelmSpace.lg)
             .padding(.vertical, HelmSpace.sm)
         }
-        .background(HelmColor.obsidian.opacity(0.92))
+        .background(HelmColor.bg.opacity(0.92))
     }
 
     private func chip(_ s: OppStage) -> some View {
@@ -136,7 +136,7 @@ private struct StageChips: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .foregroundStyle(on ? HelmColor.onLime : HelmColor.textSecondary)
-                .background(Capsule().fill(on ? HelmColor.lime : HelmColor.raisedHigh))
+                .background(Capsule().fill(on ? HelmColor.lime : HelmColor.raised))
         }
         .buttonStyle(HelmPressStyle())
     }
@@ -154,13 +154,13 @@ private struct OppRow: View {
         .swipeActions(edge: .leading) {
             if let url = opp.link {
                 Button { openURL(url) } label: { Label("Open", systemImage: "safari") }
-                    .tint(HelmColor.limeDeep)
+                    .tint(HelmColor.raised)
             }
         }
         .swipeActions(edge: .trailing) {
             if let f = opp.folderPath {
                 Button { nav.openFolder(f) } label: { Label("Folder", systemImage: "folder") }
-                    .tint(HelmColor.raisedHigh)
+                    .tint(HelmColor.raised)
             }
         }
         .contextMenu { OppActions(opp: opp) }
@@ -188,7 +188,7 @@ private struct OppRowLabel: View {
     let opp: MissionOpp
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: HelmSpace.xs) {
             Text(opp.title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(HelmColor.textPrimary)
@@ -203,7 +203,7 @@ private struct OppRowLabel: View {
                 Text(opp.org.isEmpty ? opp.kind : opp.org).lineLimit(1)
             }
             .font(HelmFont.mono(.caption2))
-            .foregroundStyle(HelmColor.textTertiary)
+            .foregroundStyle(HelmColor.muted)
             OppTags(opp: opp)
         }
         .padding(.vertical, 2)
@@ -214,24 +214,24 @@ private struct OppTags: View {
     let opp: MissionOpp
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: HelmSpace.xs) {
             MonoTag(text: MissionStyle.sourceTitle(opp.src).lowercased())
             if !opp.stage.isEmpty { MonoTag(text: opp.stage, tint: stageTint) }
             if !opp.fit.isEmpty { MonoTag(text: opp.fit.lowercased(), tint: HelmColor.textSecondary) }
             ForEach(opp.flags.prefix(2), id: \.self) { f in
-                MonoTag(text: f, tint: HelmColor.lime)
+                MonoTag(text: f)
             }
             if opp.folder != nil {
-                Image(systemName: "folder").font(.system(size: 9)).foregroundStyle(HelmColor.textTertiary)
+                Image(systemName: "folder").font(.system(.caption2)).foregroundStyle(HelmColor.muted)
             }
         }
     }
 
     private var stageTint: Color {
         switch opp.stage {
-        case "overdue": return HelmColor.red
-        case "needs": return HelmColor.amber
-        case "submitted": return HelmColor.lime
+        case "overdue": return HelmColor.danger
+        case "needs": return HelmColor.warning
+        case "submitted": return HelmColor.success
         default: return HelmColor.textSecondary
         }
     }
@@ -318,7 +318,7 @@ private struct OppFacts: View {
         HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
             Text(label)
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .frame(width: 70, alignment: .leading)
             Text(value)
                 .font(.footnote)
@@ -363,10 +363,10 @@ private struct OppSubsCard: View {
                 ForEach(Array(subs.enumerated()), id: \.offset) { _, s in
                     HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
                         Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(s.done ? HelmColor.lime : HelmColor.textTertiary)
+                            .foregroundStyle(s.done ? HelmColor.success : HelmColor.muted)
                         Text(s.text)
                             .font(.footnote)
-                            .foregroundStyle(s.done ? HelmColor.textTertiary : HelmColor.textPrimary)
+                            .foregroundStyle(s.done ? HelmColor.muted : HelmColor.textPrimary)
                             .strikethrough(s.done)
                     }
                 }

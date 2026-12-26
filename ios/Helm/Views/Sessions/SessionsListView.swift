@@ -118,7 +118,7 @@ struct SessionsListView: View {
                 ForEach(0..<5, id: \.self) { _ in
                     SkeletonRow()
                         .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(HelmColor.hairline)
+                        .listRowSeparatorTint(HelmColor.line)
                 }
             }
             ForEach(groups) { group in
@@ -163,13 +163,13 @@ struct SessionsListView: View {
             SessionRow(session: s)
         }
         .listRowBackground(Color.clear)
-        .listRowSeparatorTint(HelmColor.hairline)
+        .listRowSeparatorTint(HelmColor.line)
         .alignmentGuide(.listRowSeparatorLeading) { _ in 52 }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) { pendingDelete = s } label: {
                 Label("Delete", systemImage: "trash")
             }
-            .tint(HelmColor.red)
+            .tint(HelmColor.danger)
         }
         .contextMenu {
             Button { UIPasteboard.general.string = s.tmuxAttachCommand } label: {
@@ -197,9 +197,9 @@ struct SessionsListView: View {
         .buttonStyle(HelmPrimaryButtonStyle())
         .padding(.horizontal, 20)
         .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.bottom, HelmSpace.sm)
         .background {
-            LinearGradient(colors: [HelmColor.obsidian.opacity(0), HelmColor.obsidian.opacity(0.92)],
+            LinearGradient(colors: [HelmColor.bg.opacity(0), HelmColor.bg.opacity(0.92)],
                            startPoint: .top, endPoint: .center)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -212,9 +212,9 @@ private struct OfflineBanner: View {
     let lastSync: Date?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: HelmSpace.sm) {
             Image(systemName: "wifi.exclamationmark")
-                .foregroundStyle(HelmColor.amber)
+                .foregroundStyle(HelmColor.warning)
             VStack(alignment: .leading, spacing: 2) {
                 Text(message).font(.footnote.weight(.medium)).foregroundStyle(HelmColor.textPrimary)
                 if let lastSync {
@@ -226,8 +226,8 @@ private struct OfflineBanner: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .helmCard(radius: HelmRadius.control, fill: HelmColor.amber.opacity(0.08), stroke: HelmColor.amber.opacity(0.25))
+        .padding(HelmSpace.md)
+        .helmCard(radius: HelmRadius.chip, fill: HelmColor.warning.opacity(0.08), stroke: HelmColor.warning.opacity(0.25))
     }
 }
 
@@ -300,7 +300,7 @@ private struct CategoryFilterBar: View {
                          symbol: ChatCategory.symbol(name), value: name)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, HelmSpace.lg)
             .padding(.vertical, 2)
         }
     }
@@ -312,17 +312,17 @@ private struct CategoryFilterBar: View {
             withHelmAnimation(HelmMotion.snappy) { selected = value }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                Image(systemName: symbol).font(.system(.caption2, weight: .semibold))
                 Text(title).font(.system(.caption, weight: .semibold)).lineLimit(1)
                 Text("\(count)")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(on ? tint.opacity(0.9) : HelmColor.textTertiary)
+                    .foregroundStyle(on ? tint.opacity(0.9) : HelmColor.muted)
             }
             .foregroundStyle(on ? tint : HelmColor.textSecondary)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Capsule().fill(on ? tint.opacity(0.16) : Color.white.opacity(0.04)))
-            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : HelmColor.hairline, lineWidth: 1))
+            .background(Capsule().fill(on ? tint.opacity(0.16) : HelmColor.fill))
+            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : HelmColor.line, lineWidth: 1))
         }
         .buttonStyle(HelmPressStyle())
         .accessibilityAddTraits(on ? .isSelected : [])

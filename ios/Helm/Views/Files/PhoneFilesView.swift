@@ -30,7 +30,7 @@ struct PhoneFilesView: View {
                     }
                 } footer: {
                     Text("Downloads from the box land here. The Files app shows the same folder under On My iPhone \u{203A} Helm.")
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 }
                 .helmRow()
             }
@@ -104,21 +104,21 @@ struct PhoneFilesView: View {
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
-                .tint(HelmColor.red)
+                .tint(HelmColor.danger)
         }
         .swipeActions(edge: .leading) {
-            Button { sending = e } label: { Label("Upload", systemImage: "arrow.up.circle") }.tint(HelmColor.limeDeep)
+            Button { sending = e } label: { Label("Upload", systemImage: "arrow.up.circle") }.tint(HelmColor.raised)
         }
     }
 
     private func label(_ e: LocalEntry) -> some View {
         HStack(spacing: HelmSpace.md) {
             Image(systemName: e.isDir ? "folder.fill" : PickedFile.icon(for: e.name))
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(e.isDir ? HelmColor.lime.opacity(0.75) : HelmColor.textSecondary)
+                .font(.system(.body, weight: .regular))
+                .foregroundStyle(e.isDir ? HelmColor.textSecondary : HelmColor.textSecondary)
                 .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(Color.white.opacity(0.04)))
-                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.hairline, lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(HelmColor.fill))
+                .overlay(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 3) {
                 Text(e.name)
                     .font(HelmFont.body)
@@ -128,7 +128,7 @@ struct PhoneFilesView: View {
                 Text(e.isDir ? e.mtime.formatted(.relative(presentation: .named))
                              : "\(ByteCountFormatter.string(fromByteCount: e.size, countStyle: .file)) \u{00B7} \(e.mtime.formatted(.relative(presentation: .named)))")
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
             }
         }
@@ -197,13 +197,13 @@ private struct SendToBoxView: View {
                             .truncationMode(.head)
                     } icon: {
                         Image(systemName: "folder")
-                            .foregroundStyle(HelmColor.lime.opacity(0.85))
+                            .foregroundStyle(HelmColor.textSecondary)
                     }
                 }
             } header: { HelmSectionHeader(title: "Into box folder") } footer: {
                 Text(entry.isDir ? "The whole folder is copied, subfolders included. If a folder with that name exists, the copy gets a -1 suffix."
                                  : "Existing files are never overwritten.")
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .helmRow()
         }

@@ -40,7 +40,7 @@ struct ChatTitle: View {
 
     private var subtitleColor: Color {
         switch phase {
-        case .waiting: return HelmColor.amber
+        case .waiting: return HelmColor.warning
         default: return HelmColor.textSecondary
         }
     }
@@ -90,7 +90,7 @@ struct EmptyChatHeader: View {
             }
             Text("Started \(HelmDates.full(session.createdDate))")
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
@@ -110,7 +110,7 @@ struct JumpToBottomButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(.footnote, weight: .bold))
                 if hasNew {
                     Text("New output")
                         .font(.system(.footnote, weight: .semibold))
@@ -122,13 +122,12 @@ struct JumpToBottomButton: View {
             .frame(minWidth: 38, minHeight: 38)
             .background {
                 if hasNew {
-                    Capsule().fill(HelmColor.limeGradient)
+                    Capsule().fill(HelmColor.lime)
                 } else {
-                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(HelmColor.raised)
                 }
             }
-            .overlay(Capsule().strokeBorder(Color.white.opacity(hasNew ? 0.25 : 0.14), lineWidth: 1))
-            .shadow(color: (hasNew ? HelmColor.lime : Color.black).opacity(0.35), radius: 12, y: 4)
+            .overlay(Capsule().strokeBorder(HelmColor.line, lineWidth: 1))
         }
         .buttonStyle(HelmPressStyle())
         .accessibilityLabel(hasNew ? "New output, jump to bottom" : "Jump to bottom")
@@ -141,14 +140,14 @@ struct StartedDivider: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Rectangle().fill(HelmColor.line).frame(height: 1)
             Text("Started \(HelmDates.full(date))")
                 .font(HelmFont.mono(.caption2, weight: .medium))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .fixedSize()
-            Rectangle().fill(HelmColor.hairline).frame(height: 1)
+            Rectangle().fill(HelmColor.line).frame(height: 1)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, HelmSpace.xs)
         .accessibilityElement(children: .combine)
     }
 }
@@ -156,23 +155,23 @@ struct StartedDivider: View {
 /// Placeholder rows while the first page of history loads.
 struct HistorySkeleton: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: HelmSpace.lg) {
             HStack {
                 Spacer(minLength: 80)
                 SkeletonBlock(height: 34, radius: 16)
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 SkeletonBlock(height: 12)
                 SkeletonBlock(height: 12)
                 SkeletonBlock(width: 180, height: 12)
             }
             SkeletonBlock(height: 54, radius: HelmRadius.card)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 SkeletonBlock(height: 12)
                 SkeletonBlock(width: 220, height: 12)
             }
         }
-        .padding(.top, 8)
+        .padding(.top, HelmSpace.sm)
         .accessibilityLabel("Loading chat")
     }
 }
@@ -184,7 +183,7 @@ struct ResumeBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "moon.zzz.fill")
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Session exited")
                     .font(.system(.subheadline, weight: .semibold))
@@ -208,10 +207,10 @@ struct ResumeBanner: View {
             .controlSize(.small)
             .disabled(isResuming)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HelmSpace.lg)
         .padding(.vertical, 10)
         .background(HelmColor.surface.opacity(0.92))
-        .overlay(alignment: .top) { Rectangle().fill(HelmColor.hairline).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(HelmColor.line).frame(height: 1) }
     }
 }
 
@@ -220,9 +219,9 @@ struct ErrorBanner: View {
     var onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: HelmSpace.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(HelmColor.amber)
+                .foregroundStyle(HelmColor.warning)
             Text(text)
                 .font(.footnote)
                 .foregroundStyle(HelmColor.textPrimary)
@@ -234,10 +233,10 @@ struct ErrorBanner: View {
             .foregroundStyle(HelmColor.textSecondary)
             .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, HelmSpace.lg)
         .padding(.vertical, 10)
-        .background(HelmColor.amber.opacity(0.10))
+        .background(HelmColor.warning.opacity(0.10))
         .background(HelmColor.surface)
-        .overlay(alignment: .leading) { Rectangle().fill(HelmColor.amber).frame(width: 2) }
+        .overlay(alignment: .leading) { Rectangle().fill(HelmColor.warning).frame(width: 2) }
     }
 }

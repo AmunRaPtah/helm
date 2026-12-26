@@ -79,20 +79,20 @@ struct ActionsView: View {
     var body: some View {
         List {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                Label(error, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
             }
             Section {
                 if !loaded { ForEach(0..<4, id: \.self) { _ in SkeletonRow().helmRow() } }
                 ForEach(actions) { a in
                     HStack(spacing: HelmSpace.md) {
                         Image(systemName: a.icon)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(a.confirm ? HelmColor.amber : HelmColor.lime)
+                            .font(.system(.subheadline, weight: .semibold))
+                            .foregroundStyle(a.confirm ? HelmColor.warning : HelmColor.lime)
                             .frame(width: 30, height: 30)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(HelmColor.raisedHigh))
+                            .background(RoundedRectangle(cornerRadius: HelmRadius.chip).fill(HelmColor.raised))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(a.title).font(HelmFont.rowTitle).foregroundStyle(HelmColor.textPrimary)
-                            Text(a.cmd).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.textTertiary).lineLimit(1)
+                            Text(a.title).font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
+                            Text(a.cmd).font(HelmFont.mono(.caption2)).foregroundStyle(HelmColor.muted).lineLimit(1)
                         }
                         Spacer()
                         Button { runner.trigger(a, api: store.api) } label: { Image(systemName: "play.fill") }
@@ -114,7 +114,7 @@ struct ActionsView: View {
                 HelmSectionHeader(title: "Quick actions", trailing: "\(actions.count)")
             } footer: {
                 Text("Tap to edit, ▶ to run. Commands run as root through bash on the box.")
-                    .font(.caption2).foregroundStyle(HelmColor.textTertiary)
+                    .font(.caption2).foregroundStyle(HelmColor.muted)
             }
         }
         .helmScreen()
@@ -179,12 +179,12 @@ private struct ActionEditor: View {
                             Image(systemName: i)
                                 .frame(width: 36, height: 36)
                                 .foregroundStyle(action.icon == i ? HelmColor.onLime : HelmColor.textSecondary)
-                                .background(RoundedRectangle(cornerRadius: 8)
-                                    .fill(action.icon == i ? HelmColor.lime : HelmColor.raisedHigh))
+                                .background(RoundedRectangle(cornerRadius: HelmRadius.chip)
+                                    .fill(action.icon == i ? HelmColor.lime : HelmColor.raised))
                                 .onTapGesture { action.icon = i; Haptics.tap() }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, HelmSpace.xs)
                 }
                 Section {
                     Toggle("Ask before running", isOn: $action.confirm)
@@ -192,7 +192,7 @@ private struct ActionEditor: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(HelmColor.obsidian)
+            .background(HelmColor.bg)
             .navigationTitle(isNew ? "New action" : "Edit action")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

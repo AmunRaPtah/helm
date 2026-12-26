@@ -63,7 +63,7 @@ struct ToolActivityGroup: View {
                             .foregroundStyle(HelmColor.textSecondary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.white.opacity(0.04)))
+                            .background(Capsule().fill(HelmColor.fill))
                     }
                     .buttonStyle(.plain)
                 }
@@ -79,8 +79,8 @@ struct ToolActivityGroup: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(12)
-        .helmGlass(radius: HelmRadius.card, glow: isActive ? 1 : 0)
+        .padding(HelmSpace.md)
+        .helmCard()
         .helmAnimation(HelmMotion.spring, value: items.count)
         .helmAnimation(HelmMotion.gentle, value: isActive)
     }
@@ -93,7 +93,7 @@ private struct ToolGroupHeader: View {
     private var failures: Int { calls.filter(\.isError).count }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: HelmSpace.sm) {
             Image(systemName: symbol)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(tint)
@@ -115,7 +115,7 @@ private struct ToolGroupHeader: View {
 
     private var tint: Color {
         if isActive { return HelmColor.lime }
-        return failures > 0 ? HelmColor.amber : HelmColor.lime
+        return failures > 0 ? HelmColor.warning : HelmColor.lime
     }
 
     private var title: String {
@@ -147,17 +147,17 @@ private struct ToolChip: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(phase == .failed ? HelmColor.red : HelmColor.textSecondary)
+                    .font(.system(.caption2, weight: .semibold))
+                    .foregroundStyle(phase == .failed ? HelmColor.danger : HelmColor.textSecondary)
                 Text(label)
                     .font(HelmFont.mono(.caption2, weight: .medium))
-                    .foregroundStyle(phase == .failed ? HelmColor.red : HelmColor.textPrimary.opacity(0.88))
+                    .foregroundStyle(phase == .failed ? HelmColor.danger : HelmColor.textPrimary.opacity(0.88))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: 190, alignment: .leading)
                 if phase != .thought {
                     Image(systemName: statusSymbol)
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(.caption2, weight: .bold))
                         .foregroundStyle(statusTint)
                         .contentTransition(.symbolEffect(.replace))
                         .symbolEffect(.pulse, isActive: phase == .running)
@@ -198,25 +198,25 @@ private struct ToolChip: View {
     private var statusTint: Color {
         switch phase {
         case .running: return HelmColor.lime
-        case .failed: return HelmColor.red
-        case .done, .thought: return HelmColor.lime.opacity(0.75)
+        case .failed: return HelmColor.danger
+        case .done, .thought: return HelmColor.textSecondary
         }
     }
 
     private var fill: Color {
         switch phase {
-        case .failed: return HelmColor.red.opacity(0.10)
+        case .failed: return HelmColor.danger.opacity(0.10)
         case .running: return HelmColor.lime.opacity(0.08)
-        default: return Color.white.opacity(selected ? 0.08 : 0.045)
+        default: return HelmColor.fill
         }
     }
 
     private var stroke: Color {
         if selected { return HelmColor.lime.opacity(0.6) }
         switch phase {
-        case .failed: return HelmColor.red.opacity(0.4)
+        case .failed: return HelmColor.danger.opacity(0.4)
         case .running: return HelmColor.lime.opacity(0.35)
-        default: return HelmColor.hairlineStrong
+        default: return HelmColor.line
         }
     }
 
@@ -254,12 +254,12 @@ private struct ChipDetail: View {
     var body: some View {
         switch item.kind {
         case .tool(let call):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 HStack(spacing: 6) {
                     Image(systemName: ToolSummary.symbol(call.name))
                     Text(call.name).font(HelmFont.mono(.footnote, weight: .semibold))
                 }
-                .foregroundStyle(call.isError ? HelmColor.red : HelmColor.textPrimary)
+                .foregroundStyle(call.isError ? HelmColor.danger : HelmColor.textPrimary)
                 ToolCallDetail(call: call, isLive: isLive)
             }
         case .thinking(let text):
@@ -350,8 +350,8 @@ struct ToolSceneCanvas: View {
     }
 
     private static let lime = HelmColor.lime
-    private static let dim = HelmColor.textTertiary
-    private static let faint = HelmColor.textTertiary.opacity(0.35)
+    private static let dim = HelmColor.muted
+    private static let faint = HelmColor.muted.opacity(0.35)
 
     /// Lines of "code" scroll up, a cursor blinks and types out the newest line.
     static func terminal(_ ctx: GraphicsContext, _ s: CGSize, _ t: Double) {
@@ -387,7 +387,7 @@ struct ToolSceneCanvas: View {
         let leftRect = CGRect(x: cx - w, y: top, width: w, height: h)
         let rightRect = CGRect(x: cx, y: top, width: w, height: h)
         for r in [leftRect, rightRect] {
-            ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(HelmColor.raised))
+            ctx.fill(Path(roundedRect: r, cornerRadius: 3), with: .color(HelmColor.surface))
             ctx.stroke(Path(roundedRect: r, cornerRadius: 3), with: .color(faint), lineWidth: 1)
             for k in 0..<5 {
                 let ly = r.minY + 8 + CGFloat(k) * (h - 16) / 5
@@ -399,7 +399,7 @@ struct ToolSceneCanvas: View {
         let pw = w * CGFloat(abs(c))
         let px = c >= 0 ? cx : cx - pw
         let page = CGRect(x: px, y: top - CGFloat(sin(phase * .pi)) * 4, width: pw, height: h)
-        ctx.fill(Path(roundedRect: page, cornerRadius: 3), with: .color(HelmColor.raisedHigh))
+        ctx.fill(Path(roundedRect: page, cornerRadius: 3), with: .color(HelmColor.raised))
         ctx.stroke(Path(roundedRect: page, cornerRadius: 3), with: .color(lime.opacity(0.8)), lineWidth: 1.2)
         var spine = Path(); spine.move(to: CGPoint(x: cx, y: top)); spine.addLine(to: CGPoint(x: cx, y: top + h))
         ctx.stroke(spine, with: .color(lime.opacity(0.5)), lineWidth: 1)
@@ -408,7 +408,7 @@ struct ToolSceneCanvas: View {
     /// A pencil scribbling a wavy line across a page.
     static func edit(_ ctx: GraphicsContext, _ s: CGSize, _ t: Double) {
         let page = CGRect(x: s.width * 0.12, y: s.height * 0.1, width: s.width * 0.76, height: s.height * 0.8)
-        ctx.fill(Path(roundedRect: page, cornerRadius: 4), with: .color(HelmColor.raised))
+        ctx.fill(Path(roundedRect: page, cornerRadius: 4), with: .color(HelmColor.surface))
         let rows = 3
         let cycle = 3.0
         let p = (t / cycle).truncatingRemainder(dividingBy: 1)
@@ -437,9 +437,9 @@ struct ToolSceneCanvas: View {
         pen.rotate(by: .degrees(-40))
         var barrel = Path(); barrel.addRect(CGRect(x: 4, y: -3, width: 22, height: 6))
         var nib = Path(); nib.move(to: CGPoint(x: 0, y: 0)); nib.addLine(to: CGPoint(x: 4, y: -3)); nib.addLine(to: CGPoint(x: 4, y: 3)); nib.closeSubpath()
-        pen.fill(barrel, with: .color(HelmColor.amber))
+        pen.fill(barrel, with: .color(HelmColor.warning))
         pen.fill(nib, with: .color(HelmColor.textPrimary))
-        pen.fill(Path(CGRect(x: 24, y: -3, width: 4, height: 6)), with: .color(HelmColor.red.opacity(0.8)))
+        pen.fill(Path(CGRect(x: 24, y: -3, width: 4, height: 6)), with: .color(HelmColor.danger.opacity(0.8)))
     }
 
     /// A lens drifts over a dot grid; dots under it light up and swell.
@@ -471,7 +471,7 @@ struct ToolSceneCanvas: View {
         let c = CGPoint(x: s.width / 2, y: s.height / 2)
         let r = min(s.width, s.height) * 0.36
         let globe = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-        ctx.fill(Path(ellipseIn: globe), with: .color(HelmColor.raised))
+        ctx.fill(Path(ellipseIn: globe), with: .color(HelmColor.surface))
         ctx.stroke(Path(ellipseIn: globe), with: .color(dim), lineWidth: 1.2)
         for k in 0..<4 {
             let ph = (t * 0.5 + Double(k) / 4).truncatingRemainder(dividingBy: 1)
@@ -488,7 +488,7 @@ struct ToolSceneCanvas: View {
         }
         let a = t * 2.2
         let orbit = CGPoint(x: c.x + CGFloat(cos(a)) * r * 1.25, y: c.y + CGFloat(sin(a)) * r * 0.45)
-        ctx.fill(Path(ellipseIn: CGRect(x: orbit.x - 3, y: orbit.y - 3, width: 6, height: 6)), with: .color(HelmColor.amber))
+        ctx.fill(Path(ellipseIn: CGRect(x: orbit.x - 3, y: orbit.y - 3, width: 6, height: 6)), with: .color(HelmColor.warning))
     }
 
     /// A hub with helpers orbiting, linked by flickering beams.
@@ -501,7 +501,7 @@ struct ToolSceneCanvas: View {
             var beam = Path(); beam.move(to: c); beam.addLine(to: p)
             let on = (Int(t * 4) + k) % 3 == 0
             ctx.stroke(beam, with: .color(on ? lime : faint), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3], dashPhase: CGFloat(-t * 20)))
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(HelmColor.raisedHigh))
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(HelmColor.raised))
             ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(on ? lime : dim), lineWidth: 1.4)
         }
         let pulse = 9 + CGFloat(sin(t * 4)) * 1.5

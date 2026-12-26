@@ -85,7 +85,7 @@ struct PCView: View {
         if let s = status {
             VStack(alignment: .leading, spacing: HelmSpace.md) {
                 HStack(spacing: HelmSpace.sm) {
-                    PulseDot(color: s.online ? HelmColor.lime : HelmColor.red, size: 8, isActive: s.online)
+                    PulseDot(color: s.online ? HelmColor.lime : HelmColor.danger, size: 8, isActive: s.online)
                     Text(system?.hostname ?? s.host)
                         .font(HelmFont.headline)
                         .foregroundStyle(HelmColor.textPrimary)
@@ -94,13 +94,13 @@ struct PCView: View {
                     if checking {
                         ProgressView().controlSize(.small)
                     } else {
-                        StatusChip(text: s.online ? "online" : "offline", tint: s.online ? HelmColor.lime : HelmColor.red)
+                        StatusChip(text: s.online ? "online" : "offline", tint: s.online ? HelmColor.lime : HelmColor.danger)
                     }
                 }
                 if s.online {
                     HStack(spacing: HelmSpace.sm) {
                         if let ms = s.latencyMs {
-                            MonoTag(text: "\(ms) ms", systemImage: "bolt.horizontal", tint: ms > 400 ? HelmColor.amber : HelmColor.textSecondary)
+                            MonoTag(text: "\(ms) ms", systemImage: "bolt.horizontal", tint: ms > 400 ? HelmColor.warning : HelmColor.textSecondary)
                         }
                         if let c = s.claude, !c.isEmpty {
                             MonoTag(text: claudeShort(c), systemImage: "sparkle", tint: HarnessStyle.of("pc").color)
@@ -117,7 +117,7 @@ struct PCView: View {
                         if let e = s.error, !e.isEmpty {
                             Text(e)
                                 .font(HelmFont.mono(.caption2))
-                                .foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(HelmColor.muted)
                                 .lineLimit(3)
                         }
                     }
@@ -130,11 +130,11 @@ struct PCView: View {
                 if let c = s.checked {
                     Text("checked " + c.formatted(.relative(presentation: .named)))
                         .font(HelmFont.mono(.caption2))
-                        .foregroundStyle(HelmColor.textTertiary)
+                        .foregroundStyle(HelmColor.muted)
                 }
             }
             .padding(HelmSpace.lg)
-            .helmCard(stroke: s.online ? nil : HelmColor.red.opacity(0.3))
+            .helmCard(stroke: s.online ? nil : HelmColor.danger.opacity(0.3))
         } else if let error {
             VStack(alignment: .leading, spacing: HelmSpace.md) {
                 errorBanner(error)
@@ -189,7 +189,7 @@ struct PCView: View {
                         RingGauge(label: "Memory", value: sys.memPct)
                         if let b = sys.batteryPct {
                             RingGauge(label: (sys.onAC ?? false) ? "Battery ⚡" : "Battery", value: b,
-                                      tint: b < 20 ? HelmColor.red : (b < 40 ? HelmColor.amber : HelmColor.lime))
+                                      tint: b < 20 ? HelmColor.danger : (b < 40 ? HelmColor.warning : HelmColor.lime))
                         }
                     }
                     VStack(alignment: .leading, spacing: 3) {
@@ -201,11 +201,11 @@ struct PCView: View {
                         }
                         Text(String(format: "%.1f of %.1f GB memory used", sys.memUsedMB / 1024, sys.memTotalMB / 1024))
                             .font(HelmFont.mono(.caption2))
-                            .foregroundStyle(HelmColor.textTertiary)
+                            .foregroundStyle(HelmColor.muted)
                         if !sys.user.isEmpty {
                             Text("user \(sys.user)")
                                 .font(HelmFont.mono(.caption2))
-                                .foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(HelmColor.muted)
                         }
                     }
                     if !sys.disks.isEmpty {
@@ -221,7 +221,7 @@ struct PCView: View {
                     ForEach(sys.gpus) { g in
                         HStack(spacing: HelmSpace.sm) {
                             Image(systemName: "rectangle.3.group")
-                                .font(.system(size: 12))
+                                .font(.system(.caption))
                                 .foregroundStyle(HelmColor.textSecondary)
                             Text(g.name)
                                 .font(HelmFont.mono(.caption2, weight: .medium))
@@ -230,7 +230,7 @@ struct PCView: View {
                             Spacer()
                             Text(gpuDetail(g))
                                 .font(HelmFont.mono(.caption2))
-                                .foregroundStyle(HelmColor.textTertiary)
+                                .foregroundStyle(HelmColor.muted)
                                 .lineLimit(1)
                         }
                     }
@@ -283,17 +283,17 @@ struct PCView: View {
         VStack(spacing: 0) {
             NavigationLink { dest() } label: {
                 HStack(spacing: HelmSpace.md) {
-                    Image(systemName: icon).font(.system(size: 14)).foregroundStyle(HelmColor.textSecondary).frame(width: 22)
+                    Image(systemName: icon).font(.system(.subheadline)).foregroundStyle(HelmColor.textSecondary).frame(width: 22)
                     Text(title).font(.subheadline).foregroundStyle(HelmColor.textPrimary)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.textTertiary)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(HelmColor.muted)
                 }
                 .padding(.horizontal, HelmSpace.lg)
                 .padding(.vertical, 13)
                 .contentShape(Rectangle())
             }
             .buttonStyle(HelmPressStyle())
-            if !last { Divider().overlay(HelmColor.hairline).padding(.leading, 50) }
+            if !last { Divider().overlay(HelmColor.line).padding(.leading, 50) }
         }
     }
 
@@ -337,7 +337,7 @@ struct PCView: View {
             HStack(spacing: HelmSpace.sm) {
                 ForEach([PowerAction.restart, .shutdown, .sleep]) { a in
                     Button { confirmPower = a } label: { powerLabel(a) }
-                        .buttonStyle(HelmSecondaryButtonStyle(tint: a == .sleep ? HelmColor.textPrimary : HelmColor.amber))
+                        .buttonStyle(HelmSecondaryButtonStyle(tint: a == .sleep ? HelmColor.textPrimary : HelmColor.warning))
                 }
             }
             Button { Task { await power(.cancel) } } label: { powerLabel(.cancel) }
@@ -389,9 +389,9 @@ struct PCView: View {
             Spacer()
         }
         .font(.footnote)
-        .foregroundStyle(HelmColor.amber)
+        .foregroundStyle(HelmColor.warning)
         .padding(HelmSpace.md)
-        .helmCard(stroke: HelmColor.amber.opacity(0.3))
+        .helmCard(stroke: HelmColor.warning.opacity(0.3))
     }
 
     // MARK: Loading

@@ -39,17 +39,17 @@ final class MissionNav {
 enum MissionStyle {
     static func priorityTint(_ p: MissionPriority) -> Color {
         switch p {
-        case .high: return HelmColor.red
-        case .medium: return HelmColor.amber
+        case .high: return HelmColor.danger
+        case .medium: return HelmColor.warning
         case .low: return HelmColor.textSecondary
         }
     }
 
     /// Days-left colouring for deadlines.
     static func dueTint(_ days: Int?) -> Color {
-        guard let d = days else { return HelmColor.textTertiary }
-        if d <= 3 { return HelmColor.red }
-        if d <= 14 { return HelmColor.amber }
+        guard let d = days else { return HelmColor.muted }
+        if d <= 3 { return HelmColor.danger }
+        if d <= 14 { return HelmColor.warning }
         return HelmColor.textSecondary
     }
 
@@ -78,7 +78,7 @@ struct MissionIconBadge: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(.footnote, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: HelmRadius.chip, style: .continuous).fill(tint.opacity(0.12)))
@@ -98,14 +98,14 @@ struct MissionErrorBanner: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: HelmSpace.sm) {
-            Image(systemName: "wifi.exclamationmark").foregroundStyle(HelmColor.amber)
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(HelmColor.warning)
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(HelmColor.textPrimary)
             Spacer(minLength: 0)
         }
         .padding(HelmSpace.md)
-        .helmCard(radius: HelmRadius.control, fill: HelmColor.amber.opacity(0.08), stroke: HelmColor.amber.opacity(0.25))
+        .helmCard(radius: HelmRadius.chip, fill: HelmColor.warning.opacity(0.08), stroke: HelmColor.warning.opacity(0.25))
     }
 }
 

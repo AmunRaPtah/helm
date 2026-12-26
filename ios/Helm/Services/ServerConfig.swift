@@ -10,7 +10,10 @@ struct ServerConfig: Equatable {
     var token: String
 
     static func load() -> ServerConfig {
-        ServerConfig(
+        #if DEBUG
+        if let override = DebugLaunch.config { return override }
+        #endif
+        return ServerConfig(
             urlString: UserDefaults.standard.string(forKey: urlKey) ?? defaultURL,
             token: Keychain.read(tokenAccount) ?? ""
         )

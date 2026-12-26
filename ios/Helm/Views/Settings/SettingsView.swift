@@ -71,7 +71,7 @@ struct SettingsView: View {
                 HelmSectionHeader(title: "Server")
             } footer: {
                 Text("Over WireGuard: http://10.66.66.1:3340. Without it: https://helm.178-18-250-254.sslip.io plus the client certificate below. The token is in Bitwarden as \u{201C}Helm Token\u{201D} and is stored in the iOS Keychain.")
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .helmRow()
 
@@ -133,13 +133,13 @@ struct SettingsView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
                     .font(.footnote)
-                    .foregroundStyle(HelmColor.red)
+                    .foregroundStyle(HelmColor.danger)
                 }
             } header: {
                 HelmSectionHeader(title: "Client certificate")
             } footer: {
                 Text("Or share the .p12 to Helm from Telegram, Mail or Files. Password is in Bitwarden as \u{201C}Helm Client Cert\u{201D}. Required for the public https route, which rejects any device without it before helmd is reached. Not needed over WireGuard.")
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .helmRow()
 
@@ -153,7 +153,7 @@ struct SettingsView: View {
                 HelmSectionHeader(title: "Chat")
             } footer: {
                 Text("Off: while the agent works you see an animation for each kind of step (shell, reading, editing, searching, web, helpers), and finished steps fold into one line. Tap that line to see the commands and output. On: every tool call is shown as its own card.")
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
             }
             .helmRow()
 
@@ -167,7 +167,7 @@ struct SettingsView: View {
                             .foregroundStyle(HelmColor.textPrimary)
                         Spacer()
                         if case .running = test {
-                            ProgressView().tint(HelmColor.amber)
+                            ProgressView().tint(HelmColor.warning)
                         }
                     }
                 }

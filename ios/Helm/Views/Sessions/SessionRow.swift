@@ -5,14 +5,14 @@ struct SessionRow: View {
 
     var body: some View {
         let exited = session.state == .exited
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: HelmSpace.md) {
             HarnessBadge(harness: session.harness, size: 40)
                 .saturation(exited ? 0.35 : 1)
                 .overlay(alignment: .bottomTrailing) {
                     if session.state.isLive {
                         PulseDot(color: session.state.tint, size: 8, isActive: true)
                             .padding(2)
-                            .background(Circle().fill(HelmColor.obsidian))
+                            .background(Circle().fill(HelmColor.bg))
                             .offset(x: 3, y: 3)
                     }
                 }
@@ -21,16 +21,16 @@ struct SessionRow: View {
                 metaLine(exited: exited)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, HelmSpace.sm)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
     private func titleLine(exited: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
             // Crossfades when the auto-title replaces the first-line placeholder.
             Text(session.displayTitle)
-                .font(HelmFont.rowTitle)
+                .font(HelmFont.headline)
                 .tracking(-0.2)
                 .foregroundStyle(exited ? HelmColor.textSecondary : HelmColor.textPrimary)
                 .lineLimit(1)
@@ -39,7 +39,7 @@ struct SessionRow: View {
             Spacer(minLength: 6)
             Text(HelmDates.short(session.updatedDate))
                 .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
                 .monospacedDigit()
         }
         .helmAnimation(.easeInOut(duration: 0.35), value: session.displayTitle)
@@ -57,13 +57,13 @@ struct SessionRow: View {
                     .truncationMode(.middle)
                     .layoutPriority(-1)
             }
-            Text("\u{00B7}").foregroundStyle(HelmColor.textTertiary)
+            Text("\u{00B7}").foregroundStyle(HelmColor.muted)
             Text(session.profile.flatMap { $0.isEmpty ? nil : "\(style.shortName) (\($0))" } ?? style.shortName)
                 .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(style.color.opacity(exited ? 0.6 : 1))
                 .lineLimit(1)
             if session.isPC {
-                MonoTag(text: "PC", systemImage: "desktopcomputer", tint: HelmColor.lime)
+                MonoTag(text: "PC", systemImage: "desktopcomputer")
             }
             Spacer(minLength: 4)
             if session.state != .idle {
@@ -104,15 +104,15 @@ enum ChatCategory {
 
     static func color(_ c: String) -> Color {
         let n = c.lowercased()
-        if n.contains("research") || n.contains("science") { return Color(hex: 0x6FD3C1) }
-        if n.contains("agent") || n.contains("infra") { return HelmColor.lime }
-        if n.contains("app") || n.contains("media") { return Color(hex: 0xB79CFF) }
-        if n.contains("finance") || n.contains("trading") { return Color(hex: 0x7FD98A) }
-        if n.contains("opportunit") || n.contains("career") { return HelmColor.amber }
-        if n.contains("venture") || n.contains("product") { return Color(hex: 0xFF9F6E) }
-        if n.contains("writing") || n.contains("knowledge") { return Color(hex: 0x8CB8FF) }
+        if n.contains("research") || n.contains("science") { return HelmColor.Category.teal }
+        if n.contains("agent") || n.contains("infra") { return HelmColor.Category.sky }
+        if n.contains("app") || n.contains("media") { return HelmColor.Category.violet }
+        if n.contains("finance") || n.contains("trading") { return HelmColor.Category.green }
+        if n.contains("opportunit") || n.contains("career") { return HelmColor.warning }
+        if n.contains("venture") || n.contains("product") { return HelmColor.Category.orange }
+        if n.contains("writing") || n.contains("knowledge") { return HelmColor.Category.blue }
         if n == "general" { return HelmColor.textSecondary }
-        let palette: [Color] = [Color(hex: 0x6FD3C1), Color(hex: 0xB79CFF), Color(hex: 0xFF9F6E), Color(hex: 0x8CB8FF)]
+        let palette: [Color] = [HelmColor.Category.teal, HelmColor.Category.violet, HelmColor.Category.orange, HelmColor.Category.blue]
         let h = c.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return palette[h % palette.count]
     }
@@ -132,9 +132,9 @@ struct CategoryChip: View {
         let tint = ChatCategory.color(category)
         HStack(spacing: 3) {
             Image(systemName: ChatCategory.symbol(category))
-                .font(.system(size: 8.5, weight: .bold))
+                .font(.system(.caption2, weight: .bold))
             Text(compact ? ChatCategory.short(category) : category)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(.caption2, weight: .semibold))
                 .lineLimit(1)
         }
         .foregroundStyle(tint)

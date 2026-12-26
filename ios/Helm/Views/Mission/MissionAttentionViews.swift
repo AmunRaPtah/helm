@@ -51,13 +51,13 @@ struct AttentionRow: View {
             .buttonStyle(HelmPressStyle())
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button { done() } label: { Label("Done", systemImage: "checkmark") }
-                    .tint(HelmColor.limeDeep)
+                    .tint(HelmColor.raised)
                 Button { snooze(1) } label: { Label("1 day", systemImage: "moon.zzz") }
-                    .tint(HelmColor.amber)
+                    .tint(HelmColor.warning)
             }
             .swipeActions(edge: .leading) {
                 Button { snooze(7) } label: { Label("1 week", systemImage: "calendar") }
-                    .tint(HelmColor.raisedHigh)
+                    .tint(HelmColor.raised)
             }
             .contextMenu { menu }
     }
@@ -129,7 +129,7 @@ private struct AttentionRowLabel: View {
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(HelmColor.textTertiary)
+                .foregroundStyle(HelmColor.muted)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
@@ -148,7 +148,7 @@ private struct AttentionRowLabel: View {
                 .lineLimit(1)
         }
         .font(HelmFont.mono(.caption2))
-        .foregroundStyle(HelmColor.textTertiary)
+        .foregroundStyle(HelmColor.muted)
     }
 
     private var kindLabel: String {
@@ -166,7 +166,7 @@ struct HiddenFooter: View {
             HStack {
                 Text("\(count) hidden (done or snoozed)")
                     .font(HelmFont.mono(.caption))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                 Spacer()
                 Button("Restore all") {
                     Haptics.tap()
@@ -189,14 +189,14 @@ struct UndoToast: View {
 
     var body: some View {
         HStack(spacing: HelmSpace.md) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.lime)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(HelmColor.textPrimary)
                 Text(title)
                     .font(HelmFont.mono(.caption2))
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -208,8 +208,7 @@ struct UndoToast: View {
             .foregroundStyle(HelmColor.lime)
         }
         .padding(HelmSpace.md)
-        .helmCard(radius: HelmRadius.control, fill: HelmColor.raisedHigh)
-        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+        .helmCard(radius: HelmRadius.chip, fill: HelmColor.raised)
     }
 }
 

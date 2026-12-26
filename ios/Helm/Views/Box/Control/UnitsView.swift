@@ -42,7 +42,7 @@ struct UnitsView: View {
                 .helmRow()
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(HelmColor.amber).helmRow()
+                        .font(.footnote).foregroundStyle(HelmColor.warning).helmRow()
                 }
             }
             Section {
@@ -102,12 +102,12 @@ struct UnitRow: View {
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
                     if unit.watched {
-                        Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(HelmColor.textTertiary)
+                        Image(systemName: "star.fill").font(.system(.caption2)).foregroundStyle(HelmColor.muted)
                     }
                 }
                 Text(unit.description)
                     .font(.caption)
-                    .foregroundStyle(HelmColor.textTertiary)
+                    .foregroundStyle(HelmColor.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -119,9 +119,9 @@ struct UnitRow: View {
 func unitColor(_ active: String) -> Color {
     switch active {
     case "active": return HelmColor.lime
-    case "failed": return HelmColor.red
-    case "activating", "deactivating", "reloading": return HelmColor.amber
-    default: return HelmColor.textTertiary
+    case "failed": return HelmColor.danger
+    case "activating", "deactivating", "reloading": return HelmColor.warning
+    default: return HelmColor.muted
     }
 }
 
@@ -150,10 +150,10 @@ struct UnitDetailView: View {
             }
             Section {
                 HStack(spacing: HelmSpace.sm) {
-                    button("Restart", "arrow.clockwise", "restart", HelmColor.amber)
+                    button("Restart", "arrow.clockwise", "restart", HelmColor.warning)
                     if u.active == "active" {
                         Button { confirmStop = true } label: { Label("Stop", systemImage: "stop.fill") }
-                            .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.red))
+                            .buttonStyle(HelmSecondaryButtonStyle(tint: HelmColor.danger))
                             .disabled(busy != nil)
                     } else {
                         button("Start", "play.fill", "start", HelmColor.lime)
