@@ -20,12 +20,14 @@ concurrency:
 
 jobs:
   check:
-    name: ${{ matrix.size }}
+    name: ${{ matrix.size }} ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        size: [393x852, 375x667]
+        part: [chat, rest]
         include:
           - { size: 393x852, device: 'iPhone 16', ios: '26' }
           - { size: 375x667, device: 'iPhone SE (3rd generation)', ios: '18' }
@@ -67,7 +69,11 @@ jobs:
           SIZE: ${{ matrix.size }}
           DEVICE: ${{ matrix.device }}
           IOS: ${{ matrix.ios }}
+          PART: ${{ matrix.part }}
         run: |
+          # "rest" is everything not listed here, so a new test always runs somewhere.
+          FLAG=-only-testing; [ "$PART" = rest ] && FLAG=-skip-testing
+          PICK=(); for t in testActivity testChatList testChatThread testOffline testLargeText; do PICK+=("$FLAG:HelmUITests/ScreenTour/$t"); done
           RT=$(xcrun simctl list runtimes -j | jq -r --arg v "$IOS" '[.runtimes[]|select(.isAvailable and .platform=="iOS" and (.version|startswith($v)))][-1].identifier')
           ID=$(xcrun simctl create "$SIZE" "$DEVICE" "$RT")
           xcrun simctl bootstatus "$ID" -b > /dev/null
@@ -75,14 +81,14 @@ jobs:
           RC=0
           TEST_RUNNER_SHOT_DIR="$RUNNER_TEMP/shots/$SIZE" xcodebuild test-without-building \
             -project ios/Helm.xcodeproj -scheme HelmUITests -configuration Debug \
-            -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/test.log" 2>&1 || RC=$?
+            "${PICK[@]}" -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" > "$RUNNER_TEMP/test.log" 2>&1 || RC=$?
           grep -E "error:|Test Case.*(passed|failed)|\*\* TEST" "$RUNNER_TEMP/test.log" | sort -u | head -60
           exit $RC
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots-${{ matrix.size }}
+          name: screenshots-${{ matrix.size }}-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/shots
             ${{ runner.temp }}/fixture.log

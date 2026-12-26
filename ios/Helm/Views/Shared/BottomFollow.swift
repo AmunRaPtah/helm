@@ -50,10 +50,13 @@ struct BottomFollowSentinel: View {
 final class BottomFollower {
     /// True while new content should scroll the view down.
     var following = true
-    /// Content grew while the user was scrolled up.
+    /// Something new arrived while the user was scrolled up. Set by `noteNew`,
+    /// not from the height: lazily measured rows and older pages change that too.
     var hasUnseen = false
     @ObservationIgnored private var last: BottomFollowMetrics?
     @ObservationIgnored private var lastViewport: CGFloat = 0
+    /// While a jump is animating, layout shifts must not count as scrolling up.
+    @ObservationIgnored private var jumpEnds = Date.distantPast
 
     /// How close to the bottom (in points) still counts as "at the bottom".
     static let slack: CGFloat = 24
@@ -69,14 +72,13 @@ final class BottomFollower {
         // keep whatever mode we were in.
         guard abs(last.contentHeight - m.contentHeight) < 0.5,
               abs(lastViewport - viewport) < 0.5 else {
-            if grew, !following, !hasUnseen { hasUnseen = true }
             return grew
         }
         let distance = m.bottomInViewport - viewport
         if distance <= Self.slack {
             if !following { following = true }
             if hasUnseen { hasUnseen = false }
-        } else if m.bottomInViewport > last.bottomInViewport + 0.5, following {
+        } else if m.bottomInViewport > last.bottomInViewport + 0.5, following, Date() > jumpEnds {
             // Moved away from the bottom: the user scrolled up. Moving toward
             // it (e.g. a jump-to-bottom animation) never turns following off.
             following = false
@@ -85,8 +87,18 @@ final class BottomFollower {
     }
 
     func jump() {
+        jumpEnds = Date().addingTimeInterval(0.6)
         following = true
         hasUnseen = false
+    }
+
+    func noteNew() {
+        if !following, !hasUnseen { hasUnseen = true }
+    }
+
+    var isAtBottom: Bool {
+        guard let last else { return true }
+        return last.bottomInViewport - lastViewport <= Self.slack
     }
 }
 

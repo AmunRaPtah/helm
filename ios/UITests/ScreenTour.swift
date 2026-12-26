@@ -109,6 +109,7 @@ final class ScreenTour: XCTestCase {
         let jump = app.buttons["jump-to-bottom"]
         XCTAssertTrue(jump.waitForExistence(timeout: 4))
         shoot("42-thread-scrolled", after: 1)
+        XCTAssertEqual(jump.label, "Jump to bottom", "claims new activity in a chat where nothing happened")
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 4), "pill stays after jumping down")
 
@@ -197,8 +198,12 @@ final class ScreenTour: XCTestCase {
         XCTAssertTrue(failed.waitForNonExistence(timeout: 5), "archived chat stays in the list")
 
         let toggle = again.buttons["archived-toggle"]
-        for _ in 0..<4 where !toggle.isHittable { again.swipeUp() }
+        // All the way down and at rest: a tap on a coasting list only stops it.
+        for _ in 0..<4 { again.swipeUp() }
+        Thread.sleep(forTimeInterval: 1)
         toggle.tap()
+        let opened = expectation(for: NSPredicate(format: "value == 'Expanded'"), evaluatedWith: toggle)
+        wait(for: [opened], timeout: 3)
         again.swipeUp()
         XCTAssertTrue(failed.waitForExistence(timeout: 3), "archived chat cannot be found again")
         shoot("65-list-archived", after: 1)

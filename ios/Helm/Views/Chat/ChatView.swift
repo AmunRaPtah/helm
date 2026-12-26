@@ -197,16 +197,15 @@ private struct ChatScroll: View {
                 .onChange(of: model.pending.count) { old, new in
                     // Sending a message always brings the user back down.
                     guard new > old else { return }
-                    follower.jump()
-                    withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    jumpDown(proxy)
                 }
                 .onAppear { settleInitialScroll(proxy) }
+                .background { NewActivityWatcher(model: model) { follower.noteNew() } }
                 .overlay(alignment: .bottom) {
                     if !follower.following {
                         JumpToBottomButton(hasNew: follower.hasUnseen) {
                             Haptics.tap()
-                            follower.jump()
-                            withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            jumpDown(proxy)
                         }
                         .padding(.bottom, HelmSpace.md)
                         .transition(HelmMotion.appear)
@@ -215,6 +214,16 @@ private struct ChatScroll: View {
                 .helmAnimation(HelmMotion.smooth, value: follower.following)
                 .helmAnimation(HelmMotion.smooth, value: follower.hasUnseen)
             }
+        }
+    }
+
+    private func jumpDown(_ proxy: ScrollViewProxy) {
+        follower.jump()
+        withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
+        Task { @MainActor in
+            // Rows measured on the way down can leave the animation short of the end.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            if follower.following, !follower.isAtBottom { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
@@ -240,9 +249,28 @@ private struct ChatScroll: View {
         Task { @MainActor in
             guard await model.loadOlder(), let anchor else { return }
             await Task.yield()
+            // Jumped to the bottom while the page was loading: stay there.
+            guard !follower.following else {
+                proxy.scrollTo("bottom", anchor: .bottom)
+                return
+            }
             let row = TranscriptStack.rows(model, showToolDetails: showToolDetails).first { $0.contains(anchor: anchor) }
             proxy.scrollTo(row?.id ?? anchor, anchor: .top)
         }
+    }
+}
+
+/// Reports new output. Its own view, so the reads here don't re-evaluate the scroll view.
+private struct NewActivityWatcher: View {
+    let model: ChatModel
+    var onNew: () -> Void
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: model.transcript.items.last?.id) { onNew() }
+            .onChange(of: model.live.itemId) { _, id in if id != nil { onNew() } }
+            .onChange(of: model.live.stableBlocks.count) { old, new in if new > old { onNew() } }
     }
 }
 
