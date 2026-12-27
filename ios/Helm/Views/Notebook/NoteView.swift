@@ -224,12 +224,10 @@ private struct ConflictCard: View {
                   systemImage: "exclamationmark.triangle")
                 .font(HelmFont.subhead.weight(.semibold))
                 .foregroundStyle(HelmColor.warning)
-            if theirs.deleted == nil {
-                Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
-                    .font(HelmFont.caption)
-                    .foregroundStyle(HelmColor.textSecondary)
-                    .lineLimit(4)
-            }
+            Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.textSecondary)
+                .lineLimit(4)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: HelmSpace.lg) { choices }
                 VStack(alignment: .leading, spacing: 0) { choices }
@@ -244,8 +242,8 @@ private struct ConflictCard: View {
         Button { Task { await NotebookStore.shared.keepMine(theirs.id, store.api) } } label: { choice("Keep mine") }
         if theirs.deleted == nil {
             Button { NotebookStore.shared.useOther(theirs.id) } label: { choice("Use the other") }
-            Button { NotebookStore.shared.keepBoth(theirs.id, store.api) } label: { choice("Keep both") }
         }
+        Button { Task { await NotebookStore.shared.keepBoth(theirs.id, store.api) } } label: { choice("Keep both") }
     }
 
     private func choice(_ label: String) -> some View {

@@ -77,8 +77,8 @@ final class MissionStore {
     func loadFull(_ api: APIClient) async {
         guard !loadingFull else { return }
         loadingFull = true
-        defer { loadingFull = false }
         let mine = era
+        defer { if mine == era { loadingFull = false } }
         do {
             let j = try await api.mission()
             guard mine == era else { return }
@@ -103,6 +103,7 @@ final class MissionStore {
         rebuilding = true
         defer { rebuilding = false }
         let before = summary?.generated ?? 0
+        let mine = era
         do {
             let r = try await api.missionRefresh()
             if r["ok"]?.bool == false {
@@ -119,10 +120,11 @@ final class MissionStore {
         let deadline = Date().addingTimeInterval(90)
         while Date() < deadline, !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard mine == era else { return }
             await refreshSummary(api)
             if let s = summary, s.generated != before, !s.building { break }
         }
-        if data != nil { await loadFull(api) }
+        if data != nil, mine == era { await loadFull(api) }
     }
 
     // MARK: Needs you
@@ -140,12 +142,15 @@ final class MissionStore {
     func keep(_ item: AttentionItem, api: APIClient) async {
         let at = data?.held.firstIndex { $0.id == item.id }
         data?.held.removeAll { $0.id == item.id }
+        let mine = era
         do {
             try await api.missionAttention(item.id, action: "keep")
+            guard mine == era else { return }
             Haptics.success()
             HelmToast.success("Moved to Needs you")
             await loadFull(api)
         } catch {
+            guard mine == era else { return }
             // Only this row: others may have changed meanwhile.
             if let at, var d = data, !d.held.contains(where: { $0.id == item.id }) {
                 d.held.insert(item, at: min(at, d.held.count))
@@ -226,12 +231,15 @@ final class MissionStore {
     private func act(_ item: AttentionItem, action: String, days: Int?, label: String, api: APIClient) async {
         let at = summary?.attention.firstIndex { $0.id == item.id }
         hideLocally(item)
+        let mine = era
         Haptics.success()
         do {
             try await api.missionAttention(item.id, action: action, days: days)
+            guard mine == era else { return }
             showUndo(Undo(item: item, label: label))
             await refreshSummary(api)  // also re-caches the summary without the row
         } catch {
+            guard mine == era else { return }
             // Only this row: others may have been dismissed meanwhile.
             if let at, var s = summary, !s.attention.contains(where: { $0.id == item.id }) {
                 s.attention.insert(item, at: min(at, s.attention.count))
@@ -289,6 +297,7 @@ final class MissionStore {
     /// Server changed: drop everything from the old one.
     func reset() {
         era += 1
+        loadingFull = false
         summary = nil
         data = nil
         error = nil

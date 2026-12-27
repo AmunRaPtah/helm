@@ -46,9 +46,11 @@ final class NotebookStore {
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
     /// The address all of this belongs to. An answer from any other one is ignored.
     @ObservationIgnored private var server: String
+    /// Goes up on every `reset`, so a save from before it can't touch what came after.
+    @ObservationIgnored private var era = 0
 
     private init() {
-        server = (DebugLaunch.config ?? ServerConfig.load()).normalizedURLString
+        server = ServerConfig.load().normalizedURLString
         home = DiskCache.loadNotebook().map(NotebookHome.init(json:))
         elsewhere = DiskCache.loadNoteDrafts()
         drafts = elsewhere.removeValue(forKey: server) ?? [:]
@@ -59,6 +61,7 @@ final class NotebookStore {
     func reset(server new: String) {
         timers.values.forEach { $0.cancel() }
         timers = [:]
+        era += 1
         elsewhere[server] = drafts.isEmpty ? nil : drafts
         server = new
         drafts = elsewhere.removeValue(forKey: new) ?? [:]
@@ -235,25 +238,34 @@ final class NotebookStore {
 
     private func send(_ id: String, _ api: APIClient) async {
         guard isCurrent(api), conflicts[id] == nil, !sending.contains(id) else { return }
+        let mine = era
         sending.insert(id)
-        defer { if isCurrent(api) { sending.remove(id) } }
+        defer { if mine == era { sending.remove(id) } }
         var replaced = false
         while let d = drafts[id] {
             let before = d.sent, mark = d.mark
             if !before.contains(mark) { setSent(id, Array((before + [mark]).suffix(40))) }
             do {
-                let saved: NoteFull
+                var saved: NoteFull
                 if let rev = d.rev {
                     saved = try await api.updateNote(id, ["title": .string(d.title), "body": .string(d.body),
                                                           "rev": .number(Double(rev))])
                 } else {
                     saved = try await api.createNote(d)
                 }
-                guard isCurrent(api) else { return }
+                guard mine == era else { return }
                 if saved.deleted != nil { return clash(saved) }
-                // An earlier try got through and the note has changed since.
-                if d.rev == nil, saved.rev > 1, !(before + [mark]).contains(NoteDraft.mark(saved.title, saved.body)) {
-                    return clash(saved)
+                if d.rev == nil {
+                    // The box already had this note, with text that isn't from here.
+                    if !(before + [mark]).contains(NoteDraft.mark(saved.title, saved.body)) { return clash(saved) }
+                    // An earlier try got through, and the note was pinned or moved here since.
+                    if saved.pinned != d.pinned || saved.book != d.book || saved.section != d.section {
+                        let moved = try? await api.updateNote(id, ["pinned": .bool(d.pinned), "rev": .number(Double(saved.rev)),
+                                                                   "book": d.book.map(JSONValue.string) ?? .null,
+                                                                   "section": d.section.map(JSONValue.string) ?? .null])
+                        guard mine == era else { return }
+                        if let moved { saved = moved }
+                    }
                 }
                 keep(saved)
                 problems[id] = nil
@@ -275,15 +287,15 @@ final class NotebookStore {
             } catch is CancellationError {
                 return
             } catch {
-                guard isCurrent(api) else { return }
+                guard mine == era else { return }
                 let code = (error as? APIError)?.statusCode
                 switch code {
                 case 409:
                     guard let theirs = try? await api.note(id) else {
-                        if isCurrent(api) { problems[id] = Problem(message: "Changed on another device", refused: true) }
+                        if mine == era { problems[id] = Problem(message: "Changed on another device", refused: true) }
                         return
                     }
-                    guard isCurrent(api) else { return }
+                    guard mine == era else { return }
                     guard theirs.deleted == nil, let now = drafts[id],
                           now.sent.contains(NoteDraft.mark(theirs.title, theirs.body)), theirs.rev != d.rev else {
                         return clash(theirs)
@@ -324,6 +336,7 @@ final class NotebookStore {
 
     private func clash(_ theirs: NoteFull) {
         problems[theirs.id] = nil
+        guard drafts[theirs.id] != nil else { return }   // nothing here to disagree with
         conflicts[theirs.id] = theirs
     }
 
@@ -335,18 +348,34 @@ final class NotebookStore {
             var rev: Int? = theirs.rev
             if theirs.deleted != nil {
                 do {
-                    rev = try await api.updateNote(id, ["restore": .bool(true)]).rev
+                    guard let back = try await restored(theirs, api) else { return }
+                    rev = back.rev
                 } catch let e as APIError where e.statusCode == 404 {
                     rev = nil   // gone from the trash too: write it again
                 }
             }
-            guard isCurrent(api) else { return }
+            guard isCurrent(api), conflicts[id] != nil else { return }
             drafts[id]?.rev = rev
             texts[id]?.rev = rev
             conflicts[id] = nil
             setSent(id, [])
             sendSoon(id, api)
         } catch { HelmToast.error(APIClient.describe(error)) }
+    }
+
+    /// Takes the version on the card out of the trash. If it has changed since, shows the
+    /// newer one instead and returns nil, so nobody's text is replaced unseen.
+    private func restored(_ theirs: NoteFull, _ api: APIClient) async throws -> NoteFull? {
+        do {
+            return try await api.updateNote(theirs.id, ["restore": .bool(true), "rev": .number(Double(theirs.rev))])
+        } catch let e as APIError where e.statusCode == 409 {
+            let now = try await api.note(theirs.id)
+            if isCurrent(api) {
+                clash(now)
+                HelmToast.info("It changed again. Here is the latest version.")
+            }
+            return nil
+        }
     }
 
     func useOther(_ id: String) {
@@ -357,8 +386,16 @@ final class NotebookStore {
     }
 
     /// Saves this device's text as a second note and shows the other version here.
-    func keepBoth(_ id: String, _ api: APIClient) {
-        guard let theirs = conflicts[id], let mine = drafts[id] else { return }
+    func keepBoth(_ id: String, _ api: APIClient) async {
+        guard var theirs = conflicts[id] else { return }
+        if theirs.deleted != nil {
+            do {
+                guard let back = try await restored(theirs, api) else { return }
+                theirs = back
+            } catch { return HelmToast.error(APIClient.describe(error)) }
+        }
+        guard isCurrent(api), conflicts[id] != nil, let mine = drafts[id] else { return }
+        conflicts[id] = theirs
         let copy = NoteDraft(id: NoteDraft.newId(), title: "\(mine.name) (this iPhone)", body: mine.body,
                              book: theirs.book, section: theirs.section)
         drafts[copy.id] = copy
@@ -395,13 +432,14 @@ final class NotebookStore {
                 sendSoon(id, api)
                 return
             }
+            let mine = era
             sending.insert(id)
             let saved: NoteFull
             do {
-                defer { if isCurrent(api) { sending.remove(id) } }
+                defer { if mine == era { sending.remove(id) } }
                 saved = try await api.updateNote(id, fields)
             }
-            guard isCurrent(api) else { return }
+            guard mine == era else { return }
             keep(saved)
             // Only when nobody else changed the text in between.
             if texts[id]?.rev == saved.rev - 1 { texts[id]?.rev = saved.rev }

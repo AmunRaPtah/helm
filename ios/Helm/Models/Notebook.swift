@@ -76,7 +76,7 @@ struct NoteDraft: Identifiable, Hashable, Codable {
 
     static func mark(_ title: String, _ body: String) -> String {
         let tidy = String(String.UnicodeScalarView(title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .unicodeScalars.prefix(maxTitle)))
+            .unicodeScalars.prefix(maxTitle))).trimmingCharacters(in: .whitespaces)
         return SHA256.hash(data: Data("\(tidy)\n\(body)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
