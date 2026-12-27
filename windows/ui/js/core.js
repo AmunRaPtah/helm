@@ -16,10 +16,10 @@ export const api = (method, path, body = null, timeoutSecs = null) => invoke("ap
 export const fetchFile = (remotePath, maxBytes = 512 * 1024) => invoke("fetch_file", { remotePath, maxBytes });
 
 export const HARNESS = {
-  claude: ["#D97757", "Claude"], codex: ["#10A37F", "Codex"], ds: ["#4D6BFE", "DeepSeek"],
+  claude: ["#D97757", "Claude Code"], codex: ["#10A37F", "Codex"], ds: ["#4D6BFE", "DS"], khermes: ["#8B5CF6", "khermes"],
   cc: ["#A970FF", "Compound"], agy: ["#F4B400", "Antigravity"], dsh: ["#38BDF8", "DSH"],
   glm: ["#22C55E", "GLM"], dsv: ["#0EA5E9", "DeepSeek V4"], sukuna: ["#DC2626", "Sukuna"],
-  venice: ["#F97316", "Venice"], api: ["#64748B", "API"], pc: ["#D97757", "Claude PC"],
+  venice: ["#F97316", "Venice"], api: ["#64748B", "API"], pc: ["#D97757", "Claude Code PC"],
 };
 export const hstyle = (id) => HARNESS[(id || "").toLowerCase()] || ["#8A93A0", id || "?"];
 // Sessions that run on the Windows PC (helmd sets host "pc"; older rows only carry the harness).
