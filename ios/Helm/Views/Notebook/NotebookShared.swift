@@ -38,6 +38,7 @@ struct NoteRow: View {
     let note: NoteBrief
     /// The notebook's name, where the list mixes notebooks.
     var bookName: String?
+    @State private var pending: HelmConfirm?
 
     private var notebook: NotebookStore { .shared }
 
@@ -86,6 +87,7 @@ struct NoteRow: View {
             NoteMoveMenu(id: note.id, book: note.book, section: note.section)
             deleteButton
         }
+        .helmConfirm($pending)
         .helmRow()
     }
 
@@ -104,7 +106,7 @@ struct NoteRow: View {
     private var deleteButton: some View {
         Button(role: .destructive) {
             Task {
-                if await notebook.delete(note.id, store.api) { HelmToast.success("Moved to the trash") }
+                if let ask = await notebook.deleteOrAsk(note.id, store.api) { pending = ask }
             }
         } label: {
             Label("Delete", systemImage: "trash")

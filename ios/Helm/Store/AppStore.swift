@@ -58,6 +58,7 @@ final class AppStore {
             // message only goes out if its chat is in that server's list.
             DiskCache.clearAll()
             MissionStore.shared.reset()
+            NotebookStore.shared.reset(server: config.normalizedURLString)
         }
     }
 

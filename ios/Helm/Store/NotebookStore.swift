@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// The Notebook's data. What is typed is on this device at once and reaches the box a
 /// moment later; nothing is dropped until the box has confirmed it.
@@ -18,19 +19,84 @@ final class NotebookStore {
     /// Text the box does not have yet.
     private(set) var drafts: [String: NoteDraft] = [:]
     private(set) var sending: Set<String> = []
-    private(set) var problems: [String: String] = [:]
+    private(set) var problems: [String: Problem] = [:]
     /// Notes changed both here and on another device: the other version.
     private(set) var conflicts: [String: NoteFull] = [:]
     /// Questions being answered, by notebook.
     private(set) var asking: [String: String] = [:]
-    private(set) var askErrors: [String: String] = [:]
+    private(set) var askErrors: [String: FailedQuestion] = [:]
+    /// Unsent notes written while the app pointed at another address, by address.
+    private(set) var elsewhere: [String: [String: NoteDraft]] = [:]
+
+    struct Problem {
+        let message: String
+        /// The box answered and said no, rather than being out of reach.
+        var refused = false
+        /// Sending the same text again can't work.
+        var final = false
+    }
+
+    struct FailedQuestion {
+        let question: String
+        let message: String
+    }
+
+    enum Removal { case done, unsaved, failed }
 
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
+    /// The address all of this belongs to. An answer from any other one is ignored.
+    @ObservationIgnored private var server: String
 
     private init() {
+        server = (DebugLaunch.config ?? ServerConfig.load()).normalizedURLString
         home = DiskCache.loadNotebook().map(NotebookHome.init(json:))
-        drafts = DiskCache.loadNoteDrafts()
+        elsewhere = DiskCache.loadNoteDrafts()
+        drafts = elsewhere.removeValue(forKey: server) ?? [:]
         for n in DiskCache.loadNotes() { notes[n.id] = n }
+    }
+
+    /// The app now points at another address. Unsent notes wait for the one they were written for.
+    func reset(server new: String) {
+        timers.values.forEach { $0.cancel() }
+        timers = [:]
+        elsewhere[server] = drafts.isEmpty ? nil : drafts
+        server = new
+        drafts = elsewhere.removeValue(forKey: new) ?? [:]
+        saveDrafts()
+        home = nil
+        homeError = nil
+        details = [:]
+        detailErrors = [:]
+        notes = [:]
+        texts = [:]
+        sending = []
+        problems = [:]
+        conflicts = [:]
+        asking = [:]
+        askErrors = [:]
+    }
+
+    /// Sends notes written for another address to this one: often the same box, moved.
+    func bringOver(_ from: String, _ api: APIClient) {
+        guard isCurrent(api), let theirs = elsewhere.removeValue(forKey: from) else { return }
+        for d in theirs.values {
+            if drafts[d.id] == nil {
+                drafts[d.id] = d
+            } else {
+                let copy = NoteDraft(id: NoteDraft.newId(), title: d.title, body: d.body)
+                drafts[copy.id] = copy
+            }
+        }
+        saveDrafts()
+        flush(api, typing: true)
+    }
+
+    private func isCurrent(_ api: APIClient) -> Bool { api.config.normalizedURLString == server }
+
+    private func saveDrafts() {
+        var all = elsewhere
+        if !drafts.isEmpty { all[server] = drafts }
+        DiskCache.saveNoteDrafts(all)
     }
 
     // MARK: Lists
@@ -38,20 +104,21 @@ final class NotebookStore {
     func loadHome(_ api: APIClient) async {
         do {
             let v = try await api.notebook()
+            guard isCurrent(api) else { return }
             home = NotebookHome(json: v)
             homeError = nil
             DiskCache.saveNotebook(v)
         } catch is CancellationError {
-        } catch { homeError = APIClient.describe(error) }
+        } catch { if isCurrent(api) { homeError = APIClient.describe(error) } }
     }
 
     func loadBook(_ id: String, _ api: APIClient) async {
         do {
-            guard let d = NotebookDetail(json: try await api.book(id)) else { return }
+            guard let d = NotebookDetail(json: try await api.book(id)), isCurrent(api) else { return }
             details[id] = d
             detailErrors[id] = nil
         } catch is CancellationError {
-        } catch { detailErrors[id] = APIClient.describe(error) }
+        } catch { if isCurrent(api) { detailErrors[id] = APIClient.describe(error) } }
     }
 
     private func reload(_ book: String?, _ api: APIClient) async {
@@ -91,6 +158,7 @@ final class NotebookStore {
 
     func refresh(_ id: String, _ api: APIClient) async throws {
         let n = try await api.note(id)
+        guard isCurrent(api) else { return }
         // A save that finished meanwhile is newer than this answer.
         if let have = notes[id], have.rev > n.rev { return }
         keep(n)
@@ -103,9 +171,10 @@ final class NotebookStore {
         if let body { t.body = body }
         t.edited = Date()
         texts[id] = t
-        // An empty new note is nothing to keep.
-        drafts[id] = t.rev == nil && t.isBlank ? nil : t
-        DiskCache.saveNoteDrafts(drafts)
+        if problems[id]?.final == true { problems[id] = nil }
+        // An empty new note is nothing to keep, unless its earlier text may be on the box.
+        drafts[id] = t.rev == nil && t.isBlank && t.sent.isEmpty ? nil : t
+        saveDrafts()
         timers[id]?.cancel()
         timers[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -120,6 +189,9 @@ final class NotebookStore {
         Task { await send(id, api) }
     }
 
+    /// The person asked to try a refused save again.
+    func retry(_ id: String, _ api: APIClient) async { await send(id, api) }
+
     /// Leaving a note: save now, then bring the lists up to date.
     func close(_ id: String, _ api: APIClient) {
         guard drafts[id] != nil || sending.contains(id) else { return }
@@ -127,24 +199,48 @@ final class NotebookStore {
         let book = texts[id]?.book
         Task {
             await send(id, api)
+            try? await quiet(id)   // a save already under way takes the latest text with it
             await reload(book, api)
         }
     }
 
     /// Sends everything that is waiting. `typing` includes notes edited in the last second.
     func flush(_ api: APIClient, typing: Bool = false) {
-        for id in drafts.keys where typing || timers[id] == nil {
+        for id in drafts.keys where (typing || timers[id] == nil) && problems[id]?.final != true {
             timers.removeValue(forKey: id)?.cancel()
             sendSoon(id, api)
         }
     }
 
+    /// Leaving the app: asks iOS for the time to finish the saves.
+    func flushInBackground(_ api: APIClient) {
+        guard !drafts.isEmpty else { return }
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            app.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = app.beginBackgroundTask(withName: "helm-notes") { MainActor.assumeIsolated { end() } }
+        flush(api, typing: true)
+        let ids = Array(drafts.keys)
+        Task {
+            await DiskCache.outboxWritten()
+            await Task.yield()   // lets the saves above start
+            for id in ids { try? await quiet(id) }
+            await DiskCache.outboxWritten()
+            end()
+        }
+    }
+
     private func send(_ id: String, _ api: APIClient) async {
-        guard conflicts[id] == nil, !sending.contains(id) else { return }
+        guard isCurrent(api), conflicts[id] == nil, !sending.contains(id) else { return }
         sending.insert(id)
-        defer { sending.remove(id) }
+        defer { if isCurrent(api) { sending.remove(id) } }
         var replaced = false
         while let d = drafts[id] {
+            let before = d.sent, mark = d.mark
+            if !before.contains(mark) { setSent(id, Array((before + [mark]).suffix(40))) }
             do {
                 let saved: NoteFull
                 if let rev = d.rev {
@@ -152,8 +248,12 @@ final class NotebookStore {
                                                           "rev": .number(Double(rev))])
                 } else {
                     saved = try await api.createNote(d)
-                    // An earlier try got through and the note has changed since.
-                    if saved.rev > 1, !Self.same(d, saved) { return clash(saved) }
+                }
+                guard isCurrent(api) else { return }
+                if saved.deleted != nil { return clash(saved) }
+                // An earlier try got through and the note has changed since.
+                if d.rev == nil, saved.rev > 1, !(before + [mark]).contains(NoteDraft.mark(saved.title, saved.body)) {
+                    return clash(saved)
                 }
                 keep(saved)
                 problems[id] = nil
@@ -171,39 +271,55 @@ final class NotebookStore {
                         drafts[id] = now
                     }
                 }
-                DiskCache.saveNoteDrafts(drafts)
+                setSent(id, [])
             } catch is CancellationError {
                 return
             } catch {
-                switch (error as? APIError)?.statusCode {
+                guard isCurrent(api) else { return }
+                let code = (error as? APIError)?.statusCode
+                switch code {
                 case 409:
                     guard let theirs = try? await api.note(id) else {
-                        problems[id] = "Changed on another device"
+                        if isCurrent(api) { problems[id] = Problem(message: "Changed on another device", refused: true) }
                         return
                     }
-                    if theirs.deleted == nil, let now = drafts[id], Self.same(now, theirs) {
-                        drafts[id] = nil
-                        texts[id]?.rev = theirs.rev
-                        keep(theirs)
-                        DiskCache.saveNoteDrafts(drafts)
-                        return
+                    guard isCurrent(api) else { return }
+                    guard theirs.deleted == nil, let now = drafts[id],
+                          now.sent.contains(NoteDraft.mark(theirs.title, theirs.body)), theirs.rev != d.rev else {
+                        return clash(theirs)
                     }
-                    return clash(theirs)
+                    // Our own save, whose reply was lost: carry on from it.
+                    keep(theirs)
+                    texts[id]?.rev = theirs.rev
+                    drafts[id] = Self.same(now, theirs) ? nil : now
+                    drafts[id]?.rev = theirs.rev
+                    setSent(id, [])
                 case 404 where !replaced:
                     // The note, or the notebook it was meant for, is gone from the box. Keep the text.
                     replaced = true
                     if d.rev == nil {
                         drafts[id]?.book = nil
                         drafts[id]?.section = nil
+                        texts[id]?.book = nil
+                        texts[id]?.section = nil
                     } else {
                         drafts[id]?.rev = nil
+                        texts[id]?.rev = nil
                     }
                 default:
-                    problems[id] = APIClient.describe(error)
+                    problems[id] = Problem(message: APIClient.describe(error), refused: code != nil,
+                                           final: [400, 413, 422].contains(code))
                     return
                 }
             }
         }
+    }
+
+    /// Kept with the draft and the open text, because typing copies one onto the other.
+    private func setSent(_ id: String, _ marks: [String]) {
+        texts[id]?.sent = marks
+        drafts[id]?.sent = marks
+        saveDrafts()
     }
 
     private func clash(_ theirs: NoteFull) {
@@ -216,10 +332,19 @@ final class NotebookStore {
     func keepMine(_ id: String, _ api: APIClient) async {
         guard let theirs = conflicts[id] else { return }
         do {
-            let rev = theirs.deleted == nil ? theirs.rev : try await api.updateNote(id, ["restore": .bool(true)]).rev
+            var rev: Int? = theirs.rev
+            if theirs.deleted != nil {
+                do {
+                    rev = try await api.updateNote(id, ["restore": .bool(true)]).rev
+                } catch let e as APIError where e.statusCode == 404 {
+                    rev = nil   // gone from the trash too: write it again
+                }
+            }
+            guard isCurrent(api) else { return }
             drafts[id]?.rev = rev
             texts[id]?.rev = rev
             conflicts[id] = nil
+            setSent(id, [])
             sendSoon(id, api)
         } catch { HelmToast.error(APIClient.describe(error)) }
     }
@@ -260,21 +385,23 @@ final class NotebookStore {
                         _ local: (inout NoteDraft) -> Void) async {
         do {
             try await quiet(id)
+            guard isCurrent(api) else { return }
             let from = notes[id]?.book
             if var t = texts[id], t.rev == nil {
                 local(&t)
                 texts[id] = t
                 if drafts[id] != nil { drafts[id] = t }
-                DiskCache.saveNoteDrafts(drafts)
+                saveDrafts()
                 sendSoon(id, api)
                 return
             }
             sending.insert(id)
             let saved: NoteFull
             do {
-                defer { sending.remove(id) }
+                defer { if isCurrent(api) { sending.remove(id) } }
                 saved = try await api.updateNote(id, fields)
             }
+            guard isCurrent(api) else { return }
             keep(saved)
             // Only when nobody else changed the text in between.
             if texts[id]?.rev == saved.rev - 1 { texts[id]?.rev = saved.rev }
@@ -289,23 +416,61 @@ final class NotebookStore {
         } catch { HelmToast.error(APIClient.describe(error)) }
     }
 
-    /// Moves a note to the trash, last words included. False when that failed.
-    func delete(_ id: String, _ api: APIClient) async -> Bool {
+    /// Moves a note to the trash with its last words. `unsaved` means the box doesn't have
+    /// those, so nothing was deleted: ask, then call `discard`.
+    func delete(_ id: String, _ api: APIClient) async -> Removal {
         timers.removeValue(forKey: id)?.cancel()
         do {
             try await quiet(id)
-            let book = texts[id]?.book ?? notes[id]?.book
-            if let d = drafts[id], d.rev != nil { await send(id, api) }
-            // A note that never reached the box only exists here.
-            if let t = texts[id] ?? drafts[id], t.rev == nil {} else {
-                try await api.deleteNote(id)
+            await send(id, api)
+            guard isCurrent(api) else { return .failed }
+            if drafts[id] != nil { return .unsaved }
+            // An empty note that never reached the box has nothing to trash.
+            if let t = texts[id], t.rev == nil {
+                texts[id] = nil
+                return .done
             }
-            drop(id)
-            conflicts[id] = nil
-            texts[id] = nil
-            notes[id] = nil
-            saveNotes()
-            await reload(book, api)
+            try await remove(id, api)
+            HelmToast.success("Moved to the trash")
+            return .done
+        } catch is CancellationError {
+            return .failed
+        } catch {
+            HelmToast.error(APIClient.describe(error))
+            return .failed
+        }
+    }
+
+    /// Deletes, or returns the question to put to the person first.
+    func deleteOrAsk(_ id: String, _ api: APIClient, then done: @escaping @MainActor () -> Void = {}) async -> HelmConfirm? {
+        switch await delete(id, api) {
+        case .done: done()
+        case .failed: break
+        case .unsaved:
+            let onBox = (drafts[id]?.rev ?? conflicts[id]?.rev) != nil
+            return HelmConfirm(title: "Delete without saving?",
+                               message: onBox ? "Your latest changes haven't reached the box and will be lost. The version there goes to the trash."
+                                   : "This note hasn't reached the box, so it can't go to the trash. It will be gone for good.",
+                               button: "Delete") {
+                if await self.discard(id, api) { done() }
+            }
+        }
+        return nil
+    }
+
+    /// Deletes a note whose latest text never reached the box. That text is gone for good.
+    func discard(_ id: String, _ api: APIClient) async -> Bool {
+        do {
+            try await quiet(id)
+            let neverSaved = (drafts[id] ?? texts[id])?.rev == nil && conflicts[id] == nil
+            do {
+                try await remove(id, api)
+            } catch let e as APIError where e.statusCode == 404 {
+                forget(id)
+            } catch where neverSaved {
+                // Out of reach, and as far as we know the box never had it.
+                forget(id)
+            }
             return true
         } catch is CancellationError {
             return false
@@ -313,6 +478,22 @@ final class NotebookStore {
             HelmToast.error(APIClient.describe(error))
             return false
         }
+    }
+
+    private func remove(_ id: String, _ api: APIClient) async throws {
+        let book = texts[id]?.book ?? notes[id]?.book
+        try await api.deleteNote(id)
+        guard isCurrent(api) else { return }
+        forget(id)
+        await reload(book, api)
+    }
+
+    private func forget(_ id: String) {
+        drop(id)
+        conflicts[id] = nil
+        texts[id] = nil
+        notes[id] = nil
+        saveNotes()
     }
 
     /// Waits until no save of this note is under way.
@@ -324,7 +505,7 @@ final class NotebookStore {
         timers.removeValue(forKey: id)?.cancel()
         drafts[id] = nil
         problems[id] = nil
-        DiskCache.saveNoteDrafts(drafts)
+        saveDrafts()
     }
 
     private func keep(_ n: NoteFull) {
@@ -340,10 +521,9 @@ final class NotebookStore {
         NoteDraft(id: n.id, title: n.title, body: n.body, book: n.book, section: n.section, pinned: n.pinned, rev: n.rev)
     }
 
-    /// The box tidies spaces in titles, so those don't count as a difference.
+    /// The box tidies titles, so spaces there don't count as a difference.
     private static func same(_ d: NoteDraft, _ n: NoteFull) -> Bool {
-        func tidy(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        return d.body == n.body && tidy(d.title) == tidy(n.title)
+        d.mark == NoteDraft.mark(n.title, n.body)
     }
 
     // MARK: Questions
@@ -353,12 +533,19 @@ final class NotebookStore {
         guard asking[book] == nil else { return }
         asking[book] = question
         askErrors[book] = nil
+        let had = Set(details[book]?.answers.map(\.id) ?? [])
         Task {
-            do {
-                try await api.ask(question, book: book)
-                await loadBook(book, api)
-            } catch { askErrors[book] = APIClient.describe(error) }
+            var failure: String?
+            do { try await api.ask(question, book: book) } catch { failure = APIClient.describe(error) }
+            // Also after a failure: the answer may be there and only the reply lost.
+            await loadBook(book, api)
+            guard isCurrent(api) else { return }
+            if let failure, details[book]?.answers.contains(where: { $0.question == question && !had.contains($0.id) }) != true {
+                askErrors[book] = FailedQuestion(question: question, message: failure)
+            }
             asking[book] = nil
         }
     }
+
+    func dismissAskError(_ book: String) { askErrors[book] = nil }
 }

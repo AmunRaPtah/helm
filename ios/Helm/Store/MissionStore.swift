@@ -32,6 +32,9 @@ final class MissionStore {
     @ObservationIgnored private var undoTimer: Task<Void, Never>?
     @ObservationIgnored private var fullFetched: Date?
 
+    /// Goes up when the server changes, so late answers from the old one are dropped.
+    @ObservationIgnored private var era = 0
+
     private init() {
         if let j = DiskCache.loadMission() { data = MissionData(json: j) }
         if let j = DiskCache.loadMissionSummary() { summary = MissionSummary(json: j) }
@@ -50,15 +53,17 @@ final class MissionStore {
     }
 
     func refreshSummary(_ api: APIClient) async {
+        let mine = era
         do {
             let j = try await api.missionSummary()
+            guard mine == era else { return }
             summary = MissionSummary(json: j)
             DiskCache.saveMissionSummary(j)
             error = nil
             lastSync = Date()
         } catch is CancellationError {
         } catch {
-            self.error = APIClient.describe(error)
+            if mine == era { self.error = APIClient.describe(error) }
         }
     }
 
@@ -73,8 +78,10 @@ final class MissionStore {
         guard !loadingFull else { return }
         loadingFull = true
         defer { loadingFull = false }
+        let mine = era
         do {
             let j = try await api.mission()
+            guard mine == era else { return }
             let d = MissionData(json: j)
             data = d
             fullFetched = Date()
@@ -85,7 +92,7 @@ final class MissionStore {
             lastSync = Date()
         } catch is CancellationError {
         } catch {
-            fullError = APIClient.describe(error)
+            if mine == era { fullError = APIClient.describe(error) }
         }
     }
 
@@ -131,7 +138,7 @@ final class MissionStore {
 
     /// Moves a held to-do into Needs you, overruling the check. Stays there until unkept.
     func keep(_ item: AttentionItem, api: APIClient) async {
-        let backup = data
+        let at = data?.held.firstIndex { $0.id == item.id }
         data?.held.removeAll { $0.id == item.id }
         do {
             try await api.missionAttention(item.id, action: "keep")
@@ -139,7 +146,11 @@ final class MissionStore {
             HelmToast.success("Moved to Needs you")
             await loadFull(api)
         } catch {
-            data = backup
+            // Only this row: others may have changed meanwhile.
+            if let at, var d = data, !d.held.contains(where: { $0.id == item.id }) {
+                d.held.insert(item, at: min(at, d.held.count))
+                data = d
+            }
             HelmToast.error("Couldn't keep \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
         }
     }
@@ -159,14 +170,16 @@ final class MissionStore {
     // MARK: Graph
 
     func loadGraph(_ api: APIClient) async {
+        let mine = era
         do {
             let j = try await api.missionGraph()
+            guard mine == era else { return }
             graph = MissionGraph(json: j)
             DiskCache.saveMissionGraph(j)
             graphError = nil
         } catch is CancellationError {
         } catch {
-            graphError = APIClient.describe(error)
+            if mine == era { graphError = APIClient.describe(error) }
         }
     }
 
@@ -211,7 +224,7 @@ final class MissionStore {
     }
 
     private func act(_ item: AttentionItem, action: String, days: Int?, label: String, api: APIClient) async {
-        let backup = summary
+        let at = summary?.attention.firstIndex { $0.id == item.id }
         hideLocally(item)
         Haptics.success()
         do {
@@ -219,7 +232,13 @@ final class MissionStore {
             showUndo(Undo(item: item, label: label))
             await refreshSummary(api)  // also re-caches the summary without the row
         } catch {
-            summary = backup
+            // Only this row: others may have been dismissed meanwhile.
+            if let at, var s = summary, !s.attention.contains(where: { $0.id == item.id }) {
+                s.attention.insert(item, at: min(at, s.attention.count))
+                s.attentionHidden = max(0, s.attentionHidden - 1)
+                if item.priority == .high { s.urgent += 1 }
+                summary = s
+            }
             HelmToast.error("Couldn't update \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
         }
     }
@@ -269,6 +288,7 @@ final class MissionStore {
 
     /// Server changed: drop everything from the old one.
     func reset() {
+        era += 1
         summary = nil
         data = nil
         error = nil

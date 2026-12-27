@@ -62,9 +62,10 @@ struct NotebookView: View {
         }
         .sheet(isPresented: $editing) { NotebookSheet(book: detail?.book) }
         .sheet(isPresented: $pasting) { NotebookPasteSheet(bookId: bookId) }
-        .alert(isRenaming ? "Rename section" : "New section", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+        .alert(isRenaming ? "Rename section" : "New section", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+               presenting: naming) { what in
             TextField("Name", text: $name)
-            Button(isRenaming ? "Rename" : "Create", action: saveSection)
+            Button(isRenaming ? "Rename" : "Create") { saveSection(what) }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Add a link", isPresented: $linking) {
@@ -195,9 +196,9 @@ struct NotebookView: View {
         }
     }
 
-    private func saveSection() {
+    private func saveSection(_ naming: Naming) {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let naming else { return }
+        guard !title.isEmpty else { return }
         let api = store.api
         Task {
             await notebook.perform(api, book: bookId) {
@@ -415,7 +416,8 @@ private struct NotebookAskBar: View {
                 text = ""
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.body.weight(.bold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .foregroundStyle(HelmColor.onLime)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(HelmColor.lime))
@@ -447,7 +449,11 @@ private struct NotebookAnswerRows: View {
             .missionCard()
             .missionPlainRow()
         }
-        if let e = notebook.askErrors[id] { HelmErrorCard(message: e).missionPlainRow() }
+        if let e = notebook.askErrors[id] {
+            HelmErrorCard(message: "No answer to \u{201C}\(e.question)\u{201D}. \(e.message)", retry: { ask(e.question) },
+                          dismiss: { notebook.dismissAskError(id) })
+                .missionPlainRow()
+        }
         ForEach(detail.answers) { a in
             NotebookAnswerCard(answer: a, bookId: id)
                 .missionPlainRow()
@@ -543,10 +549,15 @@ private struct NotebookAnswerCard: View {
     private func saveAsNote() {
         let sources = answer.citations.map { c in "\(c.n). \(c.name)" + (c.page.map { ", page \($0)" } ?? "") }
         let body = answer.answer + (sources.isEmpty ? "" : "\n\n## Sources\n" + sources.joined(separator: "\n"))
-        let draft = NoteDraft(id: NoteDraft.newId(), title: answer.question, body: body, book: bookId)
+        let draft = NoteDraft(id: NoteDraft.id(forAnswer: answer.id), title: answer.question, body: body, book: bookId)
         let api = store.api
         Task {
-            if await NotebookStore.shared.perform(api, book: bookId, { _ = try await api.createNote(draft) }) {
+            if await NotebookStore.shared.perform(api, book: bookId, {
+                // Saved before and since deleted: bring that note back.
+                if try await api.createNote(draft).deleted != nil {
+                    _ = try await api.updateNote(draft.id, ["restore": .bool(true)])
+                }
+            }) {
                 HelmToast.success("Saved to Notes")
             }
         }

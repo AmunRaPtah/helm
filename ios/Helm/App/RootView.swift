@@ -51,7 +51,8 @@ struct RootView: View {
             }
             // Notes written without a connection go out as soon as there is one.
             .task(id: "notes\(scenePhase == .active)\(store.config.normalizedURLString)") {
-                NotebookStore.shared.flush(store.api, typing: scenePhase != .active)
+                if scenePhase == .active { NotebookStore.shared.flush(store.api) }
+                else { NotebookStore.shared.flushInBackground(store.api) }
                 while scenePhase == .active, !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(20))
                     if !Task.isCancelled { NotebookStore.shared.flush(store.api) }
