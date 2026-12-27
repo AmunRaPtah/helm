@@ -185,12 +185,16 @@ export function openChat(s) {
   renderJump();
   markSeen(s);
   loadInitial(c);
-  api("GET", `/sessions/${c.id}/commands`).then((r) => { if (chat === c) c.commands = r.details || (r.commands || []).map((n) => ({ name: n.replace(/^\//, "") })); }).catch(() => {});
+  loadCommands(c).catch(() => {});
   loadHarnesses().catch(() => {});
   refreshUsage();
   if (!["auto", "user"].includes(s.title_source)) watchTitle(c);
   emit("chat-open", c);
   setTimeout(() => ui.input.focus(), 0);
+}
+async function loadCommands(c) {
+  const r = await api("GET", `/sessions/${c.id}/commands`);
+  c.commands = r.details || (r.commands || []).map((n) => ({ name: n.replace(/^\//, "") }));
 }
 export function closeChat() {
   if (!chat) return;
@@ -1182,12 +1186,17 @@ function updateSlash() {
   hideSlash();
 }
 /** The commands button: every command, grouped, whatever is typed. */
-function toggleCommands() {
-  if (!chat) return;
+async function toggleCommands() {
+  const c = chat;
+  if (!c) return;
   if (!ui.slash.classList.contains("hidden")) return hideSlash();
   ui.input.focus();
-  if (!(chat.commands || []).length) { toast("Commands are still loading"); return; }
-  const rows = chat.commands.map(commandRow).map((r) => ({ ...r, head: r.group }));
+  if (!c.commands) {
+    try { await loadCommands(c); } catch { toast("Couldn't load the commands. Try again."); return; }
+    if (chat !== c) return;
+  }
+  if (!c.commands.length) { toast("This agent has no commands"); return; }
+  const rows = c.commands.map(commandRow).map((r) => ({ ...r, head: r.group }));
   showSlash(rows[0].head || "Commands", rows);
 }
 function clearSlashText() {

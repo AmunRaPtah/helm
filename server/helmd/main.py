@@ -236,7 +236,7 @@ def _public(meta: dict) -> dict:
     return {**meta, "active_model": alias, "model_label": catalog.label(alias)}
 
 
-_OLD_MODEL = re.compile(rb'session started \(model=([^)"]+)\)')
+_OLD_MODEL = re.compile(r"session started \(model=([^)\"]+)\)")
 
 
 def _last_model(meta: dict):
@@ -246,11 +246,21 @@ def _last_model(meta: dict):
     try:
         with open(config.events_path(meta["id"]), "rb") as fh:
             fh.seek(max(0, os.path.getsize(fh.name) - 2_000_000))
-            found = _OLD_MODEL.findall(fh.read())
+            lines = [l for l in fh.read().splitlines() if b"session started (model=" in l]
     except OSError:
         return None
-    model = found[-1].decode(errors="replace") if found else None
-    if model == "default":
+    model = None
+    for line in reversed(lines):   # tool output can quote the same words
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        found = _OLD_MODEL.match(ev.get("text") or "") if ev.get("type") == "system" else None
+        if found:
+            model = found[1]
+            break
+    if model == "default" or (meta["harness"] in catalog.CLAUDE_HARNESSES
+                              and not (model or "").startswith("claude-")):
         model = None
     sessionio.update_meta(meta["id"], _touch=False, active_model=model)
     return model
@@ -305,9 +315,10 @@ async def _switch_model(sid: str, meta: dict, model, fields: dict) -> dict:
         raise HTTPException(400, f"unknown model for {harness}: {model}")
     if fields:
         meta = sessionio.update_meta(sid, **fields)
-    if wanted == (meta.get("active_model") or meta.get("model")):
-        return meta if meta.get("model") == wanted else sessionio.update_meta(sid, _touch=False, model=wanted)
     live = tmux_runner_alive(f"hx-{sid}")
+    # A live runner may have another switch on the way: only it can tell.
+    if not (live and meta.get("runner") == 2) and wanted == (meta.get("active_model") or meta.get("model")):
+        return meta if meta.get("model") == wanted else sessionio.update_meta(sid, _touch=False, model=wanted)
     if live and meta.get("runner") == 2:
         if not await loop.run_in_executor(
                 None, sessionio.write_inbox, sid, {"op": "set_model", "model": wanted}, 12.0):

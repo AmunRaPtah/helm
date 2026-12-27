@@ -62,7 +62,8 @@ struct ChatView: View {
             }
             .sheet(item: $panel) { p in
                 panelView(p)
-                    .presentationDetents([.medium, .large])
+                    // The commands list is long: open it at full height.
+                    .presentationDetents(p == .commands ? [.large] : [.medium, .large])
                     .presentationDragIndicator(.visible)
                     .presentationBackground { HelmChrome(hairline: false) }
             }

@@ -82,7 +82,8 @@ struct NewSessionSheet: View {
                    let first = store.harnesses.first(where: { $0.available }) {
                     harnessId = first.id
                 }
-                resetModel()
+                // Keep a model picked while the list was still loading.
+                if model.isEmpty || harness?.models.contains(model) != true { resetModel() }
                 fitCwd(switched: initialHarness != nil)
             }
             .onDisappear {

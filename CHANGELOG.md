@@ -10,6 +10,27 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.10.0 (2026-12-27)
+- New: **redesigned app.** Standard tab bar and navigation, a calmer chat thread with one activity card per turn, a rebuilt composer, and new Chats, Mission, Box, Files and Drop pages.
+- New: **the new-chat page starts with your message.** Pick an agent, a model and a folder, then send. Permission and profile settings are gone from the app.
+- New: agents are **Claude Code, Claude Code PC, DS and khermes**. Chats made with older agents still open.
+- New: **pick the model** when you start a chat and change it at any time from the chat's header. The list comes from the server: Opus 5.6, Fable 5.2, Sonnet 5.6 and Haiku 5.5 for Claude, V4 Flash and V4 Pro for DS.
+- New: **every chat shows its model and weekly usage.** Tap for the reset time and what this chat used. DS shows its balance, khermes its GPU hours.
+- New: **commands menu.** Every slash command the agent supports is a tap away, with its description. Typing `/` filters the same list.
+- Fix: **slash commands other than /clear work.** Their output appears in the chat.
+- New: pin, archive, duplicate and permanently delete chats. Messages that were not confirmed survive closing the app and are never sent twice.
+- Fix: the turn timer no longer counts from the previous turn after a reconnect.
+
+## Windows 2.5.0 (2026-12-27)
+- New: the same new-chat page, four agents, model switching, commands menu and usage display as iOS 1.10.0.
+- Change: permission and profile settings are gone. The chat header fits narrow windows.
+
+## Server (helmd) 2026-12-27
+- New: `catalog.py` serves each agent's models, commands and usage. New `GET /usage`, and `PATCH /sessions/{id}` takes `model`.
+- New: Claude chats switch model without a restart, and Stop no longer ends the agent process.
+- Fix: slash command output reaches the apps, and `/clear` updates the saved conversation so a resumed chat starts clean.
+- Fix: a khermes GPU that does not start leaves the chat usable and says why. An idle khermes chat releases its GPU after 12 minutes.
+
 ## Server (helmd) 2026-12-17
 - Mission: **stale items clear themselves.** Open opportunities whose deadline has passed and Needs-you to-dos whose due date has gone are removed from Mission at build time and again at serve time, so they disappear at midnight rather than at the next rebuild. Submitted and closed items stay (they still wait on an outcome). The "N deadlines passed more than two weeks ago" row is gone; data.json records the cleared counts under `cleared`.
 

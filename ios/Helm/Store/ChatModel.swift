@@ -560,8 +560,9 @@ final class ChatModel {
     }
 
     /// Puts a command that needs words in the message field, ready to finish.
+    /// Words already written become the command's text.
     func compose(_ command: SlashCommand) {
-        draft = "/\(command.name) "
+        draft = "/\(command.name) " + (draft.hasPrefix("/") ? "" : draft)
         focusRequests += 1
     }
 
