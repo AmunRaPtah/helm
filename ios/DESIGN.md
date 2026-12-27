@@ -241,3 +241,8 @@ Mission links go through `HelmRouter.machineRequest`, which skips the cards.
   is the way in for VoiceOver. The layout is deterministic, so a node stays where it was.
 - The tab badge counts urgent items only. A row that opens nothing has no chevron.
 - Done and Dismiss can be undone from a bar that sits clear of the tab bar.
+- Notebook: a note opens to read when it has text and to write when it is empty. Checkboxes tick in
+  either. Saving is silent; the note's status line is the only place that reports it, and a note
+  changed elsewhere is never overwritten without asking.
+- An answer from Ask carries numbered links to the passages it used. An answer without any says so,
+  because it is not backed by the notebook.

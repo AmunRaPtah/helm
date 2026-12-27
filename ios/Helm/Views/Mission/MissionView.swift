@@ -42,6 +42,7 @@ struct MissionView: View {
             MissionHeaderSection(mission: mission)
             if let s = mission.summary {
                 MissionTilesSection(summary: s, graph: mission.graph)
+                MissionNotebookSection()
                 attention(s)
                 MissionOffTrackSection(tracks: mission.data?.tracks ?? [])
                 MissionMoreSection(held: s.heldCount, papers: mission.data?.papers.count,
@@ -143,6 +144,11 @@ private struct MissionDestination: View {
         case .research: MissionResearchView()
         case .held: MissionHeldView()
         case .folder(let path): FileBrowserView(path: path)
+        case .notebook: NotebookHomeView()
+        case .book(let id): NotebookView(bookId: id)
+        case .note(let target): NoteView(target: target)
+        case .source(let id, let seq): NotebookSourceView(sourceId: id, seq: seq)
+        case .notebookTrash: NotebookTrashView()
         }
     }
 }

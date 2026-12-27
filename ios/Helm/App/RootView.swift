@@ -49,6 +49,14 @@ struct RootView: View {
                 guard scenePhase == .active else { return }
                 await mission.run(api: store.api)
             }
+            // Notes written without a connection go out as soon as there is one.
+            .task(id: "notes\(scenePhase == .active)\(store.config.normalizedURLString)") {
+                NotebookStore.shared.flush(store.api, typing: scenePhase != .active)
+                while scenePhase == .active, !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(20))
+                    if !Task.isCancelled { NotebookStore.shared.flush(store.api) }
+                }
+            }
             // The chat list polls faster, but only on its own tab. This one notices
             // agents that finish while another tab is open.
             .task(id: "chats\(scenePhase == .active)\(store.config.normalizedURLString)") {

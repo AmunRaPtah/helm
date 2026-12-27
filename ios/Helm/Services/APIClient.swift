@@ -166,7 +166,7 @@ struct APIClient {
         return path
     }
 
-    private func multipart(_ path: String, fields: [String: String], data: Data,
+    func multipart(_ path: String, fields: [String: String], data: Data,
                            filename: String, mimeType: String) async throws -> JSONValue {
         let boundary = "helm-\(UUID().uuidString)"
         var body = Data()

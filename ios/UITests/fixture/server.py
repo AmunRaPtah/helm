@@ -4,7 +4,7 @@
 Run:  pip install -r requirements.txt && python server.py --port 3340
 
 Binds 127.0.0.1 only and accepts any bearer token. Every value here is
-invented. State lives in memory; POST /__reset restores it and
+invented. State lives in memory (Notebook: in a temporary folder); POST /__reset restores it and
 POST /__drop {"seconds": 6} simulates an outage.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 
+import notebook_seed
 from mission import Mission
 
 HOME = "/home/demo"
@@ -301,6 +302,7 @@ class State:
         self.tasks = {}
         self.outage_until = 0.0
         self.generation += 1
+        notebook_seed.seed()
         now = self.started = time.time()
         self.sessions, self.events, self.queues = {}, {}, {}
         for sid, title, harness, model, proj, cat, state, age, build in SESSIONS:
@@ -1114,6 +1116,9 @@ async def mission_action(item_id: str, action: str):
     if not S.mission.act(item_id, action):
         raise HTTPException(404, "unknown item or action")
     return {"ok": True}
+
+
+app.include_router(notebook_seed.router)
 
 
 # ---------------------------------------------------------------- box

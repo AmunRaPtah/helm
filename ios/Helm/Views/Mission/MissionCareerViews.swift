@@ -52,7 +52,7 @@ struct MissionOppsBoardView: View {
 
     private func detail(_ g: OppsBoard.Group) -> String {
         var parts = ["\(g.submitted) sent"]
-        if g.waiting > 0 { parts.append("\(g.waiting) need you") }
+        if g.waiting > 0 { parts.append(MissionStyle.needYou(g.waiting)) }
         if g.won > 0 { parts.append("\(g.won) won") }
         return parts.joined(separator: ", ")
     }
@@ -284,7 +284,7 @@ private struct PlatformRow: View {
     private var facts: [String] {
         var out: [String] = []
         if platform.submitted > 0 { out.append("\(platform.submitted) sent") }
-        if platform.waiting > 0 { out.append("\(platform.waiting) need you") }
+        if platform.waiting > 0 { out.append(MissionStyle.needYou(platform.waiting)) }
         if !platform.pay.isEmpty { out.append(platform.pay) }
         return out
     }

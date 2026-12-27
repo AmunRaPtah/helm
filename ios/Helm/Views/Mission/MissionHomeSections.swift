@@ -41,7 +41,7 @@ struct MissionTilesSection: View {
 
     private var opps: some View {
         tile("Opportunities", value: "\(summary.opps.campaignSubmitted)", unit: goal(summary.opps),
-             detail: "\(summary.opps.waiting) need you", icon: "sparkles",
+             detail: MissionStyle.needYou(summary.opps.waiting), icon: "sparkles",
              id: "mission-browse-opportunities", route: .oppsBoard, progress: share(summary.opps))
     }
 
@@ -49,7 +49,7 @@ struct MissionTilesSection: View {
         let late = summary.jobs.ladderOverdue
         return tile("Jobs", value: "\(summary.jobs.campaignSubmitted)", unit: goal(summary.jobs),
                     detail: late > 0 ? "\(MissionStyle.plural(late, "ladder step")) overdue"
-                                     : "\(summary.jobs.waiting) need you",
+                                     : MissionStyle.needYou(summary.jobs.waiting),
                     icon: "briefcase", id: "mission-browse-jobs", route: .jobsBoard, progress: share(summary.jobs))
     }
 

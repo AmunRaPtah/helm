@@ -411,6 +411,70 @@ final class ScreenTour: XCTestCase {
         shoot("9c-mission-end", after: 1)
     }
 
+    /// Notebook: ask a question, follow its citation, tick and write in a note, make a new one.
+    func testNotebook() {
+        let app = launch(tab: .mission)
+        XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 10))
+        open("mission-browse-notebook", in: app, shot: "a0-notebooks") {
+            let book = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-' AND label CONTAINS 'Sourdough trials'")).firstMatch
+            XCTAssertTrue(book.waitForExistence(timeout: 5), "the notebook is not listed")
+            book.tap()
+            let note = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Trial 4 plan'")).firstMatch
+            XCTAssertTrue(note.waitForExistence(timeout: 5), "the notebook has no notes")
+            self.shoot("a1-notes", after: 1)
+
+            app.buttons["Sources"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Proofing handbook"].waitForExistence(timeout: 5))
+            self.shoot("a2-sources", after: 1)
+
+            app.buttons["Ask"].firstMatch.tap()
+            let question = app.descendants(matching: .any)["notebook-question"].firstMatch
+            XCTAssertTrue(question.waitForExistence(timeout: 5))
+            question.tap()
+            question.typeText("How long should it proof?")
+            app.buttons["notebook-ask"].tap()
+            let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'four hours'")).firstMatch
+            XCTAssertTrue(answer.waitForExistence(timeout: 10), "no answer")
+            self.shoot("a3-answer", after: 2)
+            let cite = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Proofing handbook'")).firstMatch
+            XCTAssertTrue(cite.waitForExistence(timeout: 5), "the answer cites nothing")
+            for _ in 0..<3 where !cite.isHittable { app.swipeUp() }
+            cite.tap()
+            self.shoot("a4-citation", after: 2)
+            self.back(app)
+
+            app.buttons["Notes"].firstMatch.tap()
+            note.tap()
+            let box = app.buttons["note-check-3"]
+            XCTAssertTrue(box.waitForExistence(timeout: 5), "no checklist in the note")
+            box.tap()
+            self.shoot("a5-note", after: 2)
+            app.buttons["note-mode"].tap()
+            let text = app.textViews["note-body"]
+            XCTAssertTrue(text.waitForExistence(timeout: 5))
+            XCTAssertTrue((text.value as? String ?? "").contains("- [x] Log the water temperature"), "the tick was not written")
+            text.tap()
+            self.shoot("a6-editing", after: 2)
+            app.buttons["note-mode"].tap()
+            self.back(app)
+            self.back(app)
+            XCTAssertTrue(app.buttons["notebook-add"].waitForExistence(timeout: 5))
+        }
+
+        let quick = app.buttons["mission-quick-note"]
+        for _ in 0..<6 where !(quick.exists && quick.isHittable) { app.swipeUp() }
+        quick.tap()
+        let text = app.textViews["note-body"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "a new note doesn't open ready to write")
+        text.tap()
+        text.typeText("Buy rye flour")
+        shoot("a7-quick-note", after: 3)
+        back(app)
+        let made = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Buy rye flour'")).firstMatch
+        XCTAssertTrue(made.waitForExistence(timeout: 10), "the new note is not on the Mission screen")
+        shoot("a8-mission-notebook", after: 1)
+    }
+
     /// Opens a Mission page from the home screen, checks the tab bar gives way, and comes back.
     private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
         let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
