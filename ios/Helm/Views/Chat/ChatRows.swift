@@ -189,7 +189,7 @@ private struct RowBuilder {
             turn?.closed = true
             turn?.closedAt = item.ts
             touch(item.ts)
-        } else if s.text.lowercased().hasPrefix("interrupted") {
+        } else if s.saysStopped {
             turn?.interrupted = true
             touch(item.ts)
         }

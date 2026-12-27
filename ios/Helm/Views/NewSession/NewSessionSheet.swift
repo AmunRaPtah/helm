@@ -13,12 +13,12 @@ struct NewSessionSheet: View {
     @AppStorage("helm.lastHarness") private var harnessId = "claude"
     @State private var restoreHarness: String?
     @AppStorage("helm.lastProfile") private var profile = ""
-    @AppStorage("helm.lastPermission") private var permission = PermissionMode.bypass.rawValue
     @AppStorage("helm.lastCwd") private var cwd = "/root/projects"
     @State private var model = ""
     @State private var text = ""
     @State private var creating = false
     @State private var error: String?
+    @State private var pickingModel = false
     @FocusState private var messageFocused: Bool
 
     private var harness: Harness? { store.harnesses.first { $0.id == harnessId } }
@@ -30,93 +30,26 @@ struct NewSessionSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: HelmSpace.section) {
+                    Text("What should we work on?")
+                        .font(HelmFont.title)
+                        .foregroundStyle(HelmColor.textPrimary)
+                        .padding(.top, HelmSpace.sm)
                     HarnessGrid(harnesses: store.harnesses, selection: $harnessId)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
-                    if let h = harness, h.supportsProfiles {
-                        Picker("Profile", selection: $profile) {
-                            Text("Default").tag("")
-                            ForEach(h.profiles, id: \.self) { Text($0).tag($0) }
-                        }
-                        .foregroundStyle(HelmColor.textPrimary)
-                    }
-                } header: {
-                    HelmSectionHeader(title: "Agent")
-                } footer: {
-                    if let h = harness, !h.available {
-                        Label(h.note ?? "\(h.name) is unavailable right now.", systemImage: "exclamationmark.circle")
-                            .font(.footnote)
-                            .foregroundStyle(HelmColor.warning)
+                    options
+                    if let note = harness?.note {
+                        Text(note)
+                            .font(HelmFont.caption)
+                            .foregroundStyle(harness?.available == false ? HelmColor.warning : HelmColor.textSecondary)
                     }
                 }
-                .helmRow()
-
-                Section {
-                    NavigationLink {
-                        DirectoryPicker(selection: $cwd, startPath: pickerStart, pc: harness?.isPC ?? false, remembers: true)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(cwdName)
-                                    .font(HelmFont.headline)
-                                    .foregroundStyle(HelmColor.textPrimary)
-                                Text(cwd)
-                                    .font(HelmFont.mono(.caption))
-                                    .foregroundStyle(HelmColor.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            }
-                        } icon: {
-                            Image(systemName: "folder.fill")
-                                .foregroundStyle(HelmColor.textSecondary)
-                        }
-                    }
-                } header: {
-                    HelmSectionHeader(title: "Working directory", trailing: harness?.isPC == true ? "on the PC" : nil)
-                }
-                .helmRow()
-
-                Section {
-                    Picker("Permissions", selection: $permission) {
-                        ForEach(PermissionMode.allCases) { m in
-                            Label(m.label, systemImage: m.symbol).tag(m.rawValue)
-                        }
-                    }
-                    .foregroundStyle(HelmColor.textPrimary)
-                    modelField
-                } header: {
-                    HelmSectionHeader(title: "Options")
-                } footer: {
-                    Text("Bypass runs every tool without asking, like your terminal sessions on the box.")
-                        .foregroundStyle(HelmColor.muted)
-                }
-                .helmRow()
-
-                Section {
-                    TextField("What should we work on?", text: $text, axis: .vertical)
-                        .lineLimit(3...10)
-                        .focused($messageFocused)
-                        .foregroundStyle(HelmColor.textPrimary)
-                } header: {
-                    HelmSectionHeader(title: "First message")
-                }
-                .helmRow()
-
-                if let error {
-                    Section {
-                        Label {
-                            Text(error).font(HelmFont.mono(.caption))
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                        }
-                        .foregroundStyle(HelmColor.danger)
-                        .font(.footnote)
-                    }
-                    .listRowBackground(HelmColor.danger.opacity(0.08))
-                    .transition(.opacity)
-                }
+                .padding(.horizontal, HelmSpace.lg)
+                .padding(.bottom, HelmSpace.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .helmScreen()
             .tint(HelmColor.lime)
             .helmAnimation(HelmMotion.smooth, value: error)
@@ -127,17 +60,11 @@ struct NewSessionSheet: View {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(HelmColor.textSecondary)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if creating {
-                        ProgressView().tint(HelmColor.lime)
-                    } else {
-                        Button("Start") { Task { await create() } }
-                            .fontWeight(.bold)
-                            .tint(HelmColor.lime)
-                            .disabled(harness?.available == false || store.harnesses.isEmpty && harnessId.isEmpty)
-                    }
-                }
             }
+            .sheet(isPresented: $pickingModel) {
+                ModelSheet(models: harness?.modelInfo ?? [], selected: model) { model = $0.id }
+            }
+            .task { await store.refreshUsage() }
             .task {
                 if let initialHarness {
                     restoreHarness = harnessId
@@ -170,22 +97,91 @@ struct NewSessionSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    @ViewBuilder
-    private var modelField: some View {
-        if let h = harness, !h.models.isEmpty {
-            Picker("Model", selection: $model) {
-                Text(h.defaultModel.map { "Default (\($0))" } ?? "Default").tag("")
-                ForEach(h.models, id: \.self) { Text($0).tag($0) }
+    /// Model, folder and the week's allowance.
+    private var options: some View {
+        VStack(alignment: .leading, spacing: HelmSpace.md) {
+            if let h = harness {
+                HStack(spacing: HelmSpace.sm) {
+                    if h.modelInfo.isEmpty {
+                        ComposerChip(text: h.defaultModelName ?? "Default model", opens: false) {
+                            Image(systemName: "sparkles")
+                        }
+                    } else {
+                        Button { Haptics.tap(); pickingModel = true } label: {
+                            ComposerChip(text: modelName) { Image(systemName: "sparkles") }
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel("Model, \(modelName)")
+                        .accessibilityIdentifier("new-chat-model")
+                    }
+                    UsageChip(harness: h.id)
+                }
             }
-            .foregroundStyle(HelmColor.textPrimary)
-        } else {
-            TextField("Model (optional)", text: $model)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(HelmFont.mono(.body))
-                .foregroundStyle(HelmColor.textPrimary)
+            NavigationLink {
+                DirectoryPicker(selection: $cwd, startPath: pickerStart, pc: harness?.isPC ?? false, remembers: true)
+            } label: {
+                ComposerChip(text: cwdName) { Image(systemName: "folder.fill") }
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("Folder, \(cwd)")
+            .accessibilityIdentifier("new-chat-folder")
+            if let h = harness, h.supportsProfiles {
+                Picker("Profile", selection: $profile) {
+                    Text("Default").tag("")
+                    ForEach(h.profiles, id: \.self) { Text($0).tag($0) }
+                }
+            }
         }
     }
+
+    private var modelName: String {
+        harness?.modelInfo.first { $0.id == model }?.name ?? harness?.defaultModelName ?? "Default model"
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.danger)
+                    .lineLimit(4)
+                    .transition(.opacity)
+            }
+            HStack(alignment: .bottom, spacing: HelmSpace.sm) {
+                TextField("Message\u{2026}", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($messageFocused)
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .padding(.horizontal, HelmSpace.lg)
+                    .padding(.vertical, HelmSpace.sm)
+                    .frame(minHeight: 44)
+                    .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
+                    .accessibilityIdentifier("new-chat-message")
+                Button { Task { await create() } } label: {
+                    ZStack {
+                        if creating {
+                            ProgressView().tint(HelmColor.onLime)
+                        } else {
+                            Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(canStart ? HelmColor.onLime : HelmColor.muted)
+                    .frame(width: 44, height: 44)
+                    .background(canStart ? HelmColor.lime : HelmColor.raised, in: Circle())
+                }
+                .buttonStyle(.pressable)
+                .disabled(!canStart || creating)
+                .accessibilityLabel("Start chat")
+                .accessibilityIdentifier("new-chat-start")
+            }
+        }
+        .padding(.horizontal, HelmSpace.md)
+        .padding(.vertical, HelmSpace.sm)
+        .background { HelmChrome() }
+    }
+
+    private var canStart: Bool { harness?.available == true }
 
     private var pickerStart: String {
         harness?.isPC == true ? (harness?.defaultCwd ?? PCPath.defaultHome) : "/root/projects"
@@ -226,7 +222,6 @@ struct NewSessionSheet: View {
             profile: (h?.supportsProfiles ?? false) && !profile.isEmpty ? profile : nil,
             model: model.trimmingCharacters(in: .whitespaces),
             cwd: cwd,
-            permission: permission,
             text: text.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         do {

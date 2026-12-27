@@ -10,7 +10,7 @@ struct ChatView: View {
     @State private var renaming = false
     @State private var renameText = ""
     @State private var confirmDelete = false
-    @State private var showInfo = false
+    @State private var panel: ChatPanel?
     /// Tabs keep pushed chats alive off screen; only a visible chat may stream.
     @State private var visible = false
     @AppStorage("helm.chat.showToolDetails") private var showToolDetails = false
@@ -28,7 +28,7 @@ struct ChatView: View {
                 ToolbarItem(placement: .principal) {
                     Button {
                         Haptics.tap()
-                        showInfo = true
+                        panel = .info
                     } label: {
                         ChatTitle(session: model.session, state: model.state, phase: model.stream.phase,
                                   failed: model.endedInError)
@@ -60,9 +60,10 @@ struct ChatView: View {
                 guard visible else { return }
                 if phase == .active { model.start() } else if phase == .background { model.stop() }
             }
-            .sheet(isPresented: $showInfo) {
-                ChatInfoSheet(model: model) { startRename() }
+            .sheet(item: $panel) { p in
+                panelView(p)
                     .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
                     .presentationBackground { HelmChrome(hairline: false) }
             }
             .sheet(item: $model.outputTarget) { target in
@@ -93,6 +94,19 @@ struct ChatView: View {
             }
     }
 
+    @ViewBuilder
+    private func panelView(_ p: ChatPanel) -> some View {
+        switch p {
+        case .info: ChatInfoSheet(model: model) { startRename() }
+        case .commands: CommandsSheet(model: model)
+        case .models:
+            ModelSheet(models: store.harness(model.session.harness)?.modelInfo ?? [],
+                       selected: model.session.modelChoice.id) { m in
+                Task { await model.switchModel(to: m) }
+            }
+        }
+    }
+
     private var bottomBar: some View {
         VStack(spacing: 0) {
             if model.isExited {
@@ -103,7 +117,7 @@ struct ChatView: View {
                 ErrorBanner(text: banner) { model.banner = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            ComposerView(model: model)
+            ComposerView(model: model) { panel = $0 }
         }
         .helmAnimation(HelmMotion.smooth, value: model.isExited)
         .helmAnimation(HelmMotion.smooth, value: model.banner)
@@ -126,7 +140,10 @@ struct ChatView: View {
     private var menu: some View {
         Menu {
             Button { startRename() } label: { Label("Rename", systemImage: "pencil") }
-            Button { showInfo = true } label: { Label("Chat info", systemImage: "info.circle") }
+            if !model.isExited {
+                Button { panel = .commands } label: { Label("Commands", systemImage: "command") }
+            }
+            Button { panel = .info } label: { Label("Chat info", systemImage: "info.circle") }
             Button {
                 UIPasteboard.general.string = model.session.tmuxAttachCommand
                 HelmToast.success("Copied")
@@ -285,13 +302,14 @@ private struct TranscriptStack: View {
 
     static func rows(_ model: ChatModel, showToolDetails: Bool) -> [ChatRow] {
         ChatRow.build(model.transcript.items, groupTools: !showToolDetails,
-                      live: model.isRunning && !model.isReconnecting,
-                      liveSince: model.transcript.stateChangedAt, hasOlder: model.hasOlder)
+                      live: model.isRunning && !model.isReconnecting && model.transcript.progress == nil,
+                      liveSince: model.liveSince, hasOlder: model.hasOlder)
     }
 
     var body: some View {
         let running = model.isRunning
-        let waiting = model.isReconnecting
+        let progress = running ? model.transcript.progress : nil
+        let waiting = model.isReconnecting || progress != nil
         let rows = Self.rows(model, showToolDetails: showToolDetails)
         LazyVStack(alignment: .leading, spacing: HelmSpace.lg) {
             HistoryTop(model: model) { onReachTop(rows.lazy.compactMap(\.anchor).first) }
@@ -302,7 +320,7 @@ private struct TranscriptStack: View {
             }
             PendingList(model: model, accent: accent)
             if waiting {
-                WaitingCard(label: waitingLabel)
+                WaitingCard(label: progress ?? waitingLabel)
                     .id("waiting-card")
                     .transition(HelmMotion.appear)
             }

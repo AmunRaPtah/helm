@@ -1,7 +1,7 @@
 // Session list + harness catalogue, shared by the sidebar, chat and palette.
 import { api, emit, settings } from "./core.js";
 
-export const store = { sessions: [], harnesses: null, connected: null, connErr: "" };
+export const store = { sessions: [], harnesses: null, usage: {}, connected: null, connErr: "" };
 
 let hxP = null;
 // /harnesses probes every CLI (~6s), so fetch it once in the background.
@@ -14,6 +14,26 @@ export function loadHarnesses(force = false) {
   return hxP;
 }
 export const harnessOf = (id) => (store.harnesses || []).find((x) => x.id === id) || null;
+
+/** Models of a harness as [{id, name, note}]. */
+export const modelsOf = (hx) => (hx && (hx.model_info && hx.model_info.length ? hx.model_info : (hx.models || []).map((id) => ({ id, name: id })))) || [];
+/** The model a chat is on, by name. */
+export function modelName(s) {
+  const hx = harnessOf(s.harness);
+  const id = s.active_model || s.model || (hx && hx.default_model);
+  const known = modelsOf(hx).find((m) => m.id === id);
+  return s.model_label || (known && known.name) || (!s.model && hx && hx.default_model_name) || id || "Default model";
+}
+
+let usageAt = 0;
+/** Plan allowance per harness; at most one request every 20 s. */
+export async function refreshUsage() {
+  if (Date.now() - usageAt < 20000) return;
+  usageAt = Date.now();
+  try { store.usage = (await api("GET", "/usage", null, 60)) || {}; emit("usage"); }
+  catch { usageAt = 0; }
+}
+export function noteUsage(harness, usage) { store.usage = { ...store.usage, [harness]: usage }; emit("usage"); }
 
 export function setConn(ok, err) {
   const changed = store.connected !== ok;

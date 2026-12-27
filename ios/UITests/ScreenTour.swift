@@ -223,6 +223,79 @@ final class ScreenTour: XCTestCase {
         again.buttons["new-chat"].tap()
         XCTAssertTrue(again.buttons["harness-claude"].waitForExistence(timeout: 5))
         shoot("66-new-chat", after: 1)
+
+        // Pick a model, then start with a message.
+        again.buttons["new-chat-model"].tap()
+        let sonnet = again.buttons["model-claude-sonnet-5-6"]
+        XCTAssertTrue(sonnet.waitForExistence(timeout: 3))
+        shoot("67-new-chat-model", after: 1)
+        sonnet.tap()
+        let picked = expectation(for: NSPredicate(format: "label == 'Model, Sonnet 5.6'"),
+                                 evaluatedWith: again.buttons["new-chat-model"])
+        wait(for: [picked], timeout: 4)
+        again.descendants(matching: .any)["new-chat-message"].firstMatch.tap()
+        again.typeText("Plan the week")
+        shoot("68-new-chat-typed", after: 1)
+        again.buttons["new-chat-start"].tap()
+        let model = again.buttons["chat-model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 8), "the new chat does not open")
+        XCTAssertEqual(model.label, "Model, Sonnet 5.6", "the chat is not on the model picked for it")
+    }
+
+    /// Model, weekly usage and every command, from inside a chat.
+    func testChatControls() {
+        let app = launch(chat: "demo-live")
+        let model = app.buttons["chat-model"], commands = app.buttons["chat-commands"]
+        XCTAssertTrue(model.waitForExistence(timeout: 10))
+        XCTAssertEqual(model.label, "Model, Opus 5.6")
+        let usage = app.descendants(matching: .any)["chat-usage"].firstMatch
+        XCTAssertTrue(usage.waitForExistence(timeout: 5))
+        let used = expectation(for: NSPredicate(format: "label CONTAINS '51 percent'"), evaluatedWith: usage)
+        wait(for: [used], timeout: 5)
+        shoot("46-chat-strip", after: 1)
+
+        model.tap()
+        let haiku = app.buttons["model-claude-haiku-5-5"]
+        XCTAssertTrue(haiku.waitForExistence(timeout: 3))
+        shoot("47-chat-models", after: 1)
+        haiku.tap()
+        let switched = expectation(for: NSPredicate(format: "label == 'Model, Haiku 5.5'"), evaluatedWith: model)
+        wait(for: [switched], timeout: 5)
+
+        // One tap runs a command.
+        commands.tap()
+        let context = app.buttons["command-context"]
+        XCTAssertTrue(context.waitForExistence(timeout: 5))
+        shoot("48-chat-commands", after: 1)
+        context.tap()
+        XCTAssertTrue(app.staticTexts["Ran /context"].waitForExistence(timeout: 5), "the command was not sent")
+
+        // One that has choices asks for one of them.
+        commands.tap()
+        XCTAssertTrue(app.buttons["command-effort"].waitForExistence(timeout: 5))
+        app.buttons["command-effort"].tap()
+        XCTAssertTrue(app.buttons["choice-low"].waitForExistence(timeout: 3))
+        app.buttons["choice-low"].tap()
+        XCTAssertTrue(app.staticTexts["Ran /effort low"].waitForExistence(timeout: 5), "the choice was not sent")
+
+        // One that needs words waits in the message field.
+        commands.tap()
+        XCTAssertTrue(app.buttons["command-review"].waitForExistence(timeout: 5))
+        app.buttons["command-review"].tap()
+        let field = app.descendants(matching: .any)["composer-field"].firstMatch
+        let filled = expectation(for: NSPredicate(format: "value BEGINSWITH '/review'"), evaluatedWith: field)
+        wait(for: [filled], timeout: 4)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "the field does not take the cursor")
+        shoot("49-chat-command-draft", after: 1)
+
+        // Typing a slash lists them too.
+        let typing = launch(chat: "demo-done")
+        typing.descendants(matching: .any)["composer-field"].firstMatch.tap()
+        typing.typeText("/co")
+        XCTAssertTrue(typing.buttons["hint-compact"].waitForExistence(timeout: 5))
+        shoot("50-chat-command-hints", after: 1)
+        typing.buttons["hint-compact"].tap()
+        XCTAssertTrue(typing.staticTexts["Ran /compact"].waitForExistence(timeout: 5), "the typed command was not sent")
     }
 
     /// Box tab: machine cards, both machine pages, the long-press menu, restart asks first.

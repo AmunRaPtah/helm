@@ -249,7 +249,7 @@ export async function newSession(pre = {}) {
   const st = {
     cwd: pre.cwd || (cur && cur.session.cwd) || recentFolders("box")[0] || "/root/projects",
     harness: pre.harness || settings.get("lastHarness") || "claude",
-    profile: "", model: "", permission: settings.get("lastPermission") || "bypass",
+    model: "",
     host: "box", boxCwd: null, pcCwd: null,
   };
   // Harnesses carry host "box" | "pc"; the folder follows the host.
@@ -261,10 +261,8 @@ export async function newSession(pre = {}) {
   const hxRow = h("div", { class: "ns-harnesses" }, h("span", { class: "muted small" }, h("span", { class: "spinner" }), " Loading harnesses…"));
   const hxNote = h("div", { class: "ns-hxnote small muted hidden" });
   const hostLine = h("span", { class: "small muted ns-host hidden" });
-  const profRow = h("div", { class: "ns-profile hidden" });
   const modelBox = h("div", { class: "ns-model" });
-  const perm = h("select", {}, ["bypass", "acceptEdits", "default", "plan"].map((p) => h("option", { value: p, selected: p === st.permission }, p)));
-  const msg = h("textarea", { class: "ns-msg", rows: 4, placeholder: "What should it do? (optional: leave empty to start idle)" });
+  const msg = h("textarea", { class: "ns-msg", rows: 3, placeholder: "What should we work on?" });
 
   let dirTimer, browseGen = 0;
   const browse = async (path) => {
@@ -293,7 +291,7 @@ export async function newSession(pre = {}) {
   };
   const setFolder = (p) => { folder.value = p; st.cwd = p; browse(p); };
   folder.addEventListener("input", () => { clearTimeout(dirTimer); dirTimer = setTimeout(() => browse(folder.value.trim() || (st.host === "pc" ? "C:/" : "/")), st.host === "pc" ? 600 : 250); });
-  const renderRecents = () => recents.replaceChildren(...recentFolders(st.host).map((p) => h("button", { class: "chip ns-recent", title: p, onclick: () => setFolder(p) }, icon("clock"), tilde(p))));
+  const renderRecents = () => recents.replaceChildren(...recentFolders(st.host).slice(0, 4).map((p) => h("button", { class: "chip ns-recent", title: p, onclick: () => setFolder(p) }, icon("clock"), tilde(p))));
   // Switching between a box and a PC harness swaps the folder; each side
   // remembers where it was so switching back restores it.
   const syncHost = (initial = false) => {
@@ -313,17 +311,9 @@ export async function newSession(pre = {}) {
 
   const renderModel = () => {
     const hx = harnessOf(st.harness);
-    if (!hx || !(hx.models && hx.models.length)) { modelBox.replaceChildren(h("p", { class: "small muted" }, hx ? `${hx.name} picks its own model.` : "")); st.model = ""; return; }
-    if (!hx.models.includes(st.model)) st.model = "";
+    if (!hx || !(hx.models && hx.models.length)) { modelBox.replaceChildren(h("p", { class: "small muted" }, hx ? hx.default_model_name || "Default model" : "")); st.model = ""; return; }
+    if (!hx.models.includes(st.model)) st.model = hx.default_model || hx.models[0];
     modelBox.replaceChildren(modelPicker(hx, st.model, (id) => { st.model = id; }).el);
-  };
-  const renderProfiles = () => {
-    const hx = harnessOf(st.harness);
-    const profs = (hx && hx.supports_profiles && hx.profiles) || [];
-    profRow.classList.toggle("hidden", !profs.length);
-    if (!profs.includes(st.profile)) st.profile = "";
-    profRow.replaceChildren(h("span", { class: "ns-label" }, "Profile"),
-      h("div", { class: "seg" }, ["", ...profs].map((p) => h("button", { class: `seg-b ${p === st.profile ? "on" : ""}`, onclick: () => { st.profile = p; renderProfiles(); } }, p || "default"))));
   };
   const renderHarnesses = () => {
     hxRow.replaceChildren(...(hxs || []).map((x) => {
@@ -331,14 +321,13 @@ export async function newSession(pre = {}) {
       return h("button", {
         class: `hx-card ${x.id === st.harness ? "on" : ""}`, style: { "--hx": color }, disabled: !x.available,
         title: x.available ? x.name : x.note ? `${x.name}: ${x.note}` : `${x.name} is not installed`,
-        onclick: () => { st.harness = x.id; renderHarnesses(); renderProfiles(); renderModel(); syncHost(); },
-      }, h("i", { class: "hx-dot" }), h("span", {}, x.name), x.host === "pc" ? h("small", { class: "pc-badge" }, "PC") : null,
-      U.LONG_LIVED.includes(x.id) || x.host === "pc" ? null : h("small", { class: "muted" }, "per turn"));
+        onclick: () => { st.harness = x.id; renderHarnesses(); renderModel(); syncHost(); },
+      }, h("i", { class: "hx-dot" }), h("span", {}, x.name));
     }));
-    // Unavailable harnesses with a reason (the PC one says why: offline, no claude, ...).
-    const notes = (hxs || []).filter((x) => !x.available && x.note);
+    // The picked harness's own note, and unavailable harnesses with a reason (the PC one says why: offline, no claude, ...).
+    const notes = (hxs || []).filter((x) => x.note && (!x.available || x.id === st.harness));
     hxNote.classList.toggle("hidden", !notes.length);
-    hxNote.replaceChildren(...notes.map((x) => h("div", {}, icon("warn"), ` ${x.name}: ${x.note}`)));
+    hxNote.replaceChildren(...notes.map((x) => x.available ? h("div", {}, x.note) : h("div", {}, icon("warn"), ` ${x.name}: ${x.note}`)));
   };
   hxP.then((r) => {
     hxs = r || [];
@@ -347,7 +336,7 @@ export async function newSession(pre = {}) {
       if (pre.harness && wanted && wanted.note) toast(`${wanted.name}: ${wanted.note}`, "bad");
       st.harness = (hxs.find((x) => x.available) || hxs[0] || {}).id || "claude";
     }
-    renderHarnesses(); renderProfiles(); renderModel(); syncHost(true);
+    renderHarnesses(); renderModel(); syncHost(true);
   });
   renderRecents();
 
@@ -356,27 +345,23 @@ export async function newSession(pre = {}) {
     if (hostOf(st.harness) === "pc") {
       if (!isWinPath(cwd)) { toast("PC folder must be a Windows path like C:/Users/…", "bad"); return undefined; }
     } else if (!cwd.startsWith("/")) { toast("Folder must be an absolute path", "bad"); return undefined; }
-    const body = { harness: st.harness, cwd, permission: perm.value };
-    if (st.profile) body.profile = st.profile;
+    const body = { harness: st.harness, cwd };
     if (st.model) body.model = st.model;
     if (msg.value.trim()) body.text = msg.value.trim();
     try {
       const s = await api("POST", "/sessions", body, hostOf(st.harness) === "pc" ? 150 : 90);
       addRecent(cwd);
       settings.set("lastHarness", st.harness);
-      settings.set("lastPermission", perm.value);
       return s;
     } catch (e) { fail(e); return undefined; }
   };
   msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.target.closest(".modal").querySelector(".modal-foot .primary").click(); } });
-  const s = await modal("New session", h("div", { class: "form ns" },
-    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Folder", " ", hostLine), folder, recents, dirs),
-    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Harness"), hxRow, hxNote),
-    profRow,
+  const s = await modal("New chat", h("div", { class: "form ns" },
+    msg,
+    h("div", { class: "field" }, hxRow, hxNote),
     h("div", { class: "field" }, h("span", { class: "ns-label" }, "Model"), modelBox),
-    h("div", { class: "field ns-perm" }, h("span", { class: "ns-label" }, "Permissions"), perm),
-    h("div", { class: "field" }, h("span", { class: "ns-label" }, "First message"), msg, h("span", { class: "small muted" }, "Ctrl+Enter starts the session"))),
-    [{ label: "Cancel", result: null }, { label: "Start session", kind: "primary", value: start }], { wide: true });
+    h("div", { class: "field" }, h("span", { class: "ns-label" }, "Folder", " ", hostLine), folder, recents, dirs)),
+    [{ label: "Cancel", result: null }, { label: "Start chat", kind: "primary", value: start }], { wide: true });
   if (s && s.id) {
     await refreshSessions();
     openChat(store.sessions.find((x) => x.id === s.id) || s);

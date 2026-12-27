@@ -219,26 +219,28 @@ def simple(prompt, reply, tool=None):
 LONG_TITLE = ("Investigate why the nightly recipe catalogue import takes so long and propose a faster "
               "batched approach with progress reporting")
 
+FABLE, OPUS, SONNET, HAIKU = "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
+
 # id, title, harness, model, project, category, state, age of last activity, transcript
 SESSIONS = [
-    ("demo-running", LONG_TITLE, "claude", "sonnet", "recipe-box", "Cooking", "running", 20, t_running),
-    ("demo-live", "Plan the herb garden tracker", "claude", "opus", "garden-notes", "General", "idle", 2 * MIN,
+    ("demo-running", LONG_TITLE, "claude", SONNET, "recipe-box", "Cooking", "running", 20, t_running),
+    ("demo-live", "Plan the herb garden tracker", "claude", OPUS, "garden-notes", "General", "idle", 2 * MIN,
      simple("Sketch a data model for tracking herbs.", "A `plants` table and a `waterings` log is enough to start.")),
-    ("demo-done", "Weather client retries", "claude", "sonnet", "weather-demo", "Tooling", "idle", 12 * MIN, t_done),
-    ("demo-many", "Gallery cleanup", "codex", None, "photo-gallery", "Tooling", "idle", 45 * MIN, t_many),
-    ("demo-failed", "Docs build is failing", "ds", None, "garden-notes", "General", "idle", 2 * HOUR, t_failed),
-    ("demo-output", "Full test matrix", "claude", "haiku", "weather-demo", "Tooling", "idle", 3 * HOUR, t_output),
-    ("demo-long", "Manual link audit", "glm", None, "sample-manual", "Writing", "idle", 5 * HOUR, t_long),
-    ("demo-pc", "Sort the scanned receipts folder", "pc", "sonnet", "receipts", "General", "running", 90,
+    ("demo-done", "Weather client retries", "claude", SONNET, "weather-demo", "Tooling", "idle", 12 * MIN, t_done),
+    ("demo-many", "Gallery cleanup", "claude", OPUS, "photo-gallery", "Tooling", "idle", 45 * MIN, t_many),
+    ("demo-failed", "Docs build is failing", "ds", "deepseek-v4-flash", "garden-notes", "General", "idle", 2 * HOUR, t_failed),
+    ("demo-output", "Full test matrix", "claude", HAIKU, "weather-demo", "Tooling", "idle", 3 * HOUR, t_output),
+    ("demo-long", "Manual link audit", "claude", SONNET, "sample-manual", "Writing", "idle", 5 * HOUR, t_long),
+    ("demo-pc", "Sort the scanned receipts folder", "pc", SONNET, "receipts", "General", "running", 90,
      None),
-    ("demo-budget", "Household budget spreadsheet", "agy", None, "budget", "Finance", "exited", 1 * DAY,
+    ("demo-budget", "Household budget spreadsheet", "khermes", "burst-qwen36-35b-kaggle", "budget", "Finance", "exited", 1 * DAY,
      simple("Total the monthly columns.", "Added a totals row to each month.")),
-    ("demo-trip", "Weekend hiking itinerary", "venice", None, "trip-plan", "General", "idle", 2 * DAY,
+    ("demo-trip", "Weekend hiking itinerary", "claude", HAIKU, "trip-plan", "General", "idle", 2 * DAY,
      simple("Draft a two day route.", "Day one is the lake loop, day two the ridge walk.")),
-    ("demo-regex", "Fix the date parsing regex", "cc", None, "recipe-box", "Cooking", "exited", 4 * DAY,
+    ("demo-regex", "Fix the date parsing regex", "claude", SONNET, "recipe-box", "Cooking", "exited", 4 * DAY,
      simple("Dates like 3/4 are rejected.", "The pattern required two digits; it now accepts one.",
             ("pytest -q tests/test_dates.py", "6 passed"))),
-    ("demo-quiz", "Flashcard quiz generator", "api", None, "flashcards", "Writing", "exited", 12 * DAY,
+    ("demo-quiz", "Flashcard quiz generator", "claude", OPUS, "flashcards", "Writing", "exited", 12 * DAY,
      simple("Make ten questions from my notes.", "Ten questions written to quiz.json.")),
 ]
 
@@ -250,21 +252,36 @@ def t_pc(log: Log):
     log.call("Bash", command=f"ls '{PC_HOME}/Documents/receipts'", description="List the scans")
 
 
+CLAUDE = [(OPUS, "Opus 5.6", "Best for hard work"), (FABLE, "Fable 5.2", "Most capable"),
+          (SONNET, "Sonnet 5.6", "Fast and strong"), (HAIKU, "Haiku 5.5", "Quickest")]
+DEEPSEEK = [("deepseek-v4-flash", "DeepSeek V4 Flash", "Quick"), ("deepseek-v4-pro", "DeepSeek V4 Pro", "Stronger")]
+QWEN = ("burst-qwen36-35b-kaggle", "Qwen 3.6 35B")
+LABELS = {i: n for i, n, _ in CLAUDE + DEEPSEEK} | dict([QWEN])
+
 HARNESSES = [
-    {"id": i, "name": n, "command": c, "supports_profiles": p is not None, "profiles": p or [],
-     "available": a, "models": m, "default_model": m[0] if m else None, "note": note,
-     "host": h, "default_cwd": PC_HOME if h == "pc" else None}
-    for i, n, c, p, a, m, note, h in [
-        ("claude", "Claude Code", "claude", None, True, ["sonnet", "opus", "haiku"], None, "box"),
-        ("pc", "Claude Code \u00b7 PC", "claude", None, True, ["sonnet", "opus", "haiku"], "Runs on the desktop", "pc"),
-        ("codex", "Codex", "codex", ["main", "work"], True, [], None, "box"),
-        ("cc", "Compound", "cc", None, True, [], None, "box"),
-        ("ds", "DeepSeek", "ds", None, True, [], None, "box"),
-        ("agy", "Antigravity", "agy", None, True, [], None, "box"),
-        ("glm", "GLM", "glm", None, True, [], None, "box"),
-        ("venice", "Venice", "venice", None, True, [], None, "box"),
-        ("api", "API", "api", None, True, [], None, "box"),
-        ("dsh", "Offline harness", "dsh", None, False, [], "Not installed", "box"),
+    {"id": i, "name": n, "command": c, "supports_profiles": False, "profiles": [], "available": True,
+     "models": [m[0] for m in ms], "model_info": [dict(zip(("id", "name", "note"), m)) for m in ms],
+     "default_model": d, "default_model_name": LABELS[d], "note": note,
+     "host": "pc" if i == "pc" else "box", "default_cwd": PC_HOME if i == "pc" else None}
+    for i, n, c, ms, d, note in [
+        ("claude", "Claude Code", "claude", CLAUDE, OPUS, None),
+        ("pc", "Claude Code PC", "claude", CLAUDE, OPUS, None),
+        ("ds", "DS", "claude-ds", DEEPSEEK, "deepseek-v4-flash", None),
+        ("khermes", "khermes", "khermes", [], QWEN[0],
+         "Starts a free GPU, so the first reply takes a few minutes"),
+    ]
+]
+
+COMMANDS = [
+    {"name": n, "description": d, "hint": h, "group": g, "run": run, "choices": ch}
+    for n, d, h, g, run, ch in [
+        ("clear", "Start fresh in this chat", "", "Chat", "now", []),
+        ("compact", "Shorten the conversation to free up room", "", "Chat", "now", []),
+        ("model", "Switch model", "", "Chat", "model", []),
+        ("effort", "How hard the model thinks", "", "Chat", "choices", ["low", "medium", "high"]),
+        ("context", "Show what fills the context window", "", "Claude Code", "now", []),
+        ("review", "Review a pull request", "[number]", "Claude Code", "text", []),
+        ("recipes", "Plan a week of meals", "", "Skills", "text", []),
     ]
 ]
 
@@ -294,9 +311,10 @@ class State:
             build(log)
             pc = harness == "pc"
             self.sessions[sid] = {
-                "id": sid, "title": title, "harness": harness, "profile": "main" if harness == "codex" else None,
-                "model": model, "cwd": f"{PC_HOME}/Documents/{proj}" if pc else f"{HOME}/projects/{proj}",
-                "permission": "bypass", "state": state, "created": log.ev[0]["ts"], "updated": log.t,
+                "id": sid, "title": title, "harness": harness, "profile": None,
+                "model": model, "active_model": model, "model_label": LABELS[model],
+                "cwd": f"{PC_HOME}/Documents/{proj}" if pc else f"{HOME}/projects/{proj}",
+                "state": state, "created": log.ev[0]["ts"], "updated": log.t,
                 "last_seq": len(log.ev), "native_session_id": f"native-{sid}", "tmux": f"hx-{sid}",
                 "host": "pc" if pc else "box", "category": cat, "title_source": "auto",
                 "pinned": sid == "demo-done", "archived": sid == "demo-output",
@@ -337,6 +355,9 @@ class State:
     def start(self, sid, msg):
         # The user event lands before the POST returns, as a runner would do it.
         self.emit(sid, "user", **msg)
+        if msg["text"].startswith("/"):
+            self.emit(sid, "system", text=f"Ran {msg['text']}")
+            return
         self.emit(sid, "status", state="running", detail=None)
         self.tasks[sid] = asyncio.create_task(self.turn(sid, msg["text"]))
 
@@ -386,7 +407,7 @@ class State:
         task = self.tasks.pop(sid, None)
         if task:
             task.cancel()
-        self.emit(sid, "system", text="interrupted current turn")
+        self.emit(sid, "system", text="Stopped")
         self.finish(sid)
 
     # -- files: path -> None (directory) or bytes; both hosts share the map
@@ -631,11 +652,14 @@ async def create_session(request: Request):
         raise HTTPException(400, "unknown harness")
     sid, now = uuid.uuid4().hex[:12], time.time()
     text = (b.get("text") or "").strip()
+    model = b.get("model") or h["default_model"]
+    if model not in (h["models"] or [h["default_model"]]):
+        raise HTTPException(400, "unknown model")
     S.sessions[sid] = {
         "id": sid, "title": text[:60], "harness": h["id"], "profile": b.get("profile"),
-        "model": b.get("model") or h["default_model"],
+        "model": model, "active_model": model, "model_label": LABELS[model],
         "cwd": b.get("cwd") or h["default_cwd"] or f"{HOME}/projects",
-        "permission": b.get("permission") or "bypass", "state": "starting", "created": now, "updated": now,
+        "state": "starting", "created": now, "updated": now,
         "last_seq": 0, "native_session_id": None, "tmux": f"hx-{sid}", "host": h["host"],
         "category": "General", "title_source": "fallback", "pinned": False, "archived": False,
     }
@@ -664,7 +688,11 @@ async def patch_session(sid: str, request: Request):
         h = next(h for h in HARNESSES if h["id"] == meta["harness"])
         if not h["models"]:
             raise HTTPException(400, "this harness has no model choice")
-        meta["model"] = b["model"]
+        if b["model"] not in h["models"]:
+            raise HTTPException(400, "unknown model")
+        label = LABELS[b["model"]]
+        meta.update(model=b["model"], active_model=b["model"], model_label=label)
+        S.emit(sid, "model", model=b["model"], label=label)
     for k in ("pinned", "archived"):
         if b.get(k) is not None:
             meta[k] = bool(b[k])
@@ -763,10 +791,22 @@ async def cancel_queued(sid: str, qid: str):
     return {"ok": True}
 
 
+@app.get("/usage")
+async def usage():
+    now = time.time()
+    claude = {"windows": [{"id": "week", "name": "Weekly", "used": 0.51, "resets_at": now + 3 * DAY},
+                          {"id": "session", "name": "5-hour", "used": 0.85, "resets_at": now + 2 * HOUR}],
+              "note": None, "updated": now}
+    return {"claude": claude, "pc": claude,
+            "ds": {"windows": [], "note": "Out of credit", "blocked": True, "updated": now},
+            "khermes": {"windows": [{"id": "week", "name": "Weekly", "used": 0.1, "resets_at": now + 5 * DAY}],
+                        "note": "27 of 30 GPU hours left", "updated": now}}
+
+
 @app.get("/sessions/{sid}/commands")
 async def commands(sid: str):
     session(sid)
-    return {"commands": ["/clear", "/compact", "/model", "/review"], "shell": True}
+    return {"commands": [c["name"] for c in COMMANDS], "details": COMMANDS, "shell": True}
 
 
 @app.post("/sessions/{sid}/interrupt")
