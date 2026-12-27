@@ -172,11 +172,13 @@ private struct MissionHeaderSection: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(HelmColor.warning)
                     }
+                    .labelStyle(TightLabelStyle())
                     .font(HelmFont.caption)
                 }
             }
             .missionPlainRow()
         }
+        .listSectionSpacing(HelmSpace.sm)
     }
 
     private var buildErrors: [String] {

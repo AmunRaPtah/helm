@@ -67,6 +67,7 @@ struct NoteRow: View {
                     Text(details).lineLimit(1)
                     if note.todo + note.done > 0 {
                         Label("\(note.done) of \(note.todo + note.done)", systemImage: "checklist")
+                            .labelStyle(TightLabelStyle())
                             .accessibilityLabel("\(note.done) of \(note.todo + note.done) done")
                     }
                 }
@@ -173,7 +174,7 @@ struct NotebookSummaryCard: View {
                 MarkdownView(text: s.text)
                 Text(note(s)).font(HelmFont.caption).foregroundStyle(HelmColor.muted)
             } else if !working {
-                Button(action: run) { Label("Summarise", systemImage: "text.badge.star") }
+                Button(action: run) { Label("Summarise", systemImage: "text.badge.star").labelStyle(TightLabelStyle()) }
                     .buttonStyle(HelmSecondaryButtonStyle())
             }
             if working { ThinkingIndicator(label: "Reading and summarising") }

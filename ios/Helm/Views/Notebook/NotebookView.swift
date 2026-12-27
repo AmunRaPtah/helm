@@ -310,6 +310,7 @@ private struct SourceRow: View {
                     Text("Reading\u{2026}").foregroundStyle(HelmColor.textSecondary)
                 case .failed:
                     Label(source.error.isEmpty ? "Couldn't read this" : source.error, systemImage: "exclamationmark.triangle")
+                        .labelStyle(TightLabelStyle())
                         .foregroundStyle(HelmColor.warning)
                         .lineLimit(3)
                 case .ready:
@@ -496,6 +497,7 @@ private struct NotebookAnswerCard: View {
             }
             if !answer.grounded {
                 Label("Not found in this notebook", systemImage: "questionmark.circle")
+                    .labelStyle(TightLabelStyle())
                     .font(HelmFont.subhead)
                     .foregroundStyle(HelmColor.warning)
             }
@@ -588,9 +590,9 @@ struct NotebookSourceView: View {
                     if let error { HelmErrorCard(message: error, retry: { await load(proxy) }) }
                     if let s = source {
                         header(s)
-                        ForEach(parts) { p in passage(p).id(p.seq) }
+                        ForEach(parts) { p in passage(p).id(anchor(p.seq)) }
                     } else if error == nil {
-                        ForEach(0..<6, id: \.self) { _ in SkeletonRow() }
+                        VStack { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
                     }
                 }
                 .padding(.horizontal, HelmSpace.lg)
@@ -610,11 +612,15 @@ struct NotebookSourceView: View {
         }
     }
 
+    /// A bare number would clash with the loading rows, whose ids are numbers too.
+    private func anchor(_ seq: Int) -> String { "passage-\(seq)" }
+
     private func header(_ s: NotebookSource) -> some View {
         VStack(alignment: .leading, spacing: HelmSpace.sm) {
             Text(s.title).font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
             HelmTag(text: s.kindLabel, systemImage: s.icon)
-            if s.status == .failed { HelmErrorCard(message: s.error) }
+            // A source that couldn't be read again stays ready with its earlier text, and says so here.
+            if s.status != .reading, !s.error.isEmpty { HelmErrorCard(message: s.error) }
             if s.status == .ready {
                 NotebookSummaryCard(summary: s.summary) { api in
                     try await api.summarise(source: sourceId)
@@ -657,7 +663,7 @@ struct NotebookSourceView: View {
             // Lazy rows are measured as they appear, so aim twice.
             for wait in [80, 250] {
                 try await Task.sleep(for: .milliseconds(wait))
-                proxy.scrollTo(seq, anchor: .center)
+                proxy.scrollTo(anchor(seq), anchor: .center)
             }
         } catch is CancellationError {
         } catch { self.error = APIClient.describe(error) }

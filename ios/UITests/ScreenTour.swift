@@ -440,6 +440,8 @@ final class ScreenTour: XCTestCase {
             XCTAssertTrue(cite.waitForExistence(timeout: 5), "the answer cites nothing")
             for _ in 0..<3 where !cite.isHittable { app.swipeUp() }
             cite.tap()
+            let passage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'takes about four hours'")).firstMatch
+            XCTAssertTrue(passage.waitForExistence(timeout: 5), "the cited passage is not shown")
             self.shoot("a4-citation", after: 2)
             self.back(app)
 
@@ -479,6 +481,8 @@ final class ScreenTour: XCTestCase {
     private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
         let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        // An earlier visit may have left the page scrolled past this row.
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeDown() }
         guard row.exists, row.isHittable else { return XCTFail("\(id) is missing or under the bar") }
         row.tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 3))

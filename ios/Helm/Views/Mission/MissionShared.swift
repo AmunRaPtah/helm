@@ -337,13 +337,23 @@ struct MissionMoreRow: View {
     }
 }
 
+/// An icon beside its words. Lists give a plain Label a wide icon column, which leaves a hole in small rows.
+struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: HelmSpace.xs) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
 /// A track's status: icon and word together, never colour alone.
 struct TrackStatusLabel: View {
     let status: TrackStatus
 
     var body: some View {
         Label(status.title, systemImage: status.icon)
-            .labelStyle(.titleAndIcon)
+            .labelStyle(TightLabelStyle())
             .font(HelmFont.caption)
             .foregroundStyle(MissionStyle.statusTint(status))
             .lineLimit(1)
