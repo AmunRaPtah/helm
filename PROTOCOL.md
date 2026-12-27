@@ -375,7 +375,7 @@ with no book is a quick note. Deleted notes stay in the trash for 30 days.
 | `POST /notebook/books` `{title, color, track}` | A new book. `track` links it to a Mission track id |
 | `GET` / `PATCH` / `DELETE /notebook/books/{id}` | GET: `{book, sections, notes, sources, answers}`. Deleting a book moves its notes to the trash |
 | `POST /notebook/books/{id}/sections` `{title}` | `PATCH` / `DELETE /notebook/sections/{id}`; deleting keeps the notes |
-| `POST /notebook/notes` `{title, body, book, section, pinned}` | A new note |
+| `POST /notebook/notes` `{id, title, body, book, section, pinned}` | A new note. The device may choose `id` (12 hex digits); sending the same id again returns the note already there |
 | `GET` / `PATCH` / `DELETE /notebook/notes/{id}` | PATCH takes any of those fields, plus `rev` and `restore`. `DELETE ?forever=true` works only from the trash |
 | `POST /notebook/books/{id}/sources` `{url}` or `{title, text}` | Reads in the background |
 | `POST /notebook/books/{id}/files` | Multipart `file` |

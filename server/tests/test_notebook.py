@@ -45,6 +45,12 @@ class Notes(Case):
         self.assertEqual((n["name"], n["todo"], n["done"], n["preview"]), ("Shopping", 2, 1, "flour rye soon"))
         self.assertEqual(nb.create_note()["name"], "New note")
 
+    def test_a_create_sent_twice_makes_one_note(self):
+        a = nb.create_note(body="one", note_id="0a1b2c3d4e5f")
+        b = nb.create_note(body="one, then more", note_id="0a1b2c3d4e5f")
+        self.assertEqual((a["id"], b["id"], b["body"], b["rev"]), ("0a1b2c3d4e5f", "0a1b2c3d4e5f", "one", 1))
+        self.fails(400, nb.create_note, note_id="../x")
+
     def test_conflict_keeps_the_newer_text(self):
         n = nb.create_note(body="one")
         nb.update_note(n["id"], {"body": "two", "rev": 1})
