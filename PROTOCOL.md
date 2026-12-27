@@ -348,6 +348,40 @@ Client actions that tie Mission into the rest of Helm:
 - Project, paper or dossier → **Open folder**: the box Files view at `path`.
 - Opp with `folder` → Files at `/root/application-career/<folder>`. Opp with `url` → open in browser.
 
+## Notebook
+
+Notes, sources and cited answers, inside Mission. Stored in `~/.helm/mission/notebook/notebook.db`.
+A **book** has optional **sections**, **notes** (Markdown, checklists
+as `- [ ]` / `- [x]`), **sources** (links, PDF, Word, web pages, pasted text) and saved **answers**. A note
+with no book is a quick note. Deleted notes stay in the trash for 30 days.
+
+| Call | Does |
+|---|---|
+| `GET /notebook` | `{books, pinned, quick, recent, trash, colors}`; `trash` is a count |
+| `GET /notebook/search?q=&book=` | `{q, hits:[{kind: note or source, id, book, name, snippet, page}]}` |
+| `GET /notebook/trash` | `{notes, days}` |
+| `POST /notebook/books` `{title, color, track}` | A new book. `track` links it to a Mission track id |
+| `GET` / `PATCH` / `DELETE /notebook/books/{id}` | GET: `{book, sections, notes, sources, answers}`. Deleting a book moves its notes to the trash |
+| `POST /notebook/books/{id}/sections` `{title}` | `PATCH` / `DELETE /notebook/sections/{id}`; deleting keeps the notes |
+| `POST /notebook/notes` `{title, body, book, section, pinned}` | A new note |
+| `GET` / `PATCH` / `DELETE /notebook/notes/{id}` | PATCH takes any of those fields, plus `rev` and `restore`. `DELETE ?forever=true` works only from the trash |
+| `POST /notebook/books/{id}/sources` `{url}` or `{title, text}` | Reads in the background |
+| `POST /notebook/books/{id}/files` | Multipart `file` |
+| `GET` / `DELETE /notebook/sources/{id}`, `POST .../retry` | GET adds `parts:[{seq, page, text}]` |
+| `POST /notebook/books/{id}/summary`, `POST /notebook/sources/{id}/summary` | `{text, covered, model, created}`; `covered` under 1 means only part of the text was read |
+| `POST /notebook/books/{id}/ask` `{question}` | A saved answer; `DELETE /notebook/answers/{id}` |
+
+- **Book**: `{id, title, color, track, created, updated, summary, notes, sources}` (the last two are counts).
+- **Note**: `{id, name, book, section, pinned, preview, todo, done, created, updated, deleted}`; a single note adds `title, body, rev`.
+- **Source**: `{id, title, kind, url, status, error, chars, created, book, summary}`; `status` is `reading`, `ready` or `failed`.
+- **Answer**: `{id, question, answer, grounded, citations:[{n, kind, id, seq, page, name, quote}], model, created}`. `[n]` in
+  `answer` points at the citation with that `n`. Citations that match no passage are removed on the server, and
+  `grounded` is false when none is left.
+- **Conflicts**: send the `rev` you loaded with a PATCH. If the note changed since, the answer is 409 with the current `note`.
+- **Privacy**: asking or summarising sends the matching passages to the first model service in
+  `notebook_ai.SERVICES` that answers. Nothing is sent otherwise. 503 means no service could answer.
+- **Links** are fetched only from public addresses, 25 MB at most.
+
 ## Chat list and history loading (2026-12-10)
 
 Session object additions:

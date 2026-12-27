@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, catalog, config, control, drop, files, mission, pc, previews, reaper, sessionio, titles
+from . import adapters, box, catalog, config, control, drop, files, mission, notebook, notebook_text, pc, previews, reaper, sessionio, titles
 from .harnesses import HARNESS_IDS, get_harnesses
 from .idgen import new_id
 
@@ -584,6 +584,168 @@ def mission_attention(item_id: str, action: str, days: int = Query(1),
     if not r["ok"]:
         raise HTTPException(400, r["error"])
     return r
+
+
+# ---------- notebook ----------
+
+def _nb(authorization, fn, *args, **kw):
+    check_auth(authorization)
+    try:
+        return fn(*args, **kw)
+    except notebook.Error as e:
+        if e.extra:
+            return JSONResponse({"detail": str(e), **e.extra}, status_code=e.code)
+        raise HTTPException(e.code, str(e))
+
+
+class BookBody(BaseModel):
+    title: Optional[str] = None
+    color: Optional[str] = None
+    track: Optional[str] = None
+
+
+class SectionBody(BaseModel):
+    title: str
+
+
+class NoteBody(BaseModel):
+    title: Optional[str] = None
+    body: Optional[str] = None
+    book: Optional[str] = None
+    section: Optional[str] = None
+    pinned: Optional[bool] = None
+    rev: Optional[int] = None
+    restore: bool = False
+
+
+class SourceBody(BaseModel):
+    url: str = ""
+    title: str = ""
+    text: str = ""
+
+
+class AskBody(BaseModel):
+    question: str
+
+
+@app.get("/notebook")
+def notebook_home(authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.overview)
+
+
+@app.get("/notebook/search")
+def notebook_search(q: str = Query(""), book: str = Query(""), authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.search, q, book)
+
+
+@app.get("/notebook/trash")
+def notebook_trash(authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.trash)
+
+
+@app.post("/notebook/books")
+def notebook_book_new(body: BookBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.save_book, None, body.title, body.color, body.track)
+
+
+@app.get("/notebook/books/{book_id}")
+def notebook_book(book_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.book, book_id)
+
+
+@app.patch("/notebook/books/{book_id}")
+def notebook_book_edit(book_id: str, body: BookBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.save_book, book_id, body.title, body.color, body.track)
+
+
+@app.delete("/notebook/books/{book_id}")
+def notebook_book_delete(book_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.delete_book, book_id)
+
+
+@app.post("/notebook/books/{book_id}/sections")
+def notebook_section_new(book_id: str, body: SectionBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.save_section, book_id=book_id, title=body.title)
+
+
+@app.patch("/notebook/sections/{section_id}")
+def notebook_section_edit(section_id: str, body: SectionBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.save_section, section_id=section_id, title=body.title)
+
+
+@app.delete("/notebook/sections/{section_id}")
+def notebook_section_delete(section_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.delete_section, section_id)
+
+
+@app.post("/notebook/notes")
+def notebook_note_new(body: NoteBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.create_note, body.title or "", body.body or "", body.book, body.section,
+               bool(body.pinned))
+
+
+@app.get("/notebook/notes/{note_id}")
+def notebook_note(note_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.note, note_id)
+
+
+@app.patch("/notebook/notes/{note_id}")
+def notebook_note_edit(note_id: str, body: NoteBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.update_note, note_id, body.model_dump(exclude_unset=True))
+
+
+@app.delete("/notebook/notes/{note_id}")
+def notebook_note_delete(note_id: str, forever: bool = Query(False), authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.delete_note, note_id, forever)
+
+
+@app.post("/notebook/books/{book_id}/sources")
+def notebook_source_new(book_id: str, body: SourceBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.add_source, book_id, url=body.url, title=body.title, text=body.text)
+
+
+@app.post("/notebook/books/{book_id}/files")
+def notebook_source_file(book_id: str, file: UploadFile = File(...), authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    data = file.file.read(notebook_text.MAX_BYTES + 1)
+    if len(data) > notebook_text.MAX_BYTES:
+        raise HTTPException(413, "that file is larger than 25 MB")
+    return _nb(authorization, notebook.add_source, book_id, data=data, filename=Path(file.filename or "").name)
+
+
+@app.get("/notebook/sources/{source_id}")
+def notebook_source(source_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.source, source_id)
+
+
+@app.delete("/notebook/sources/{source_id}")
+def notebook_source_delete(source_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.delete_source, source_id)
+
+
+@app.post("/notebook/sources/{source_id}/retry")
+def notebook_source_retry(source_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.retry_source, source_id)
+
+
+@app.post("/notebook/sources/{source_id}/summary")
+def notebook_source_summary(source_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.summarise, source_id=source_id)
+
+
+@app.post("/notebook/books/{book_id}/summary")
+def notebook_book_summary(book_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.summarise, book_id=book_id)
+
+
+@app.post("/notebook/books/{book_id}/ask")
+def notebook_ask(book_id: str, body: AskBody, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.ask, book_id, body.question)
+
+
+@app.delete("/notebook/answers/{answer_id}")
+def notebook_answer_delete(answer_id: str, authorization: Optional[str] = Header(None)):
+    return _nb(authorization, notebook.delete_answer, answer_id)
 
 
 # ---------- box remote control ----------
