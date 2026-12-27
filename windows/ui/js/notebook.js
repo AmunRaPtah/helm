@@ -468,17 +468,18 @@ function sourcesPart(b, d) {
   const add = h("div", { class: "bx-toolbar" }, btn("Add link", "link", () => run(addText(b, "link"))), btn("Add file", "attach", () => pickFiles(b)), btn("Paste text", "note", () => run(addText(b, "text"))),
     h("span", { class: "small muted" }, "PDF, Word, web page or text, up to 25 MB. You can also drop files here."));
   return [add, card("Sources", "", secHead("Sources", list.length || null), list.length ? h("div", { role: "list" }, list.map((s) => {
-    const failed = s.status === "failed", ready = s.status === "ready";
+    const failed = s.status === "failed", ready = s.status === "ready", stale = ready && str(s.error); // stale: reading it again failed, the earlier text stays
     const menu = () => [ready ? { label: "Read", icon: "eye", run: () => openSource(s) } : null, isWeb(s.url) ? { label: "Open original", icon: "open", run: () => openLink(s.url) } : null,
-      failed && isWeb(s.url) ? { label: "Try again", icon: "refresh", run: () => retrySource(s) } : null, "-", { label: "Delete…", icon: "trash", danger: true, run: () => deleteSource(s) }];
+      (failed || stale) && isWeb(s.url) ? { label: "Try again", icon: "refresh", run: () => retrySource(s) } : null, "-", { label: "Delete…", icon: "trash", danger: true, run: () => deleteSource(s) }];
     return withMenu(h("div", { class: "mn-row", role: "listitem", "data-key": `src:${s.id}` },
       h("button", { class: "mn-row-main", "data-nav": "", onclick: () => (ready ? openSource(s) : failed ? toast(str(s.error) || "This source could not be read") : toast("Still reading this source")) },
         h("span", { class: "mn-kind" }, icon(SRC_IC[s.kind] || "file")),
         h("span", { class: "mn-row-text" }, h("span", { class: "mn-title" }, str(s.title) || hostOf(s.url) || "Untitled source"),
           failed ? h("span", { class: "mn-sub mn-wrap bx-bad" }, `${str(s.error) || "It could not be read."}${isWeb(s.url) ? "" : " Add it again; the original was not kept."}`)
-            : h("span", { class: "mn-sub" }, [SRC_KIND[s.kind] || str(s.kind), isWeb(s.url) ? hostOf(s.url) : "", num(s.chars) ? `${num(s.chars).toLocaleString()} characters` : "", obj(s.summary).text ? "summarised" : ""].filter(Boolean).join(" · "))),
+            : h("span", { class: "mn-sub" }, [SRC_KIND[s.kind] || str(s.kind), isWeb(s.url) ? hostOf(s.url) : "", num(s.chars) ? `${num(s.chars).toLocaleString()} characters` : "", obj(s.summary).text ? "summarised" : ""].filter(Boolean).join(" · ")),
+          stale ? h("span", { class: "mn-sub mn-wrap bx-bad" }, stale) : null),
         srcStatus(s), h("span", { class: "mn-when", title: fullDate(s.created) }, age(s.created))),
-      h("span", { class: "mn-acts" }, failed && isWeb(s.url) ? btn("Try again", "refresh", () => run(retrySource(s))) : null, failed && !isWeb(s.url) ? btn("Add again", "attach", () => (s.kind === "text" ? run(addText(b, "text")) : pickFiles(b))) : null,
+      h("span", { class: "mn-acts" }, (failed || stale) && isWeb(s.url) ? btn("Try again", "refresh", () => run(retrySource(s))) : null, failed && !isWeb(s.url) ? btn("Add again", "attach", () => (s.kind === "text" ? run(addText(b, "text")) : pickFiles(b))) : null,
         iconBtn(`More for ${str(s.title)}`, "more", (e) => contextMenu(e, menu())))), menu);
   })) : emptyState("file", "No sources yet", "Add a paper, a web page or some text, then ask questions about it."))];
 }
@@ -583,6 +584,7 @@ function sourceScreen(view) {
     repaint(top, h("div", { class: "nb-head-row", "data-key": "head" }, crumb(bookName(s.book || view.book)), h("span", { class: "mn-kind" }, icon(SRC_IC[s.kind] || "file")), h("h3", { class: "nb-title" }, str(s.title) || "Untitled source"), srcStatus(s), h("span", { class: "bx-grow" }),
       isWeb(s.url) ? btn("Open original", "open", () => openLink(s.url), "small", { title: str(s.url) }) : null, iconBtn("Delete source", "trash", () => run(deleteSource(s)))),
       s.status === "failed" ? banner(str(s.error) || "This source could not be read.", "bad", isWeb(s.url) ? btn("Try again", "refresh", () => run(retrySource(s).then(load))) : null) : null,
+      s.status === "ready" && str(s.error) ? banner(str(s.error), "warn", isWeb(s.url) ? btn("Try again", "refresh", () => run(retrySource(s).then(load))) : null) : null,
       list.length ? [summaryBox("source", view.id, obj(s.summary), true, load), privacy()] : null);
     const key = `${view.id}:${list.length}:${num(s.chars)}`;
     if (key === seen) return; // keep the reading position and the find box
