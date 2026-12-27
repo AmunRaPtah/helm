@@ -69,6 +69,10 @@ def transcript_print(ev):
     print("", end="", flush=True)
 
 
+def is_shell(text):
+    return text.startswith("!") and len(text.strip()) > 1
+
+
 class Runner:
     def __init__(self, sid):
         self.sid = sid
@@ -98,6 +102,8 @@ class Runner:
         self.restart_child = False # start the harness afresh before the next turn
         self.retiring = set()      # children being stopped on purpose
         self.turn_id = 0           # so a late stop cannot end a newer turn
+        self.sent = False          # this turn's message has reached the harness
+        self.shell = False         # this turn is a `!cmd`
         self.last_activity = time.time()
         self.ready = False         # harness has produced its first record
         self.compacting = False
@@ -136,12 +142,17 @@ class Runner:
                         obj = json.loads(line)
                     except json.JSONDecodeError:
                         continue
+                    if not isinstance(obj, dict):
+                        continue
                     # Everything is handled here, out-of-band: the main
                     # loop may be blocked inside a long-running turn.
                     try:
                         self.handle_op(obj)
                     except Exception as e:  # losing this thread would mute the chat
-                        self.emit({"type": "error", "text": f"{obj.get('op')} failed: {e}"})
+                        try:
+                            self.emit({"type": "error", "text": f"{obj.get('op')} failed: {e}"})
+                        except Exception:   # e.g. the disk is full
+                            pass
 
     def handle_op(self, obj):
         op = obj.get("op")
@@ -201,7 +212,8 @@ class Runner:
             item = self.pending.pop(0)
             self.busy = True
             self.turn_id += 1
-            self.interrupted = False
+            self.interrupted = self.sent = False
+            self.shell = is_shell(item["text"])
             self.save_queue()
             return item
 
@@ -229,30 +241,42 @@ class Runner:
             cmd, env = adapters.claude_cmd(self.meta)
         full_env = dict(os.environ)
         full_env.update(env)
-        self.child = subprocess.Popen(
+        self.ready = False
+        # A Stop can clear self.child at any point after this, so use the local one.
+        child = subprocess.Popen(
             cmd, cwd=self.local_cwd(), env=full_env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, preexec_fn=os.setsid)
-        self.child_pgid = os.getpgid(self.child.pid)
-        self.ready = False
+        self.child, self.child_pgid = child, child.pid   # setsid: its pid is the group
         if self.meta["harness"] == "khermes":
-            self.emit({"type": "status", "state": "running", "detail": "Starting the free GPU"})
-        t = threading.Thread(target=self.reader_long_lived, args=(self.child, self.turn_id), daemon=True)
+            self.launch_status(child, "Starting the free GPU")
+        t = threading.Thread(target=self.reader_long_lived, args=(child, self.turn_id), daemon=True)
         t.start()
         if self.family:
             # Answers with this chat's slash commands and models; costs no turn.
             self.control("init", {"subtype": "initialize"})
+
+    def launch_status(self, child, detail):
+        """Launch progress, unless the turn was stopped: it must not follow "idle"."""
+        with self.cv:
+            if self.busy and not self.interrupted and self.child is child:
+                self.emit({"type": "status", "state": "running", "detail": detail})
 
     def child_alive(self):
         """The harness is up. False while a `!cmd` owns self.child (no stdin)."""
         c = self.child
         return c is not None and c.stdin is not None and c.poll() is None
 
-    def write_child(self, line):
+    def write_child(self, line, message=False):
+        """`message`: the user's turn, which a Stop that came first cancels."""
         with self.stdin_lock:
+            if message and self.interrupted:
+                raise OSError("stopped")
             child = self.child   # another thread may stop it meanwhile
             if child is None or child.stdin is None:   # stopped, or a `!cmd`
                 raise OSError("the agent was stopped")
+            if message:
+                self.sent = True
             child.stdin.write(line)
             child.stdin.flush()
 
@@ -353,8 +377,7 @@ class Runner:
                     launch_log = (launch_log + [line])[-3:]
                     waited = re.fullmatch(r"\w+, (\d+)s", line)
                     if waited:
-                        self.emit({"type": "status", "state": "running",
-                                   "detail": f"Starting the free GPU, {waited.group(1)}s"})
+                        self.launch_status(child, f"Starting the free GPU, {waited.group(1)}s")
                 else:
                     self.emit({"type": "system", "text": line[:500]})
                 continue
@@ -402,9 +425,12 @@ class Runner:
                    else " ".join(launch_log)[:600].rstrip("."))
             self.emit({"type": "error", "text": f"The free GPU did not start: {why}. "
                        "Send a message to try again."})
-            if self.child is child:
-                self.interrupted = True
-                self.child, self.child_pgid = None, None
+            with self.cv:
+                if self.child is child:
+                    self.child, self.child_pgid = None, None
+                    if not self.shell:   # a later turn may be waiting on this launch
+                        turn = self.turn_id
+                        self.interrupted = True
             self.turn_done(turn)
             return
         if self.child is not child:
@@ -449,18 +475,22 @@ class Runner:
         return t.startswith("_")
 
     def send_long_lived(self, text, attachments):
-        if self.restart_child and self.child_alive():
-            self.stop_child()
-        if not self.child_alive():
-            self.start_long_lived()
+        # Built first: copying and encoding files is slow, and can fail.
         fn = adapters.agy_input_line if self.meta["harness"] == "agy" else adapters.claude_input_line
         if self.on_pc:
             attachments = self.pc_attachments(attachments)
-        if self.interrupted:
-            raise OSError("stopped")
+        line = fn(text, attachments)
+        if self.restart_child and self.child_alive():
+            self.stop_child()
+        if not self.child_alive():
+            if self.interrupted:   # do not spend GPU time on a stopped message
+                raise OSError("stopped")
+            self.start_long_lived()
+            if self.interrupted and self.meta["harness"] == "khermes" and not self.ready:
+                self.stop_child(now=True)
         self.turn_text = self.turn_error = False
         self.turn_n += 1
-        self.write_child(fn(text, attachments))
+        self.write_child(line, message=True)
 
     def pc_attachments(self, attachments):
         """Images go inline (read from the box); other files are copied to
@@ -529,7 +559,9 @@ class Runner:
                 argv, cwd=self.local_cwd(), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 errors="replace", preexec_fn=os.setsid)
-            self.child_pgid = os.getpgid(self.child.pid)
+            self.child_pgid = self.child.pid
+            if self.interrupted:   # Stop came before there was anything to stop
+                self.signal_group(self.child)
             try:
                 out, _ = self.child.communicate(timeout=SHELL_TIMEOUT)
                 rc = self.child.returncode
@@ -547,41 +579,58 @@ class Runner:
 
     # ---------------- interrupt ----------------
 
+    @staticmethod
+    def signal_group(child):
+        try:
+            os.killpg(child.pid, signal.SIGINT)   # setsid: its pid is the group
+        except ProcessLookupError:
+            return False
+        return True
+
     def interrupt(self):
+        # The flag goes up before self.child is read, and the turn does the
+        # opposite, so one of the two always sees the other.
+        turn = self.turn_id
+        if self.shell and self.busy:
+            self.interrupted = True
+            child = self.child
+            self.emit({"type": "system", "text": "Stopped"})
+            if child is not None and child.stdin is None:   # else the parked harness
+                self.signal_group(child)
+            return
+        child = self.child   # act on this one even if it is swapped meanwhile
         # Claude Code is interrupted in-band, like its SDK does it: the turn
         # stops but the process, and on the PC the ssh link, stay up.
-        # (A `!cmd` has stdin=DEVNULL and falls through to SIGINT.)
-        child = self.child   # act on this one even if it is swapped meanwhile
-        if self.family and child is None:
-            if self.busy:    # between two agents: the turn checks this flag
-                self.interrupted = True
-                self.emit({"type": "system", "text": "Stopped"})
-            return
-        if self.family and child.stdin is not None and child.poll() is None:
+        if self.family:
             if not self.busy:
                 return
-            if self.meta["harness"] == "khermes" and not self.ready:
+            if (self.meta["harness"] == "khermes" and not self.ready
+                    and child is not None and child.poll() is None):
                 # Nothing is listening until the GPU is up: drop the launch.
                 # The GPU kernel stops by itself when nobody uses it.
-                turn = self.turn_id
                 self.interrupted = True
                 self.emit({"type": "system", "text": "Stopped"})
                 self.stop_child(now=True)
                 self.turn_done(turn)
                 return
-            try:
+            with self.stdin_lock:
                 self.interrupted = True
+                sent = self.sent
+            if not sent:   # the turn checks the flag before it sends
+                self.emit({"type": "system", "text": "Stopped"})
+                return
+            if child is None:
+                self.emit({"type": "system", "text": "Stopped"})
+                self.turn_done(turn)
+                return
+            try:
                 self.control(new_id(), {"subtype": "interrupt"})
                 self.emit({"type": "system", "text": "Stopped"})
                 return
             except (OSError, ValueError):
                 pass
-        if child is not None:
-            try:
-                os.killpg(child.pid, signal.SIGINT)   # setsid: its pid is the group
-                self.emit({"type": "system", "text": "Stopped"})
-            except ProcessLookupError:
-                pass
+        if child is not None and self.signal_group(child):
+            self.emit({"type": "system", "text": "Stopped"})
 
     # ---------------- main loop ----------------
 
@@ -607,7 +656,7 @@ class Runner:
                     if model_cmd:
                         self.set_model(model_cmd.group(1))
                         self.turn_done()
-                    elif text.startswith("!") and len(text.strip()) > 1:
+                    elif is_shell(text):
                         self.run_shell(text[1:].strip())
                         self.turn_done()
                     elif long_lived:

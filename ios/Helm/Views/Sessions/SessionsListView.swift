@@ -222,10 +222,10 @@ struct SessionsListView: View {
                         .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
                 }
             } else if !isFirstLoad {
-                HelmEmptyState(title: "No sessions yet",
-                               message: "Start one with Claude Code, Codex or any agent on your server or PC.",
+                HelmEmptyState(title: "No chats yet",
+                               message: "Start one and it runs on your server or PC.",
                                systemImage: "bubble.left.and.bubble.right") {
-                    Button("Start a session") { Haptics.tap(); showNew = true }
+                    Button("New chat") { Haptics.tap(); showNew = true }
                         .buttonStyle(HelmPrimaryButtonStyle(fullWidth: false))
                 }
             }

@@ -36,6 +36,9 @@ if sys.argv[1] == "slow":
     signal.signal(signal.SIGTERM, lambda *a: (time.sleep(1), sys.exit(0)))
     print("queued, 5s", flush=True)
     while True: time.sleep(0.1)
+if sys.argv[1] == "fail":
+    print("queued, 1s", flush=True); time.sleep(1)
+    print("not up after 1 min", flush=True); sys.exit(1)
 for line in sys.stdin:
     if json.loads(line).get("type") == "user":
         print(json.dumps({"type": "result", "subtype": "success", "result": "ok",
@@ -120,6 +123,59 @@ class Turns(unittest.TestCase):
         self.assertTrue(self.until(lambda: self.done(r), 5), "command kept running")
         self.assertIs(r.child, agent)
         self.assertIsNone(agent.poll())
+
+    def test_stop_before_launch_starts_nothing(self):
+        r = self.chat("early", "khermes", ["fail", "fast"])
+        r.enqueue({"text": "first"})
+        self.until(lambda: r.busy)
+        r.interrupt()
+        self.assertTrue(self.until(lambda: self.done(r), 5))
+        self.assertFalse(r.child_alive(), "a stopped message still uses the GPU")
+        self.assertNotIn("running", [e.get("state") for e in self.events("early")[-1:]])
+
+    def test_failed_launch_ends_the_turn_waiting_on_it(self):
+        r = self.chat("late", "khermes", ["fail", "fast"])
+        r.enqueue({"text": "first"})
+        self.assertTrue(self.until(lambda: r.sent))
+        r.turn_done()   # the first turn ended, its launch goes on
+        r.enqueue({"text": "second"})
+        self.assertTrue(self.until(lambda: r.turn_id == 2 and self.done(r), 5), "stuck")
+        r.enqueue({"text": "third"})
+        self.assertTrue(self.until(lambda: any(
+            e["type"] == "usage" for e in self.events("late")), 5))
+
+    def test_stop_right_after_sending_a_shell_command(self):
+        for parked in (False, True):
+            sid = f"sh-{parked}"
+            r = self.chat(sid, "claude", ["fast"])
+            if parked:
+                r.enqueue({"text": "hello"})
+                self.assertTrue(self.until(lambda: r.child and self.done(r)))
+            r.enqueue({"text": "!sleep 3; echo RAN"})
+            self.until(lambda: r.busy)
+            r.interrupt()
+            self.assertTrue(self.until(lambda: self.done(r), 2.5), "command kept running")
+            self.assertFalse(any("RAN" in e.get("output", "") for e in self.events(sid)))
+
+    def test_stop_while_attachments_are_read_cancels_the_message(self):
+        r = self.chat("img", "claude", ["fast"])
+        r.enqueue({"text": "hello"})
+        self.assertTrue(self.until(lambda: r.child and self.done(r)))
+        build = adapters.claude_input_line
+        self.addCleanup(setattr, adapters, "claude_input_line", build)
+        adapters.claude_input_line = lambda *a: (self.until(lambda: r.interrupted, 3), build(*a))[1]
+        r.enqueue({"text": "picture"})
+        self.until(lambda: r.busy)
+        r.interrupt()
+        self.assertTrue(self.until(lambda: self.done(r), 5))
+        self.assertEqual(sum(e["type"] == "usage" for e in self.events("img")), 1)
+
+    def test_a_malformed_inbox_line_is_ignored(self):
+        r = self.chat("inbox", "claude", ["fast"])
+        with open(config.inbox_path("inbox"), "w") as f:
+            f.write('["x"]\n' + json.dumps({"op": "message", "text": "hi"}) + "\n")
+        self.assertTrue(self.until(lambda: any(
+            e["type"] == "usage" for e in self.events("inbox")), 5), "inbox died")
 
 
 if __name__ == "__main__":

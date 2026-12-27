@@ -20,6 +20,7 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - Fix: **slash commands other than /clear work.** Their output appears in the chat.
 - New: pin, archive, duplicate and permanently delete chats. Messages that were not confirmed survive closing the app and are never sent twice.
 - Fix: the turn timer no longer counts from the previous turn after a reconnect.
+- Fix: the thread no longer goes blank after sending with the keyboard open, and the Chats title no longer stays on top of the rows.
 
 ## Windows 2.5.0 (2026-12-27)
 - New: the same new-chat page, four agents, model switching, commands menu and usage display as iOS 1.10.0.
@@ -29,6 +30,8 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - New: `catalog.py` serves each agent's models, commands and usage. New `GET /usage`, and `PATCH /sessions/{id}` takes `model`.
 - New: Claude chats switch model without a restart, and Stop no longer ends the agent process.
 - Fix: slash command output reaches the apps, and `/clear` updates the saved conversation so a resumed chat starts clean.
+- Fix: a chat with queued messages no longer shows as idle between them, and stopping a khermes chat while its GPU starts no longer blocks the messages after it.
+- Fix: Stop also works in the moment before a message, a picture or a `!command` has reached the agent.
 - Fix: a khermes GPU that does not start leaves the chat usable and says why. An idle khermes chat releases its GPU after 12 minutes.
 
 ## Server (helmd) 2026-12-17
