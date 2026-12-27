@@ -43,8 +43,10 @@ final class ChatModel {
     private(set) var isResuming = false
     /// Bumped when the turn finishes live, so the view can play a haptic.
     private(set) var turnCompletions = 0
-    /// Slash commands the harness accepts, without the leading `/`.
-    private(set) var commands: [String] = []
+    /// Slash commands the harness accepts.
+    private(set) var commands: [SlashCommand] = []
+    /// Bumped to put the cursor in the message field.
+    private(set) var focusRequests = 0
     /// Fetching the newest page of history with nothing cached to show yet.
     private(set) var isLoadingHistory = false
     /// The server has history older than what is loaded.
@@ -165,18 +167,20 @@ final class ChatModel {
 
     func start() {
         openedAt = Date().timeIntervalSince1970
-        if commands.isEmpty {
-            Task { [weak self] in
-                guard let self else { return }
-                if let c = try? await self.api.commands(self.session.id) { self.commands = c }
-            }
-        }
+        Task { [weak self] in await self?.loadCommands() }
+        Task { [weak self] in await self?.store?.refreshUsage() }
         if session.awaitsAutoTitle, transcript.items.contains(where: \.isUser) { scheduleTitleRefresh() }
         guard !stream.isRunning, openTask == nil else { return }
         if transcript.isEmpty { isLoadingHistory = true }
         openTask = Task { [weak self] in
             await self?.open()
         }
+    }
+
+    /// The list grows once the agent has started, so it is read again each time it is shown.
+    func loadCommands() async {
+        guard let c = try? await api.commands(session.id), !c.isEmpty, c != commands else { return }
+        commands = c
     }
 
     /// Cache (read off-main), then the newest page if the cache is missing or
@@ -378,6 +382,15 @@ final class ChatModel {
                 if session.awaitsAutoTitle { scheduleTitleRefresh() }
             case "queued": markQueued(e)
             case "dequeued": pending.removeAll { $0.queueId == e.queueId || $0.clientId == e.clientId }
+            case "model":
+                // An old switch replayed from history says nothing about now.
+                if (e.ts ?? 0) >= serverUpdated - 1, let id = e.raw["model"]?.string {
+                    store?.noteModel(session.id, .init(id: id, label: e.raw["label"]?.string ?? id))
+                }
+            case "limits":
+                if (e.ts ?? 0) >= openedAt - 2, let u = e.raw["usage"] {
+                    store?.noteUsage(session.harness, HarnessUsage(json: u))
+                }
             default: break
             }
             if e.type == "status" {
@@ -426,6 +439,7 @@ final class ChatModel {
     private func completeTurn() {
         turnCompletions += 1
         turnStartedAt = nil
+        Task { [weak self] in await self?.store?.refreshUsage() }
     }
 
     private func reconcilePending(_ e: HelmEvent) {
@@ -536,6 +550,30 @@ final class ChatModel {
         draft = ""
         attachments = []
         await deliver(PendingMessage(text: text, attachments: paths))
+    }
+
+    /// Sends a command as its own message; whatever is being written stays.
+    func run(_ command: SlashCommand, _ argument: String? = nil) async {
+        guard !isExited else { return }
+        let text = "/" + ([command.name] + [argument].compactMap { $0 }).joined(separator: " ")
+        await deliver(PendingMessage(text: text, attachments: []))
+    }
+
+    /// Puts a command that needs words in the message field, ready to finish.
+    func compose(_ command: SlashCommand) {
+        draft = "/\(command.name) "
+        focusRequests += 1
+    }
+
+    func switchModel(to m: HarnessModel) async {
+        do {
+            try await store?.setModel(session.id, to: m)
+            banner = nil
+            Haptics.success()
+        } catch {
+            banner = "Couldn't switch to \(m.name). \(APIClient.describe(error))"
+            Haptics.warning()
+        }
     }
 
     /// Everything goes through the queue in `sendHeld`, one at a time, so

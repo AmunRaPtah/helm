@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 
 struct ComposerView: View {
     @Bindable var model: ChatModel
+    /// Opens one of the chat's sheets.
+    var open: (ChatPanel) -> Void
+
+    @Environment(AppStore.self) private var store
 
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
@@ -15,6 +19,7 @@ struct ComposerView: View {
     var body: some View {
         VStack(spacing: HelmSpace.sm) {
             commandHints
+            strip
             if !model.attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -40,7 +45,7 @@ struct ComposerView: View {
                     Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                     Button { DocumentPicker.pickFiles(attachFiles) } label: { Label("Files", systemImage: "folder") }
                     Divider()
-                    Button { startDraft("/") } label: { Label("Slash command", systemImage: "command") }
+                    Button { open(.commands) } label: { Label("Commands", systemImage: "command") }
                     Button { startDraft("!") } label: { Label("Shell command", systemImage: "terminal") }
                 } label: {
                     Image(systemName: "plus")
@@ -72,6 +77,13 @@ struct ComposerView: View {
         .padding(.top, HelmSpace.sm)
         .padding(.bottom, HelmSpace.sm)
         .background { HelmChrome() }
+        .onChange(of: model.focusRequests) { _, _ in
+            Task {
+                // The sheet that asked has to be gone before the field can take the cursor.
+                try? await Task.sleep(for: .milliseconds(450))
+                focused = true
+            }
+        }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 4, matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
@@ -103,35 +115,102 @@ struct ComposerView: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, HelmSpace.xs)
-        } else if d.hasPrefix("/"), !d.contains(" "), !matches.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(matches, id: \.self) { c in
-                        Button {
-                            model.draft = "/\(c) "
-                            Haptics.tap()
-                        } label: {
-                            Text("/\(c)")
-                                .font(HelmFont.mono())
-                                .foregroundStyle(HelmColor.textPrimary)
-                                .padding(.horizontal, HelmSpace.md)
-                                .padding(.vertical, HelmSpace.sm)
-                                .background(HelmColor.raised, in: Capsule())
-                                .frame(minHeight: 44)
+        } else if d.hasPrefix("/"), !model.isExited {
+            if let c = choosing {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(c.choices, id: \.self) { choice in
+                            Button { runHint(c, choice) } label: {
+                                ComposerChip(text: choice, opens: false) { EmptyView() }
+                            }
+                            .buttonStyle(.pressable)
                         }
-                        .buttonStyle(.pressable)
                     }
+                    .padding(HelmSpace.xxs)
                 }
-                .padding(.horizontal, 2)
+            } else if !d.contains(" "), !matches.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(matches) { c in
+                            Button { pick(c) } label: {
+                                CommandLabel(command: c).padding(.horizontal, HelmSpace.md)
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityIdentifier("hint-\(c.name)")
+                        }
+                    }
+                    .padding(.vertical, HelmSpace.xs)
+                }
+                .frame(height: min(CGFloat(matches.count) * 52 + 8, 208))
+                .background(HelmColor.surface, in: RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous).strokeBorder(HelmColor.line, lineWidth: 1))
             }
         }
     }
 
-    private var matches: [String] {
-        let q = model.draft.dropFirst().lowercased()
-        let starts = model.commands.filter { $0.lowercased().hasPrefix(q) }
-        let contains = q.isEmpty ? [] : model.commands.filter { !$0.lowercased().hasPrefix(q) && $0.lowercased().contains(q) }
-        return Array((starts + contains).prefix(40))
+    /// Commands, the model answering and the week's allowance, always in view.
+    private var strip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                if !model.isExited {
+                    Button { Haptics.tap(); open(.commands) } label: {
+                        ComposerChip(text: "Commands", opens: false) {
+                            Text("/").font(HelmFont.mono(.caption, weight: .bold)).foregroundStyle(HelmColor.lime)
+                        }
+                    }
+                    .accessibilityIdentifier("chat-commands")
+                }
+                Button { Haptics.tap(); open(canSwitch ? .models : .info) } label: {
+                    ComposerChip(text: modelName, opens: canSwitch) { Image(systemName: "sparkles") }
+                }
+                .accessibilityLabel("Model, \(modelName)")
+                .accessibilityIdentifier("chat-model")
+                Button { Haptics.tap(); open(.info) } label: { UsageChip(harness: model.session.harness) }
+                    .accessibilityIdentifier("chat-usage")
+            }
+            .buttonStyle(.pressable)
+            .padding(.vertical, HelmSpace.xxs)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    private var models: [HarnessModel] { store.harness(model.session.harness)?.modelInfo ?? [] }
+    private var canSwitch: Bool { !models.isEmpty && !model.isExited }
+
+    private var modelName: String {
+        let s = model.session
+        if s.modelLabel == nil, let m = models.first(where: { $0.id == s.modelChoice.id }) { return m.name }
+        return s.modelName ?? store.harness(s.harness)?.defaultModelName ?? "Default model"
+    }
+
+    private var matches: [SlashCommand] {
+        Array(SlashCommand.search(model.commands, String(model.draft.dropFirst())).prefix(40))
+    }
+
+    /// The command whose choices are up: "/effort " typed or picked.
+    private var choosing: SlashCommand? {
+        guard let space = model.draft.firstIndex(of: " ") else { return nil }
+        let name = model.draft[..<space].dropFirst()
+        return model.commands.first { $0.run == .choices && $0.name == name }
+    }
+
+    private func pick(_ c: SlashCommand) {
+        switch c.run {
+        case .now: runHint(c)
+        case .model where !models.isEmpty:
+            model.draft = ""
+            open(.models)
+        default:
+            Haptics.tap()
+            model.draft = "/\(c.name) "
+        }
+    }
+
+    private func runHint(_ c: SlashCommand, _ argument: String? = nil) {
+        Haptics.send()
+        sentAt = Date()
+        model.draft = ""
+        Task { await model.run(c, argument) }
     }
 
     private var mode: ComposerActionButton.Mode {
@@ -145,6 +224,12 @@ struct ComposerView: View {
             guard Date().timeIntervalSince(sentAt) > 0.6 else { return }
             Task { await model.interrupt() }
         case .send:
+            // Bare /model asks which one.
+            if model.draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/model", !models.isEmpty {
+                model.draft = ""
+                open(.models)
+                return
+            }
             sentAt = Date()
             Task { await model.send() }
         case .disabled:

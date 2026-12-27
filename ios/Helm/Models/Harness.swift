@@ -1,5 +1,12 @@
 import Foundation
 
+/// A model the user can pick, with the name people know it by.
+struct HarnessModel: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var note: String?
+}
+
 struct Harness: Codable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -8,7 +15,10 @@ struct Harness: Codable, Identifiable, Hashable {
     var profiles: [String]
     var available: Bool
     var models: [String]
+    /// The same models with names and a word on each. Empty when the agent has one fixed model.
+    var modelInfo: [HarnessModel]
     var defaultModel: String?
+    var defaultModelName: String?
     var note: String?
     /// "box" or "pc" (where the agent runs). Older servers omit it.
     var host: String?
@@ -26,7 +36,13 @@ struct Harness: Codable, Identifiable, Hashable {
         profiles = json["profiles"]?.stringArray ?? []
         available = json["available"]?.bool ?? true
         models = json["models"]?.stringArray ?? []
+        let infos = (json["model_info"]?.array ?? []).compactMap { m -> HarnessModel? in
+            guard let id = m["id"]?.string, !id.isEmpty else { return nil }
+            return HarnessModel(id: id, name: m["name"]?.string ?? id, note: m["note"]?.string.flatMap { $0.isEmpty ? nil : $0 })
+        }
+        modelInfo = infos.isEmpty ? models.map { HarnessModel(id: $0, name: $0, note: nil) } : infos
         defaultModel = json["default_model"]?.string
+        defaultModelName = json["default_model_name"]?.string
         note = json["note"]?.string
         host = json["host"]?.string
         defaultCwd = json["default_cwd"]?.string
@@ -44,7 +60,9 @@ struct Harness: Codable, Identifiable, Hashable {
         case id, name, command, profiles, available, models, note, host
         case defaultCwd = "default_cwd"
         case supportsProfiles = "supports_profiles"
+        case modelInfo = "model_info"
         case defaultModel = "default_model"
+        case defaultModelName = "default_model_name"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -56,7 +74,9 @@ struct Harness: Codable, Identifiable, Hashable {
         try c.encode(profiles, forKey: .profiles)
         try c.encode(available, forKey: .available)
         try c.encode(models, forKey: .models)
+        try c.encode(modelInfo, forKey: .modelInfo)
         try c.encodeIfPresent(defaultModel, forKey: .defaultModel)
+        try c.encodeIfPresent(defaultModelName, forKey: .defaultModelName)
         try c.encodeIfPresent(note, forKey: .note)
         try c.encodeIfPresent(host, forKey: .host)
         try c.encodeIfPresent(defaultCwd, forKey: .defaultCwd)

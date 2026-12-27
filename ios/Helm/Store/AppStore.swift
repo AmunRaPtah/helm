@@ -10,6 +10,9 @@ final class AppStore {
     private(set) var listError: String?
     private(set) var lastSync: Date?
     private(set) var isRefreshing = false
+    /// Allowance used, by harness id. Nil until the server has answered once.
+    private(set) var usage: [String: HarnessUsage]?
+    @ObservationIgnored private var usageAsked = Date.distantPast
 
     /// The chat on screen, which needs no notice when its agent finishes.
     @ObservationIgnored var visibleChat: String?
@@ -49,6 +52,8 @@ final class AppStore {
             sessions = []
             gone = []
             stopped = []
+            usage = nil
+            usageAsked = .distantPast
             // The outbox stays: the new address is often the same server, and a
             // message only goes out if its chat is in that server's list.
             DiskCache.clearAll()
@@ -120,6 +125,25 @@ final class AppStore {
         }
     }
 
+    /// Asks at most every 20 seconds: every opened chat and finished turn calls this.
+    func refreshUsage() async {
+        guard config.isConfigured, Date().timeIntervalSince(usageAsked) > 20 else { return }
+        usageAsked = Date()
+        let url = config.normalizedURLString
+        do {
+            let u = try await api.usage()
+            if url == config.normalizedURLString, u != usage { usage = u }
+        } catch { usageAsked = .distantPast }
+    }
+
+    /// Fresher numbers that arrived with a chat's own events.
+    func noteUsage(_ harness: String, _ u: HarnessUsage) {
+        guard usage?[harness] != u else { return }
+        usage = (usage ?? [:]).merging([harness: u]) { _, new in new }
+    }
+
+    func harness(_ id: String) -> Harness? { harnesses.first { $0.id == id } }
+
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
     func isDeleted(_ id: String) -> Bool { gone.contains(id) }
@@ -171,6 +195,21 @@ final class AppStore {
         try await edit(id, \.title, to: title) { try await self.api.rename(id, title: title) }
     }
 
+    func setModel(_ id: String, to model: HarnessModel) async throws {
+        try await edit(id, \.modelChoice, to: .init(id: model.id, label: model.name)) {
+            try await self.api.setModel(id, model.id)
+        }
+    }
+
+    /// The agent itself reported which model it is on.
+    func noteModel(_ id: String, _ choice: Session.ModelChoice) {
+        guard var s = session(id), s.modelChoice != choice else { return }
+        s.modelChoice = choice
+        edits += 1
+        upsert(s)
+        chats[id]?.mergeSession(s)
+    }
+
     func setPinned(_ id: String, _ on: Bool) async {
         do { try await edit(id, \.pinned, to: on) { try await self.api.setFlag(id, .pinned, on) } }
         catch { actionError = APIClient.describe(error) }
@@ -190,11 +229,12 @@ final class AppStore {
         } catch { actionError = APIClient.describe(error) }
     }
 
-    /// A new, empty chat with the same agent, model, folder and permissions.
+    /// A new, empty chat with the same agent, model and folder.
     func duplicate(_ s: Session) async -> Session? {
         do {
-            return try await create(.init(harness: s.harness, profile: s.profile, model: s.model,
-                                          cwd: s.cwd, permission: s.permission, text: nil))
+            let model = harness(s.harness)?.modelInfo.isEmpty == false ? s.activeModel ?? s.model : nil
+            return try await create(.init(harness: s.harness, profile: s.profile, model: model,
+                                          cwd: s.cwd, text: nil))
         } catch {
             actionError = APIClient.describe(error)
             return nil

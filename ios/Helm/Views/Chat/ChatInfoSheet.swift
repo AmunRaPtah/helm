@@ -16,6 +16,16 @@ struct ChatInfoSheet: View {
                     titleRow(s)
                     categoryRow(s)
                 }
+                if let u = store.usage?[s.harness], !u.windows.isEmpty || u.note != nil {
+                    Section("Usage") {
+                        ForEach(u.windows) { w in usageRow(w) }
+                        if let note = u.note {
+                            Text(note)
+                                .font(.subheadline)
+                                .foregroundStyle(u.blocked ? HelmColor.warning : HelmColor.textSecondary)
+                        }
+                    }
+                }
                 Section("When") {
                     InfoRow(label: "Started", value: HelmDates.full(s.createdDate), symbol: "calendar")
                     InfoRow(label: "Last activity", value: HelmDates.full(lastActivity), symbol: "clock")
@@ -26,8 +36,7 @@ struct ChatInfoSheet: View {
                 }
                 Section("Agent") {
                     InfoRow(label: "Harness", value: harnessText(s), symbol: "cpu")
-                    if let m = s.model, !m.isEmpty { InfoRow(label: "Model", value: m, symbol: "sparkles", mono: true) }
-                    InfoRow(label: "Permissions", value: s.permission, symbol: "lock.open")
+                    if let m = s.modelName { InfoRow(label: "Model", value: m, symbol: "sparkles") }
                     InfoRow(label: "Session", value: s.id, symbol: "number", mono: true, copyable: true)
                     InfoRow(label: "tmux", value: s.tmuxAttachCommand, symbol: "terminal", mono: true, copyable: true)
                 }
@@ -44,6 +53,24 @@ struct ChatInfoSheet: View {
 
     private var lastActivity: Date {
         Date(timeIntervalSince1970: max(model.lastActivity, model.session.updated))
+    }
+
+    private func usageRow(_ w: HarnessUsage.Window) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(w.name).foregroundStyle(HelmColor.textSecondary)
+                Spacer()
+                Text("\(w.percent)% used").foregroundStyle(HelmColor.textPrimary).monospacedDigit()
+            }
+            HelmBar(value: w.used, tint: UsageChip.tint(w.used))
+            if let d = w.resetDate, d > Date() {
+                Text("Resets \(HelmDates.short(d))")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.muted)
+            }
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
     }
 
     private func harnessText(_ s: Session) -> String {
