@@ -201,11 +201,20 @@ class Sources(Case):
             self.assertEqual(sum(len(t) for _, t in nt._pdf(b"x")), 4000)
 
     def test_unclosed_tags_do_not_stall_the_reader(self):
-        t = time.monotonic()
+        t = time.process_time()
         nt._html("<svg>" * 40_000 + "</nav>" * 40_000)
-        self.assertLess(time.monotonic() - t, 5)
+        self.assertLess(time.process_time() - t, 5)
 
     def test_text_inside_a_form_is_kept(self):
+        menu = "<ul>" + "".join('<li><a href="#">Lang %d</a></li>' % i for i in range(12)) + "</ul>"
+        few = '<ul><li><a href="#">One</a></li><li><a href="#">Two</a></li></ul>'
+        flour = "<ul>" + "<li>Flour</li>" * 12 + "</ul>"
+        text = nt.split(nt._html("<p>Start</p>" + menu + "<p>Then</p>" + few + flour + "<p>End</p>")[1])[0][1]
+        self.assertNotIn("Lang", text)
+        self.assertEqual((text.count("One"), text.count("Two"), text.count("Flour")), (1, 1, 12))
+        body = "<p>" + "Real words here. " * 40 + "</p>"
+        self.assertNotIn("Skip", nt._html("<div>Skip</div><main>" + body + "</main><div>Skip</div>")[1][0][1])
+        self.assertIn("Outside", nt._html("<main></main><p>Outside</p>")[1][0][1])
         self.assertEqual(nt.split(nt._html("<form><p>The whole page</p><button>Go</button></form>")[1]), [(None, "The whole page")])
 
     def link(self, first):

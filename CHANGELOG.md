@@ -27,6 +27,7 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - New: Mission data version 3 with tracks, evidence, pipeline, careers and a graph. What counts as a project is set in `~/.helm/mission/tracks.json`.
 - New: `helm-mission-vet.timer` researches to-do candidates every 6 hours. Only a cleaned title, organiser and link leave the box.
 - New: `/notebook` routes, stored in one SQLite file with full-text search. See `PROTOCOL.md`.
+- Change: chat themes and paper titles are read from `~/.helm/mission/tags.json`, no longer from the repo.
 
 ## iOS 1.10.0 (2026-12-27)
 - New: **redesigned app.** Standard tab bar and navigation, a calmer chat thread with one activity card per turn, a rebuilt composer, and new Chats, Mission, Box, Files and Drop pages.
