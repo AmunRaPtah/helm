@@ -82,7 +82,7 @@ private struct PaperRow: View {
                     .lineLimit(2)
                 HStack(spacing: HelmSpace.sm) {
                     if !paper.project.isEmpty { Text(paper.project) }
-                    Text("\(paper.files) files")
+                    Text(MissionStyle.plural(paper.files, "file"))
                     Text(MissionStyle.ago(paper.last))
                 }
                 .font(HelmFont.caption)
@@ -123,7 +123,7 @@ private struct DossierRow: View {
     var body: some View {
         NavigationLink(value: MissionRoute.folder(dossier.path)) {
             HelmNavRow(title: dossier.name,
-                       subtitle: "\(dossier.files) files \u{00B7} \(MissionStyle.ago(dossier.last))",
+                       subtitle: "\(MissionStyle.plural(dossier.files, "file")) \u{00B7} \(MissionStyle.ago(dossier.last))",
                        systemImage: "folder", chevron: false)
         }
         .contextMenu { MissionFolderActions(nav: nav, path: dossier.path) }

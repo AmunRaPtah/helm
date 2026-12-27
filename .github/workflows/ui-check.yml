@@ -8,6 +8,7 @@ on:
     branches: [ui-redesign, ios-test-ipa]
     paths:
       - 'ios/**'
+      - 'server/helmd/notebook*.py'
       - '.github/workflows/ui-check.yml'
       - '!ios/**/*.md'
 

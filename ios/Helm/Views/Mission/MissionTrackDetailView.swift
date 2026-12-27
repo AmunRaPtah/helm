@@ -21,6 +21,7 @@ struct MissionTrackDetailView: View {
                     if !t.needs.isEmpty { TrackNeedsCard(needs: t.needs) }
                     TrackActivityCard(track: t)
                     TrackConnectionsCard(nodeId: "p:" + t.id, graph: mission.graph)
+                    TrackNotebooksCard(track: t)
                     let papers = mission.data?.papers.filter { $0.track == t.id } ?? []
                     if !papers.isEmpty { TrackPapersCard(papers: papers) }
                     if !t.live.isEmpty {

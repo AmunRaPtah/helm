@@ -54,6 +54,14 @@ enum DiskCache {
         }
     }
 
+    static func loadNotebook() -> JSONValue? { load(JSONValue.self, from: url("notebook.json")) }
+    static func saveNotebook(_ v: JSONValue) { save(v, to: url("notebook.json")) }
+    static func loadNotes() -> [NoteFull] { load([NoteFull].self, from: url("notes.json")) ?? [] }
+    static func saveNotes(_ n: [NoteFull]) { save(n, to: url("notes.json")) }
+    /// Notes written here that the box does not have yet.
+    static func loadNoteDrafts() -> [String: NoteDraft] { load([String: NoteDraft].self, from: url("note-drafts.json")) ?? [:] }
+    static func saveNoteDrafts(_ d: [String: NoteDraft]) { save(d, to: url("note-drafts.json"), on: outboxQueue) }
+
     static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
     static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
 

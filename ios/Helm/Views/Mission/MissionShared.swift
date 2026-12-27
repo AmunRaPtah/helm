@@ -14,6 +14,11 @@ enum MissionRoute: Hashable {
     case research
     case held
     case folder(String)             // box path, opened in the Files browser
+    case notebook
+    case book(String)               // NotebookBook.id
+    case note(NoteTarget)
+    case source(String, Int?)       // NotebookSource.id, passage to show
+    case notebookTrash
 }
 
 struct OppFilter: Hashable {
@@ -106,6 +111,8 @@ enum MissionStyle {
         default: return HelmColor.textSecondary
         }
     }
+
+    static func needYou(_ n: Int) -> String { n == 1 ? "1 needs you" : "\(n) need you" }
 
     static func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
         "\(n) \(n == 1 ? one : many ?? one + "s")"

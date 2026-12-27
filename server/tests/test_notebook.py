@@ -184,8 +184,9 @@ class Routes(Case):
     def test_http(self):
         from fastapi.testclient import TestClient
         from helmd import main
-        with mock.patch.object(main, "check_auth", lambda a: None):
-            c = TestClient(main.app)
+        with mock.patch.object(main.config, "load_token", lambda: "t"):
+            self.assertEqual(TestClient(main.app).get("/notebook").status_code, 401)
+            c = TestClient(main.app, headers={"Authorization": "Bearer t"})
             b = c.post("/notebook/books", json={"title": "A"}).json()["id"]
             n = c.post("/notebook/notes", json={"body": "hi", "book": b}).json()
             self.assertEqual(c.patch("/notebook/notes/" + n["id"], json={"body": "yo", "rev": 1}).status_code, 200)
