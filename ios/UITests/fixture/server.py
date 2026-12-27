@@ -22,6 +22,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 
+from mission import Mission
+
 HOME = "/home/demo"
 PC_HOME = "C:/Users/demo"
 MIN, HOUR, DAY = 60, 3600, 86400
@@ -303,7 +305,7 @@ class State:
             self.queues[sid] = []
         self.seed_files(now)
         self.seed_drop(now)
-        self.seed_mission(now)
+        self.mission = Mission(now, HOME)
         self.seed_box(now)
 
     # -- events and turns
@@ -460,89 +462,6 @@ class State:
         self.drop_next += 1
         self.drop.append(item)
         return item
-
-    # -- mission
-    def seed_mission(self, now):
-        day = lambda n: time.strftime("%Y-%m-%d", time.localtime(now + n * DAY))
-        self.hidden: dict[str, dict] = {}
-        self.attention = [
-            {"id": f"att-{i}", "kind": k, "priority": p, "title": t, "org": o, "due": day(d) if d is not None else "",
-             "stage": s, "ref": r, "body": b}
-            for i, (k, p, t, o, d, s, r, b) in enumerate([
-                ("box", "high", "Disk /srv/media is 87% full", "demo-box", None, "", "", "Clear old exports."),
-                ("task", "high", "Renew the library membership", "City Library", 1, "", "", "Card expires soon."),
-                ("grants", "high", "Community garden mini-grant closes", "Example Foundation", 3, "drafted", "",
-                 "Draft needs a budget table."),
-                ("jobs", "medium", "Reply about the volunteer role", "Sample Society", 6, "needs", "", ""),
-                ("checklist", "medium", "Back up the photo gallery", "", 9, "todo", "", ""),
-                ("campaign", "low", "Schedule the newsletter", "Example Club", 14, "todo", "", ""),
-                ("grants", "low", "3 more grant drafts waiting", "", None, "", "src:grants", ""),
-            ], 1)
-        ]
-        self.tasks_list = [
-            {"id": f"task-{i}", "title": t, "body": b, "priority": p, "due": day(d) if d is not None else "",
-             "source": "notes"}
-            for i, (t, b, p, d) in enumerate([
-                ("Renew the library membership", "Bring the old card.", "high", 1),
-                ("Write the budget table", "For the garden grant.", "high", 3),
-                ("Back up the photo gallery", "", "medium", 9),
-                ("Refresh the manual index", "", "medium", None),
-                ("Try a new bread recipe", "Low stakes.", "low", None),
-            ], 1)
-        ]
-        self.projects = [
-            {"name": n, "path": f"{HOME}/projects/{n}", "theme": th, "desc": d, "last": now - age, "commits": c,
-             "commits30": c // 3, "git": True, "live": live}
-            for n, th, d, age, c, live in [
-                ("recipe-box", "Cooking", "Recipe catalogue and importer", 60, 84, ["demo-running"]),
-                ("weather-demo", "Tooling", "Tiny weather client", 12 * MIN, 31, []),
-                ("photo-gallery", "Tooling", "Static photo gallery", 45 * MIN, 120, []),
-                ("garden-notes", "General", "Herb tracking notes", 2 * HOUR, 17, []),
-                ("sample-manual", "Writing", "A practice manual", 3 * DAY, 56, []),
-            ]
-        ]
-        self.opps = [
-            {"src": src, "stage": st, "id": f"opp-{i}", "title": t, "org": o, "kind": src, "amount": amt,
-             "deadline": day(d), "deadline_note": "", "url": "https://example.org/opportunity", "fit": "good",
-             "score": sc, "when": day(-2), "note": "Sample entry.", "flags": [], "folder": "",
-             "subs": [{"text": "Outline", "done": True}, {"text": "Budget", "done": False}], "dropped": False}
-            for i, (src, st, t, o, amt, d, sc) in enumerate([
-                ("grants", "todo", "Neighbourhood green spaces fund", "Example Foundation", "$2,000", 20, 7),
-                ("grants", "drafted", "Community garden mini-grant", "Example Foundation", "$500", 3, 9),
-                ("grants", "needs", "Small libraries award", "Sample Trust", "$1,000", 10, 6),
-                ("jobs", "submitted", "Volunteer coordinator", "Sample Society", "", 6, 8),
-                ("jobs", "overdue", "Weekend workshop host", "Example Club", "", -2, 5),
-                ("campaign", "closed", "Spring newsletter", "Example Club", "", -10, 4),
-            ], 1)
-        ]
-
-    def mission(self, full=False):
-        stages = ["todo", "drafted", "needs", "overdue", "submitted", "closed"]
-        funnels = {src: [[s, sum(1 for o in self.opps if o["src"] == src and o["stage"] == s)] for s in stages]
-                   for src in ("grants", "jobs", "campaign")}
-        out = {
-            "generated": time.time() - 90, "age": 90, "stale": False, "building": False, "build_seconds": 1.4,
-            "errors": {}, "attention": self.attention, "attention_hidden": len(self.hidden),
-            "urgent": sum(1 for a in self.attention if a["priority"] == "high"), "funnels": funnels,
-            "goals": {"grants": 10, "jobs": 5},
-            "health": {"disk_used_pct": 61, "disk_free_gb": 78, "mem_avail_gb": 9.4, "mem_total_gb": 16,
-                       "swap_used_gb": 0.3, "load": 0.82, "cores": 8, "containers": 3, "services": 5,
-                       "tmux": len(self.tmux), "failed": ["demo-sync.service"]},
-            "counts": {"projects": len(self.projects), "active_week": 4, "live": 2, "opps_open": 4,
-                       "submitted": 1, "papers": 2},
-        }
-        if full:
-            out.update(
-                projects=self.projects, opps=self.opps,
-                papers=[{"title": t, "path": f"{HOME}/projects/sample-manual/{f}", "project": "sample-manual",
-                         "stage": s, "inferred": False, "last": time.time() - a, "files": [f]}
-                        for t, f, s, a in [("Notes on sourdough timing", "bread.md", "draft", DAY),
-                                           ("A field guide to balcony herbs", "herbs.md", "review", 5 * DAY)]],
-                dossiers=[{"cat": "Reference", "name": "Garden handbook", "path": f"{HOME}/projects/garden-notes",
-                           "files": ["notes.md"], "last": time.time() - DAY}],
-                tasks=self.tasks_list, stages=stages,
-                theme_order=["Cooking", "Tooling", "Writing", "General", "Finance"])
-        return out
 
     # -- box and PC
     def seed_box(self, now):
@@ -1115,18 +1034,34 @@ async def drop_delete(item_id: int, delete_file: int = 0):
 
 @app.get("/mission/summary")
 async def mission_summary():
-    return S.mission()
+    return S.mission.summary()
 
 
 @app.get("/mission")
-async def mission_full():
-    return S.mission(full=True)
+async def mission_full(graph: int = 0):
+    out = S.mission.summary(full=True)
+    return {**out, "graph": S.mission.graph()} if graph else out
 
 
 @app.get("/mission/graph")
 async def mission_graph():
-    nodes = [{"id": p["name"], "label": p["name"], "kind": "project", "theme": p["theme"]} for p in S.projects]
-    return {"nodes": nodes, "edges": [{"source": "recipe-box", "target": "weather-demo"}]}
+    return S.mission.graph()
+
+
+@app.post("/mission/links")
+async def mission_link(request: Request):
+    d = await body(request)
+    link_id = S.mission.link(d.get("a"), d.get("b"), d.get("note", ""), bool(d.get("reject")))
+    if not link_id:
+        raise HTTPException(400, "cannot link those")
+    return {"ok": True, "id": link_id}
+
+
+@app.delete("/mission/links/{link_id}")
+async def mission_unlink(link_id: str):
+    if not S.mission.unlink(link_id):
+        raise HTTPException(404, "no such link")
+    return {"ok": True}
 
 
 @app.post("/mission/refresh")
@@ -1136,18 +1071,8 @@ async def mission_refresh():
 
 @app.post("/mission/attention/{item_id}/{action}")
 async def mission_action(item_id: str, action: str):
-    if action == "restore-all":
-        S.attention += S.hidden.values()
-        S.hidden.clear()
-    elif action == "restore":
-        if item_id in S.hidden:
-            S.attention.append(S.hidden.pop(item_id))
-    elif action in ("dismiss", "snooze"):
-        item = find(S.attention, "id", item_id)
-        S.attention.remove(item)
-        S.hidden[item_id] = item
-    else:
-        raise HTTPException(404, "unknown action")
+    if not S.mission.act(item_id, action):
+        raise HTTPException(404, "unknown item or action")
     return {"ok": True}
 
 

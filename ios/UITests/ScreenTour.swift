@@ -286,22 +286,66 @@ final class ScreenTour: XCTestCase {
     /// Mission: the groups, the three lists behind it and a detail of each.
     func testMission() {
         let app = launch(tab: .mission)
-        let projects = app.buttons["mission-browse-projects"]
-        XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 10))
-        for _ in 0..<8 where !projects.isHittable { app.swipeUp() }
-        XCTAssertTrue(projects.isHittable, "the way to Projects is missing or under the bar")
-        shoot("90-mission-end", after: 1)
+        let bar = app.tabBars.buttons["Mission"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
 
-        for (i, page) in ["projects", "opportunities", "research"].enumerated() {
-            let row = app.buttons["mission-browse-\(page)"]
-            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-            row.tap()
-            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForNonExistence(timeout: 3))
-            shoot("9\(i + 1)-\(page)", after: 2)
-            app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 5))
+        // A checked to-do opens with its reason and next step.
+        let first = app.buttons["attention-att-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "no checked to-do")
+        first.tap()
+        XCTAssertTrue(app.buttons["attention-done"].waitForExistence(timeout: 5))
+        shoot("90-todo", after: 1)
+        app.buttons["attention-close"].tap()
+
+        open("mission-browse-projects", in: app, shot: "91-tracks") {
+            app.buttons["track-status-drifting"].tap()
+            XCTAssertTrue(app.buttons["track-balcony-soil"].waitForExistence(timeout: 3))
+            XCTAssertFalse(app.buttons["track-herb-guide"].exists, "the status filter does nothing")
+            app.buttons["track-status-all"].tap()
+            app.buttons["track-sourdough"].tap()
+            self.shoot("92-track", after: 2)
+            app.swipeUp()
+            self.shoot("93-track-end", after: 1)
+            self.back(app)
         }
+        open("mission-browse-opportunities", in: app, shot: "94-opportunities") {
+            app.swipeUp()
+            self.shoot("95-opportunities-end", after: 1)
+        }
+        open("mission-browse-jobs", in: app, shot: "96-jobs") {
+            let ladder = app.buttons["jobs-ladder"]
+            for _ in 0..<4 where !ladder.isHittable { app.swipeUp() }
+            ladder.tap()
+            self.shoot("97-ladder", after: 2)
+            self.back(app)
+        }
+        open("mission-browse-graph", in: app, shot: "98-graph") {
+            app.buttons["List"].tap()
+            let node = app.buttons["node-p:sourdough"]
+            XCTAssertTrue(node.waitForExistence(timeout: 5), "the graph list is empty")
+            node.tap()
+            XCTAssertTrue(app.buttons["graph-connect"].waitForExistence(timeout: 5))
+            self.shoot("99-graph-node", after: 2)
+        }
+        open("mission-held", in: app, shot: "9a-held") {}
+        open("mission-browse-research", in: app, shot: "9b-papers") {}
+        shoot("9c-mission-end", after: 1)
     }
+
+    /// Opens a Mission page from the home screen, checks the tab bar gives way, and comes back.
+    private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
+        let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        guard row.exists, row.isHittable else { return XCTFail("\(id) is missing or under the bar") }
+        row.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 3))
+        shoot(shot, after: 2)
+        visit()
+        back(app)
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    }
+
+    private func back(_ app: XCUIApplication) { app.navigationBars.buttons.firstMatch.tap() }
 
     /// Every control screen behind the server card.
     func testBoxControl() {

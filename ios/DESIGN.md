@@ -229,9 +229,15 @@ Mission links go through `HelmRouter.machineRequest`, which skips the cards.
 
 ## Mission
 
-- Tasks carry no status, so they are grouped by what needs doing: Overdue, Due within a week,
-  Due later, then undated ones by priority. Rings show only real progress: a campaign goal or an
-  opportunity's checklist.
+- Mission covers research and development, applications, jobs and how they connect. Software
+  products and box health do not belong here; health lives in Box.
+- A to-do reaches Needs you only after it has been checked, and always says why it matters and what
+  to do next. Everything else waits under Held back with its reason, one tap from being pulled up.
+- Status is an icon and a word, never colour alone. Drifting and Waiting on you are the only ones
+  that take a colour. Every status states its evidence ("Soak test is 12 days late").
+- Count toward a goal with the campaign number, not the all-time total. Weekly bars are one hue.
+- Graph: three theme hues checked for colour blindness, plus shape (circle, square, diamond) and a
+  label. Rings mark status. Lime is only for links the user drew. The list shows the same nodes and
+  is the way in for VoiceOver. The layout is deterministic, so a node stays where it was.
 - The tab badge counts urgent items only. A row that opens nothing has no chevron.
-- Healthy numbers are neutral; colour marks only what needs attention.
 - Done and Dismiss can be undone from a bar that sits clear of the tab bar.

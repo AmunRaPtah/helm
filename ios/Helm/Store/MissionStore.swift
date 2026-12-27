@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// The Mission dashboard's state: the summary (home screen and tab badge) and
-/// the full payload (projects, opportunities, research), both cached on disk so
-/// the tab opens instantly offline.
+/// Mission's state: the summary (home screen and tab badge), the full payload
+/// (tracks, applications, held to-dos, papers) and the graph, all cached on disk
+/// so the tab opens instantly offline.
 @MainActor @Observable
 final class MissionStore {
     static let shared = MissionStore()
@@ -25,6 +25,8 @@ final class MissionStore {
     private(set) var lastSync: Date?
     private(set) var rebuilding = false
     private(set) var loadingFull = false
+    private(set) var graph: MissionGraph?
+    private(set) var graphError: String?
     var undo: Undo?
 
     @ObservationIgnored private var undoTimer: Task<Void, Never>?
@@ -34,6 +36,7 @@ final class MissionStore {
         if let j = DiskCache.loadMission() { data = MissionData(json: j) }
         if let j = DiskCache.loadMissionSummary() { summary = MissionSummary(json: j) }
         else { summary = data?.summary }
+        if let j = DiskCache.loadMissionGraph() { graph = MissionGraph(json: j) }
     }
 
     var urgent: Int { summary?.urgent ?? 0 }
@@ -126,6 +129,87 @@ final class MissionStore {
         await act(item, action: "snooze", days: days, label: label, api: api)
     }
 
+    /// Moves a held to-do into Needs you, overruling the check. Stays there until unkept.
+    func keep(_ item: AttentionItem, api: APIClient) async {
+        let backup = data
+        data?.held.removeAll { $0.id == item.id }
+        do {
+            try await api.missionAttention(item.id, action: "keep")
+            Haptics.success()
+            HelmToast.success("Moved to Needs you")
+            await loadFull(api)
+        } catch {
+            data = backup
+            HelmToast.error("Couldn't keep \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
+        }
+    }
+
+    /// Hands a kept to-do back to the check.
+    func unkeep(_ item: AttentionItem, api: APIClient) async {
+        do {
+            try await api.missionAttention(item.id, action: "unkeep")
+            Haptics.success()
+            HelmToast.success("Back to the usual checks")
+        } catch {
+            HelmToast.error("Couldn't change \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
+        }
+        await loadFull(api)
+    }
+
+    // MARK: Graph
+
+    func loadGraph(_ api: APIClient) async {
+        do {
+            let j = try await api.missionGraph()
+            graph = MissionGraph(json: j)
+            DiskCache.saveMissionGraph(j)
+            graphError = nil
+        } catch is CancellationError {
+        } catch {
+            graphError = APIClient.describe(error)
+        }
+    }
+
+    /// Draws a link between two nodes. True once the box has it.
+    @discardableResult
+    func connect(_ a: String, _ b: String, note: String? = nil, api: APIClient) async -> Bool {
+        await changeGraph("Couldn't connect them", done: "Connected", api: api) {
+            try await api.missionLink(a, b, note: note)
+        }
+    }
+
+    func reject(_ s: MissionGraph.Suggestion, api: APIClient) async {
+        await changeGraph("Couldn't hide that suggestion", done: "Won't suggest it again", api: api) {
+            try await api.missionLink(s.a, s.b, reject: true)
+        }
+    }
+
+    func unlink(_ id: String, api: APIClient) async {
+        await changeGraph("Couldn't remove the link", done: "Link removed", api: api) {
+            try await api.missionUnlink(id)
+            return .null
+        }
+    }
+
+    @discardableResult
+    private func changeGraph(_ failure: String, done: String, api: APIClient,
+                             _ change: () async throws -> JSONValue) async -> Bool {
+        do {
+            let r = try await change()
+            if r["ok"]?.bool == false {
+                HelmToast.error("\(failure): \(r["error"]?.string ?? "the box refused it")")
+                return false
+            }
+        } catch {
+            HelmToast.error("\(failure): \(APIClient.describe(error))")
+            return false
+        }
+        Haptics.success()
+        HelmToast.success(done)
+        await loadGraph(api)
+        return true
+    }
+
     private func act(_ item: AttentionItem, action: String, days: Int?, label: String, api: APIClient) async {
         let backup = summary
         hideLocally(item)
@@ -189,6 +273,8 @@ final class MissionStore {
         data = nil
         error = nil
         fullError = nil
+        graph = nil
+        graphError = nil
         undo = nil
         lastSync = nil
         fullFetched = nil
