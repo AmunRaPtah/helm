@@ -4,7 +4,7 @@ import re
 import sqlite3
 from collections import Counter
 
-from common import CAREER, CAMPAIGN, MONTHS, PROJ, TODAY, clean, clip, days_to, dt, iso, norm, ro, stamp, weeks
+from common import CAREER, CAMPAIGN, MONTHS, OPEN_STAGES, PROJ, TODAY, clash, clean, clip, days_to, dt, iso, norm, ro, stamp, weeks
 
 OPP_DB = CAREER + "/campaign-500/w/campaign.db"
 PLAN = PROJ + "/career-ladder/plan"
@@ -27,15 +27,24 @@ def group_of(kind, title=""):
     return "Other"
 
 
+GOOD = r"awarded|won|shortlisted|finalists?|selected|accepted|received|offer (?:accepted|received)|proposals? accepted"
+# still to come, or only possible: "to be awarded in May", "not yet shortlisted", "if selected"
+PENDING = (r"\b(?:(?:to|will|would|can|could|may|might|should) be|(?:is|are) being|if|once|when|until|not yet(?: been)?"
+           r"|not been)(?: \w+)? (?:" + GOOD + r")\b|\bnot (?:" + GOOD + r") yet\b")
+
+
 def outcome_of(text, stage):
     """won | progress | lost | '' from what was written down, never guessed."""
-    s = clean(text).lower()
-    if re.search(r"offer accepted|proposals? accepted|\bawarded\b|\bwon\b|offer received", s):
-        return "won"
+    s = clean(text).lower().replace("n't", " not")
+    s = re.sub(PENDING, " ", s)
+    lost = re.search(r"(?<!not )\brejected\b|unsuccessful|declined by|\bnot (been )?(selected|shortlisted|awarded|a finalist)\b"
+                     r"|\b(not|never) won\b", s)
+    s = re.sub(r"\b(not|never|no)( \w+)? (" + GOOD + ")", " ", s)
+    won = re.search(r"offer accepted|proposals? accepted|\bawarded\b|\bwon\b|offer received", s)
+    if lost or won:
+        return "" if lost and won else "lost" if lost else "won"  # both: two rounds in one note
     if stage != "closed" and re.search(r"passed stage|shortlisted|interview (booked|invited|scheduled)|finalist", s):
         return "progress"
-    if re.search(r"\brejected\b|not selected|unsuccessful|declined by", s):
-        return "lost"
     return ""
 
 
@@ -80,7 +89,12 @@ def opportunity_campaign():
 
 def merge(items):
     """One row per opportunity. The further-along copy wins and keeps the other's detail."""
-    rank = {"closed": 5, "submitted": 4, "needs": 3, "drafted": 2, "overdue": 1, "todo": 1}
+    order = {"closed": 5, "submitted": 4, "needs": 3, "drafted": 2, "todo": 1, "overdue": 0}
+
+    def rank(o):  # an open copy whose date has gone must not hide one that is still open
+        late = o["stage"] in OPEN_STAGES and (days_to(o["deadline"]) or 0) < 0
+        return 0 if late else order[o["stage"]]
+
     out, seen = [], {}
     for o in items:
         o.setdefault("step", "")
@@ -88,12 +102,12 @@ def merge(items):
         o["group"] = "Jobs" if o["area"] == "job" else group_of(o["kind"], o["title"])
         o["outcome"] = outcome_of(o.pop("raw", "") or o.get("note", ""), o["stage"])
         k = (o["area"], norm(o["org"] + " " + o["title"] if o["area"] == "job" else o["title"]))
-        prev = seen.get(k) if len(k[1]) >= 8 else None
+        prev = next((p for p in seen.get(k, []) if not clash(p, o)), None) if len(k[1]) >= 8 else None
         if prev is None:
-            seen[k] = o
+            seen.setdefault(k, []).append(o)
             out.append(o)
             continue
-        if rank[o["stage"]] > rank[prev["stage"]]:
+        if rank(o) > rank(prev):
             o, prev = dict(o), prev
             for f, v in list(prev.items()):
                 if not o.get(f):
@@ -107,16 +121,17 @@ def merge(items):
     return out
 
 
-def opportunity_dashboard(opps, goal):
+def opportunity_dashboard(opps, live, goal):
+    """opps: everything, for what was sent and how it ended. live: without expired rows, for what is open."""
     mine = [o for o in opps if o["area"] == "opportunity" and o["kind"] != "Admin"]
-    live = [o for o in mine if o["stage"] not in ("submitted", "closed")]
+    live = [o for o in live if o["area"] == "opportunity" and o["kind"] != "Admin" and o["stage"] not in ("submitted", "closed")]
     sent = [o for o in mine if o["stage"] == "submitted" or o["outcome"] in ("won", "lost")]
     groups = []
     for g in GROUPS:
         rows = [o for o in mine if o["group"] == g]
         if rows:
-            groups.append({"name": g, "open": sum(o in live for o in rows), "submitted": sum(o in sent for o in rows),
-                           "waiting": sum(o["stage"] == "needs" for o in rows),
+            groups.append({"name": g, "open": sum(o["group"] == g for o in live), "submitted": sum(o["group"] == g for o in sent),
+                           "waiting": sum(o["group"] == g and o["stage"] == "needs" for o in live),
                            "won": sum(o["outcome"] == "won" for o in rows)})
     return {"goal": goal, "submitted": len(sent),
             "campaign_submitted": sum(o["src"] == "opps500" and o["stage"] == "submitted" for o in mine),

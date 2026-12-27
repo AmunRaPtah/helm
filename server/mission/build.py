@@ -15,13 +15,15 @@ from concurrent.futures import ThreadPoolExecutor
 import career
 import tracks
 import vet
-from common import (CAMPAIGN, CAREER, HERE, MONTHS, NOW, OPEN_STAGES, OUT, PROJ, ROOT, SKIP, TODAY, clip, dt, ro,
-                    write_json)
+import workstate
+from common import (CAMPAIGN, CAREER, HERE, MONTHS, NOW, OPEN_STAGES, OUT, PROJ, ROOT, SKIP, TODAY, clip, dt, iso,
+                    read_json, ro, write_json)
 
 GF_DB = PROJ + "/grantfinder/pipeline.db"
 JF_DB = PROJ + "/jobfinder/pipeline.db"
 JF_CSV = PROJ + "/jobfinder/applications.csv"
 STAGES = ["Idea", "Analysis", "Draft", "Preprint", "Submission package", "Under review", "Published"]
+VERSION = 3
 
 
 def load_tags():
@@ -393,6 +395,9 @@ def campaign():
                         d = json.loads(line)
                     except ValueError:
                         continue
+                    if not isinstance(d, dict):
+                        continue
+                    d = {k: str(v) if v else "" for k, v in d.items()}
                     st = (d.get("status") or "").strip()
                     k = ((d.get("company") or "").lower().strip(), (d.get("role") or "").lower().strip())
                     if st == "submitted":
@@ -423,19 +428,13 @@ def campaign():
 
 def needs_you_tasks():
     """Hand-written to-dos for the user (campaign NEEDS-YOU list)."""
-    p = os.path.join(CAMPAIGN, "needs-you-tasks.json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError):
-        return []
     out = []
-    for i, t in enumerate(raw if isinstance(raw, list) else []):
+    for t in read_json(os.path.join(CAMPAIGN, "needs-you-tasks.json"), []):
         if not isinstance(t, dict) or t.get("done") or t.get("status") in ("done", "dropped"):
             continue
-        out.append({"id": "ny-" + hashlib.sha1((t.get("title") or "").encode()).hexdigest()[:8], "title": (t.get("title") or "")[:160],
-                    "body": (t.get("body") or "")[:600], "priority": t.get("priority") or "medium",
-                    "due": t.get("due") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(t.get("due") or "")) else None,
+        title, body = str(t.get("title") or ""), str(t.get("body") or "")
+        out.append({"id": "ny-" + hashlib.sha1(title.encode()).hexdigest()[:8], "title": title[:160],
+                    "body": body[:600], "priority": str(t.get("priority") or "medium"), "due": iso(t.get("due")),
                     "source": "campaign-500"})
     return out
 
@@ -450,41 +449,74 @@ def expired(item, today=None):
     return item.get("stage", "todo") in OPEN_STAGES and not item.get("dropped")
 
 
+def previous():
+    """The last good build, for the parts this one cannot make."""
+    try:
+        old = read_json(os.path.join(OUT, "data.json"), {})
+    except ValueError:
+        return {}
+    return old if old.get("version") == VERSION else {}
+
+
 def main():
     t0 = time.time()
-    tags = load_tags()
+    tags, old, errors = load_tags(), previous(), {}
+
+    def guard(name, fn, default):
+        """One broken source is reported and must not blank the page."""
+        try:
+            return fn()
+        except Exception as e:
+            errors[name] = (str(e) or type(e).__name__)[:200]
+            return default
+
+    empty = {"funnel": [], "items": [], "error": None, "goal": 500}
     with ThreadPoolExecutor(max_workers=4) as ex:
-        f_gf, f_jf, f_c5 = ex.submit(grantfinder), ex.submit(jobfinder), ex.submit(campaign)
-        f_op, f_do = ex.submit(career.opportunity_campaign), ex.submit(dossiers)
-        gf, jf, c5, op = f_gf.result(), f_jf.result(), f_c5.result(), f_op.result()
-    found = papers(tags)
-    errors = {k: v["error"] for k, v in (("grantfinder", gf), ("jobfinder", jf), ("campaign", c5),
-                                         ("opportunities", op)) if v["error"]}
-    try:
-        rd, unfiled, ws = tracks.build(found, STAGES)
-    except Exception as e:  # one broken source must not blank the page
-        rd, unfiled, ws = [], [], {}
-        errors["tracks"] = str(e)[:200]
+        jobs = {"grantfinder": ex.submit(grantfinder), "jobfinder": ex.submit(jobfinder), "campaign": ex.submit(campaign),
+                "opportunities": ex.submit(career.opportunity_campaign)}
+        f_do = ex.submit(dossiers)
+        got = {k: guard(k, f.result, empty) for k, f in jobs.items()}
+        folders = guard("dossiers", f_do.result, old.get("dossiers", []))
+    errors.update({k: v["error"] for k, v in got.items() if v["error"]})
+    gf, jf, c5, op = got.values()
+    found = guard("papers", lambda: papers(tags), old.get("papers", []))
+    ws = guard("work_state", workstate.load, {})
+    cfg = guard("tracks", tracks.config, None)
+    known = guard("vetting", vet.verdicts, None)
+    terms = guard("private_terms", vet.private_terms, None)
+    built = guard("tracks", lambda: tracks.build(found, STAGES, cfg, ws), None) if cfg else None
+    rd, unfiled = built or (old.get("projects", []), old.get("unfiled", []))
     for p in found:
         rel = os.path.relpath(p["path"], ROOT)
         p["track"] = next((t["id"] for t in rd if t["category"] == "Publications" and p["path"] in t["paths"]), None)
         p["rel"] = rel
     # Past-deadline opportunities that were never submitted and to-dos whose day has gone
     # leave Mission entirely; only the counts remain.
-    opps = career.merge(parse_checklist() + op["items"] + gf["items"] + jf["items"] + c5["items"])
-    tasks = needs_you_tasks()
-    live = [o for o in opps if not expired(o)]
+    checklist = guard("checklist", parse_checklist, [])
+    opps = guard("merge", lambda: career.merge(checklist + op["items"] + gf["items"] + jf["items"] + c5["items"]),
+                 old.get("opps", []))
+    tasks = guard("tasks", needs_you_tasks, old.get("tasks", []))
+    live, current = [o for o in opps if not expired(o)], [t for t in tasks if not expired(t)]
+    was = old.get("career", {})
     data = {
         "generated": int(NOW), "today": TODAY.isoformat(), "stages": STAGES,
         "projects": rd, "theme_order": tracks.CATEGORIES, "unfiled": unfiled,
-        "opps": live, "tasks": tasks, "papers": found, "dossiers": f_do.result(), "errors": errors,
-        "cleared": {"opps": len(opps) - len(live), "tasks": 0},
+        "opps": live, "tasks": current, "papers": found, "dossiers": folders, "errors": errors,
+        "cleared": {"opps": len(opps) - len(live), "tasks": len(tasks) - len(current)},
         "funnels": {"grants": gf["funnel"], "jobs": jf["funnel"], "campaign": c5["funnel"]},
         "goals": {"campaign": c5.get("goal"), "opps": op["goal"]},
-        "career": {"opps": career.opportunity_dashboard(opps, op["goal"]),
-                   "jobs": career.jobs_dashboard(live, c5.get("goal") or 500)},
+        "career": {"opps": guard("career_opps", lambda: career.opportunity_dashboard(opps, live, op["goal"]), was.get("opps", {})),
+                   "jobs": guard("career_jobs", lambda: career.jobs_dashboard(live, c5.get("goal") or 500),
+                                 was.get("jobs") or {"ladder": {"steps": []}})},
     }
-    shown, held, queue = vet.triage(data, ws, rd, tracks.config().get("skip", {}))
+    # Without the curation or the verdicts nothing can be judged: the last list stands and nothing
+    # is sent out. Without the private terms the list is still good, but nothing may leave.
+    shown, held, queue = old.get("attention", []), old.get("held", []), []
+    if built and known is not None:
+        shown, held, queue = guard("attention", lambda: vet.triage(data, ws, rd, cfg["skip"], known, terms or []),
+                                   (shown, held, queue))
+    if terms is None:
+        queue = []
     data["attention"], data["held"] = shown, held
     data["vetting"] = {"queued": len(queue), "held": len(held)}
     try:
@@ -494,7 +526,7 @@ def main():
         data["graph"] = {"nodes": [], "edges": [], "suggested": []}
         data["errors"]["graph"] = str(e)[:200]
     data["build_seconds"] = round(time.time() - t0, 1)
-    data["version"] = 3
+    data["version"] = VERSION
     write_json(vet.QUEUE, queue, indent=1)
     write_json(os.path.join(OUT, "data.json"), data, separators=(",", ":"))
     print("built in %.1fs: %d tracks, %d opportunities, %d papers, %d to do, %d held, %d to vet" % (

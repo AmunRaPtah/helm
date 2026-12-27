@@ -286,39 +286,51 @@ Files on the box, all in `~/.helm/mission/`:
 - `tracks.json`: what counts as an R&D track and what is ruled out. See
   `server/mission/tracks.example.json`. Folders in neither list come back as `unfiled`.
 - `vetting.json`: research verdicts, written by `vet.py` (`helm-mission-vet.timer`).
+- `private_terms.json` (optional): a JSON list of names and words that must never leave the box, such as
+  `["Ada Example"]`. Names are removed from research subjects only if they are listed here.
 - `state.json`, `links.json`: the user's dismissals, snoozes, kept rows and own graph links.
 
 **Vetting.** An item reaches `attention` only after two gates. The build drops anything
 expired, already sent, duplicated, ruled out or stale. The rest is researched on the web and
 stored with a verdict, the reason, the next step and the pages read. Until then it sits in
 `held` as `checking`; an item due within 3 days is shown early and says it is unchecked. Only
-the subject, a public URL and the date leave the box.
+the subject, a public URL (no query or fragment) and the date leave the box. An item whose subject
+cannot be cleaned is never sent; it is held with that reason.
+
+**Damaged files.** A missing file counts as empty. A damaged one is reported in `errors` and never overwritten.
+With `tracks.json` or `vetting.json` damaged, `attention` and `held` stay as last built; with either of those or
+`private_terms.json` damaged, nothing is sent for research. `errors` maps a source to a message: `grantfinder`,
+`jobfinder`, `campaign`, `opportunities`, `checklist`, `tasks`, `papers`, `dossiers`, `work_state`, `tracks`, `vetting`,
+`private_terms`, `merge`, `career_opps`, `career_jobs`, `attention`, `graph`, `state`, `links`. The other sources still load.
 
 - `GET /mission/summary`: small payload for the Mission home and the tab badge.
   ```json
-  { "generated": 1796910727, "age": 101, "stale": false, "building": false,
+  { "generated": 1800000000, "age": 101, "stale": false, "building": false,
     "build_seconds": 12.1, "errors": {"campaign": "..."},
-    "attention": [ {"id": "129fe4984b", "kind": "task|opps500|checklist|grants|jobs|campaign|work|ladder",
+    "attention": [ {"id": "0123456789", "kind": "task|opps500|checklist|grants|jobs|campaign|work|ladder",
                     "priority": "high|medium|low", "title": "...", "org": "", "due": "2026-12-01",
                     "stage": "", "ref": "op-17", "body": "...", "url": "https://...", "track": "track id or null",
-                    "why": "Open until 12 Jan, no fee", "action": "Record the 2-minute video",
-                    "effort": 45, "requirements": "", "open_to": ["Africa"], "sources": ["https://..."], "vetted_at": 1796910000,
+                    "why": "Open until 1 March, no fee", "action": "Send the form",
+                    "effort": 30, "requirements": "", "open_to": ["Asia"], "sources": ["https://..."], "vetted_at": 1799990000,
                     "kept": true} ],
-    "attention_hidden": 1, "urgent": 3, "held": 40,
-    "tracks": [ {"category": "Research", "total": 17, "status": {"moving": 6, "drifting": 2}} ],
-    "career": {"opps": {"submitted": 40, "campaign_submitted": 22, "goal": 500, "waiting": 60, "due30": 41,
+    "attention_hidden": 1, "urgent": 1, "held": 5,
+    "tracks": [ {"category": "Research", "total": 3, "status": {"moving": 2, "drifting": 1}} ],
+    "career": {"opps": {"submitted": 12, "campaign_submitted": 10, "goal": 100, "waiting": 4, "due30": 3,
                         "progress": 1, "won": 1},
-               "jobs": {"submitted": 127, "campaign_submitted": 107, "goal": 500, "waiting": 100, "drafted": 40,
-                        "ladder_done": 12, "ladder_total": 60, "ladder_overdue": 9, "next": {"text": "...", "due": "..."}}},
-    "funnels": {"grants": [["Found", 15432]], "jobs": [], "campaign": []},
-    "goals": {"campaign": 500, "opps": 500},
-    "counts": {"projects": 36, "active_week": 20, "live": 4, "opps_open": 204, "submitted": 167, "papers": 8} }
+               "jobs": {"submitted": 20, "campaign_submitted": 15, "goal": 100, "waiting": 5, "drafted": 6,
+                        "ladder_done": 2, "ladder_total": 10, "ladder_overdue": 1, "next": {"text": "...", "due": "..."}}},
+    "funnels": {"grants": [["Found", 1000]], "jobs": [], "campaign": []},
+    "goals": {"campaign": 100, "opps": 100},
+    "counts": {"projects": 6, "active_week": 3, "live": 0, "opps_open": 30, "submitted": 32, "papers": 2} }
   ```
   `urgent` = number of high rows (use it for the badge). `kept` marks a held row the user pulled up.
+  `counts.live` is retired and always 0.
 - `GET /mission[?graph=1]`: everything above plus:
   - `projects` (tracks): `{id, name, category: Research|Publications|Ventures, field, desc, path, paths, status, reason,
     stage, stage_index, stage_guessed, next, due, health, last, weeks[12], commit, commits, commits30, git, live[],
     tasks_done, tasks_total, recent: [{at, text, kind}], needs: [{text, due}], lists, divisions, aliases}`.
+    `path` is never empty and never repeats: tracks sharing a folder get `/./` in it, which opens the same place, and a
+    track with no folder gets the projects folder (`paths` is then `[]`). `live` is retired and always `[]`.
     `theme` repeats `category` for older clients. `status` is one of `waiting` (on the user), `drifting` (idle over a
     week with a milestone over a week late, or marked red), `moving`, `steady`, `quiet` (21 days without evidence),
     `paused`, `done`; `reason` states the evidence. `weeks` is activity per week, oldest first.
