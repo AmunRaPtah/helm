@@ -114,6 +114,13 @@ final class ChatModel {
         return session.state
     }
 
+    /// When the current run began, in server time. After a reconnect the polled
+    /// session can say "running" before the stream does; the last status event
+    /// then marks the end of the previous turn, not the start of this one.
+    var liveSince: Double? {
+        transcript.lastState == .running ? transcript.stateChangedAt : serverUpdated
+    }
+
     var isRunning: Bool { state == .running || state == .starting }
     var isExited: Bool { state == .exited }
     /// The runner is (re)starting, e.g. helmd reviving a dead runner on send.

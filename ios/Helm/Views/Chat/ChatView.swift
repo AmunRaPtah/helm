@@ -286,7 +286,7 @@ private struct TranscriptStack: View {
     static func rows(_ model: ChatModel, showToolDetails: Bool) -> [ChatRow] {
         ChatRow.build(model.transcript.items, groupTools: !showToolDetails,
                       live: model.isRunning && !model.isReconnecting,
-                      liveSince: model.transcript.stateChangedAt, hasOlder: model.hasOlder)
+                      liveSince: model.liveSince, hasOlder: model.hasOlder)
     }
 
     var body: some View {
