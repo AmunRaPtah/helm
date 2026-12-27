@@ -9,6 +9,7 @@ import { openPalette, showShortcuts } from "./palette.js";
 import { sendFiles, sendBlobs, startDropPolling, unreadCount } from "./drop.js";
 import "./box.js";
 import { startMissionPolling } from "./mission.js";
+import { notebookDrop, notebookDropTarget } from "./notebook.js";
 import { pcDropHint, pcDrop, pcWatch, startPcWatch } from "./pc.js";
 import { uploadToFolder, uploadBlobs, currentFolder } from "./files.js";
 import { provideCommands } from "./core.js";
@@ -178,7 +179,7 @@ $("lock-form").addEventListener("submit", async (e) => {
   const btn = $("lock-btn");
   btn.disabled = true; btn.textContent = "Unlocking…"; $("lock-err").textContent = "";
   try {
-    await invoke("unlock", { password: pw });
+    app.server = await invoke("unlock", { password: pw });
     $("lock-pw").value = "";
     enterApp();
   } catch (err) {
@@ -198,7 +199,7 @@ function enterApp() {
 // Builds sealed with an empty password (tools/seal.py --no-password) open
 // straight into the app: no lock screen, no idle lock, Lock does nothing.
 let noPassword = false;
-invoke("unlock", { password: "" }).then(() => { noPassword = true; enterApp(); }, () => { $("lock-pw").focus(); });
+invoke("unlock", { password: "" }).then((address) => { app.server = address; noPassword = true; enterApp(); }, () => { $("lock-pw").focus(); });
 
 async function lockNow() {
   if (!app.unlocked || noPassword) return;
@@ -267,7 +268,8 @@ T.webview.getCurrentWebview().onDragDropEvent((e) => {
       const target = app.view === "drop" ? ["Drop to send to your phone", "Files and folders land in the Drop thread"]
         : app.view === "files" ? ["Drop to upload here", tilde(currentFolder())]
         : app.view === "pc" ? [pcDropHint(), ""]
-        : app.view === "chats" && currentChat() ? ["Drop to attach", "Files go with your next message"] : null;
+        : app.view === "chats" && currentChat() ? ["Drop to attach", "Files go with your next message"]
+        : app.view === "mission" && notebookDropTarget() ? ["Drop to add as a source", notebookDropTarget().name] : null;
       if (target) {
         $("drag-hint").replaceChildren(h("div", { class: "dh-card" }, h("span", { class: "dh-ic" }, icon("arrowup")), h("b", {}, target[0]), target[1] ? h("span", { class: "dh-sub" }, target[1]) : null));
         document.body.classList.add("dragging");
@@ -283,7 +285,8 @@ T.webview.getCurrentWebview().onDragDropEvent((e) => {
   else if (app.view === "files") uploadToFolder(p.paths);
   else if (app.view === "pc") pcDrop(p.paths);
   else if (app.view === "chats" && currentChat()) attachPaths(p.paths);
-  else toast("Open a session, Files, PC or Drop to drop files", "bad");
+  else if (app.view === "mission" && notebookDropTarget()) notebookDrop(p.paths);
+  else toast("Open a session, a notebook, Files, PC or Drop to drop files", "bad");
 });
 
 // ---------- paste ----------

@@ -46,6 +46,8 @@ export function h(tag, attrs = {}, ...kids) {
 
 // ---------- icons (24x24 stroke paths) ----------
 const P = {
+  pin: "M9 3h6l-1 7 4 4H6l4-4-1-7zM12 14v7",
+  book: "M5 19.5V4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5a1.5 1.5 0 0 0 0 3H19v-3M9 7h6",
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
   music: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -200,7 +202,7 @@ export const tilde = (p) => (p || "").replace(/^\/root(?=\/|$)/, "~");
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ---------- app state + bus ----------
-export const app = { unlocked: false, view: "chats" };
+export const app = { unlocked: false, view: "chats", server: "" }; // server: the address of the box, from unlock
 const bus = new EventTarget();
 export const on = (name, fn) => bus.addEventListener(name, (e) => fn(e.detail));
 export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));

@@ -8,11 +8,12 @@
 
 import {
   api, h, icon, enc, toast, fail, loop, app, on, emit, registerView, provideCommands,
-  ago, tilde, contextMenu, withMenu, copyText, put, invoke, settings,
+  ago, tilde, contextMenu, withMenu, copyText, put, invoke, settings, openModals,
 } from "./core.js";
 import { newSession } from "./sidebar.js";
+import { buildNotebook, goBack, goHome, loadNotebook, newNote, notebookCard, refreshNotebook, startNotebook, trackNotebooks } from "./notebook.js";
 
-const TABS = [["overview", "Overview", "target"], ["rd", "R&D", "folder"], ["opps", "Opportunities", "inbox"], ["jobs", "Jobs", "helpers"], ["graph", "Graph", "graph"]];
+const TABS = [["overview", "Overview", "target"], ["rd", "R&D", "folder"], ["opps", "Opportunities", "inbox"], ["jobs", "Jobs", "helpers"], ["notebook", "Notebook", "note"], ["graph", "Graph", "graph"]];
 const CAREER = "/root/application-career";
 const SUMMARY_MS = 60_000, POLL_MS = 4_000, REFRESH_MAX_MS = 90_000, PAGE = 200;
 const SRC = { opps500: "Applications", checklist: "Checklist", grants: "Grants", jobs: "Job matches", campaign: "Job campaign" };
@@ -123,7 +124,7 @@ function segCtl(items, get, set, label) {
   };
   el.addEventListener("keydown", (e) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
+    if (!step || e.altKey) return; // Alt+Left is Back
     e.preventDefault();
     const ids = items().map((x) => x[0]);
     pick(ids[(ids.indexOf(get()) + step + ids.length) % ids.length]);
@@ -317,6 +318,7 @@ async function loadSummary() {
 function loadForTab() {
   M.full.load();
   if (ui.tab === "graph") M.graph.load();
+  if (ui.tab === "notebook") refreshNotebook(); else loadNotebook();
 }
 /** After a change on the box: refresh the summary, then whatever is on screen. */
 function reload() {
@@ -333,6 +335,7 @@ async function change(method, path, body = null) {
 export function startMissionPolling() {
   if (pollStop) return;
   pollStop = loop(loadSummary, SUMMARY_MS);
+  startNotebook();
 }
 on("lock", () => { if (pollStop) { pollStop(); pollStop = null; } });
 
@@ -394,7 +397,7 @@ const SNOOZE = [[1, "1 day"], [3, "3 days"], [7, "1 week"], [30, "30 days"]];
 const snoozeItems = (a) => SNOOZE.map(([d, l]) => ({ label: `Snooze ${l}`, icon: "snooze", run: () => rowAct(a, "snooze", d) }));
 
 // ---------- view shell ----------
-const BUILD = { overview: buildOverview, held: buildHeld, rd: buildTracks, opps: buildOpps, jobs: buildJobs, graph: buildGraph };
+const BUILD = { overview: buildOverview, held: buildHeld, rd: buildTracks, opps: buildOpps, jobs: buildJobs, notebook: buildNotebook, graph: buildGraph };
 const OLD_TABS = { projects: "rd", research: "rd" };
 function activate(tab) {
   tab = OLD_TABS[tab] || tab;
@@ -444,10 +447,10 @@ registerView("mission", {
     ui.root = el;
     el.classList.add("mn-view");
     ui.tabs = h("nav", { class: "tabs bx-tabs mn-tabs", role: "tablist", "aria-label": "Mission sections" },
-      TABS.map(([id, label, ic]) => h("button", { class: "tab", role: "tab", "data-tab": id, onclick: () => activate(id) }, icon(ic, "bx-tab-ic"), label)));
+      TABS.map(([id, label, ic]) => h("button", { class: "tab", role: "tab", "data-tab": id, onclick: () => (id === "notebook" && ui.tab === id ? goHome() : activate(id)) }, icon(ic, "bx-tab-ic"), label)));
     ui.tabs.addEventListener("keydown", (e) => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (!step) return;
+      if (!step || e.altKey) return; // Alt+Left is Back
       e.preventDefault();
       const all = [...ui.tabs.querySelectorAll(".tab")];
       const b = all[(all.indexOf(document.activeElement) + step + all.length) % all.length];
@@ -457,10 +460,14 @@ registerView("mission", {
     ui.body = h("div", { class: "bx-body mn-body" });
     put(el, h("header", { class: "view-head bx-head mn-head" }, h("div", { class: "vh-title" }, icon("target"), h("h2", {}, "Mission")), ui.tabs, ui.fresh), ui.body);
     // Ctrl+F focuses the current tab's search; Ctrl+R / F5 rebuilds.
-    el.addEventListener("keydown", (e) => {
+    // On the document, so they also work when nothing in the view has focus.
+    document.addEventListener("keydown", (e) => {
+      if (!app.unlocked || app.view !== "mission" || openModals.size || e.defaultPrevented) return;
       const k = e.key.toLowerCase();
-      if (e.ctrlKey && !e.shiftKey && k === "f") { const s = ui.panes.get(ui.tab) && ui.panes.get(ui.tab).el.querySelector("input[type=search]"); if (s) { e.preventDefault(); s.focus(); s.select(); } }
-      else if ((e.ctrlKey && k === "r") || e.key === "F5") { e.preventDefault(); refreshMission(); }
+      if (e.ctrlKey && !e.shiftKey && k === "f") { const p = ui.panes.get(ui.tab), s = p && [...p.el.querySelectorAll("input[type=search]")].find((x) => x.offsetParent); if (s) { e.preventDefault(); s.focus(); s.select(); } }
+      else if ((e.ctrlKey && k === "r") || e.key === "F5") { e.preventDefault(); if (ui.tab === "notebook") refreshNotebook(); refreshMission(); }
+      else if (e.altKey && !e.ctrlKey && !e.shiftKey && k === "n") { e.preventDefault(); newNote(); }
+      else if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "ArrowLeft" && ui.tab === "notebook") { e.preventDefault(); goBack(); }
     });
     activate(ui.tab);
   },
@@ -506,7 +513,7 @@ function drawOverview(el) {
   const s = M.sum;
   if (!s) {
     put(el, M.sumErr
-      ? banner(`Mission is unavailable: ${M.sumErr}`, "bad", btn("Retry", "refresh", () => loadSummary().catch(() => {})))
+      ? [banner(`Mission is unavailable: ${M.sumErr}`, "bad", btn("Retry", "refresh", () => loadSummary().catch(() => {}))), notebookCard()]
       : h("div", { class: "mn-grid" }, h("div", { class: "bx-card" }, skeleton(8)), h("div", { class: "bx-col" }, h("div", { class: "bx-card" }, skeleton(4)), h("div", { class: "bx-card" }, skeleton(3)))));
     return;
   }
@@ -516,7 +523,7 @@ function drawOverview(el) {
     staleNote(),
     h("div", { class: "mn-grid" },
       attentionCard(s),
-      h("div", { class: "bx-col" }, tracksCard(s), oppsCard(), jobsCard())));
+      h("div", { class: "bx-col" }, notebookCard(), tracksCard(s), oppsCard(), jobsCard())));
 }
 
 function attentionCard(s) {
@@ -750,7 +757,7 @@ function trackRow(p) {
   });
 }
 function trackDetail(p) {
-  const recent = arr(p.recent), needs = arr(p.needs), paths = [...new Set([p.path, ...arr(p.paths)].filter(Boolean))];
+  const recent = arr(p.recent), needs = arr(p.needs), paths = [...new Set([p.path, ...arr(p.paths)].filter(Boolean).map((x) => str(x).replace(/\/\.(?=\/|$)/g, "")))];
   const stages = arr(full().stages), at = Number.isInteger(p.stage_index) ? p.stage_index : -1;
   const papers = arr(full().papers).filter((x) => x.track === p.id);
   return [
@@ -764,7 +771,8 @@ function trackDetail(p) {
         facts([["Tasks", num(p.tasks_total) ? `${nfmt(num(p.tasks_done))} of ${nfmt(p.tasks_total)} done` : ""], ["Commits", p.git ? `${nfmt(num(p.commits30))} in 30 days, ${nfmt(num(p.commits))} in all` : ""],
           ["Last commit", num(p.commit) ? `${age(p.commit)} ago` : ""], ["Milestone", p.due ? `${p.due} (${dueText(p.due)})` : ""], ["Papers", papers.map((x) => str(x.title)).join("; ")]]))),
     paths.length ? h("div", { class: "mn-paths" }, h("h4", {}, "Folders"), paths.map((x) => h("div", { class: "mn-path" }, h("span", { class: "mono small" }, tilde(x)),
-      h("span", { class: "mn-acts" }, btn("New chat here", "plus", () => newChatHere(x)), btn("Open folder", "folder", () => openFolderInFiles(x), "ghost small"))))) : null];
+      h("span", { class: "mn-acts" }, btn("New chat here", "plus", () => newChatHere(x)), btn("Open folder", "folder", () => openFolderInFiles(x), "ghost small"))))) : null,
+    trackNotebooks(p.id)];
 }
 function unfiledCard() {
   const u = arr(full().unfiled);
@@ -1369,3 +1377,10 @@ function buildGraph() {
   };
   return { el, draw, select: (id) => select(id, true) };
 }
+
+// ---------- shared with the Notebook tab ----------
+const trackList = () => arr(full().projects);
+export {
+  arr, obj, num, str, plural, cut, age, fullDate, chip, banner, secHead, card, skeleton, emptyState, btn, iconBtn,
+  searchBox, segCtl, arrowNav, repaint, undoToast, isWeb, hostOf, goTrack, trackList, render,
+};
