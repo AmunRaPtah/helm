@@ -217,11 +217,11 @@ export const settings = {
 export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---------- toasts and modals ----------
-export function toast(text, kind = "") {
+export function toast(text, kind = "", ms = 3200) {
   const t = h("div", { class: `toast ${kind}` }, text);
   $("toasts").append(t);
-  setTimeout(() => t.classList.add("out"), 3200);
-  setTimeout(() => t.remove(), 3700);
+  setTimeout(() => t.classList.add("out"), ms);
+  setTimeout(() => t.remove(), ms + 500);
 }
 export const fail = (e) => toast(String(e && e.message ? e.message : e), "bad");
 

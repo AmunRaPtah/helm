@@ -89,7 +89,10 @@ export const SHORTCUTS = [
   ["Mission", [
     ["↑ ↓ Enter", "Move through rows, open or expand"],
     ["Delete / S", "Needs you: done / snooze"],
+    ["K", "Held back: keep an item"],
+    ["C / G", "R&D: new chat here / show in graph"],
     ["O / L", "Open folder / open link"],
+    ["Arrows, + - 0", "Graph: pan, zoom, fit"],
     ["Ctrl+F", "Search the current tab"],
     ["Ctrl+R / F5", "Refresh Mission"],
   ]],
