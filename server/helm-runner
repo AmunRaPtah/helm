@@ -8,6 +8,7 @@ to the pane.
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -16,10 +17,15 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__))))
 
-from helmd import config, sessionio, adapters, pc  # noqa: E402
+from helmd import catalog, config, sessionio, adapters, pc  # noqa: E402
 from helmd.idgen import new_id  # noqa: E402
 
 SHELL_TIMEOUT = 600
+# khermes holds a free but rationed Kaggle GPU while its process lives, and the
+# GPU server quits after 15 idle minutes anyway. Let go first; the next message
+# starts it again with --resume.
+KHERMES_IDLE = 12 * 60
+MODEL_CMD = re.compile(r"^/model\s+(\S+)\s*$")
 SHELL_OUTPUT_MAX = 40_000
 
 C_RESET = "\033[0m"
@@ -76,6 +82,7 @@ class Runner:
         self.pending = list(self.meta.get("queue") or [])
         self.busy = False          # a turn (or shell command) is in flight
         self.turn_text = False     # current turn produced assistant text
+        self.turn_error = False
         self.turn_n = 0            # bumped per turn, so agy's constant "result"
                                     # msg_id doesn't collide across turns
         self.child = None
@@ -84,7 +91,16 @@ class Runner:
         # harness "pc": the harness runs on the owner's Windows PC over ssh;
         # this runner, its tmux pane and the event log stay on the box.
         self.on_pc = self.meta["harness"] == "pc"
-        self.pc_interrupted = False
+        self.interrupted = False
+        self.family = self.meta["harness"] in adapters.CLAUDE_FAMILY
+        self.stdin_lock = threading.Lock()
+        self.model_requests = {}   # request_id -> (wanted model, model before)
+        self.restart_child = False # start the harness afresh before the next turn
+        self.retiring = None       # child being stopped on purpose
+        self.last_activity = time.time()
+        self.ready = False         # harness has produced its first record
+        self.launch_log = []       # what its launcher printed before that
+        self.compacting = False
 
     def local_cwd(self):
         """Where processes started by this runner run on the box. A PC chat's
@@ -129,6 +145,8 @@ class Runner:
                         self.enqueue(obj)
                     elif op == "dequeue":
                         self.dequeue(obj.get("queue_id"))
+                    elif op == "set_model":
+                        self.set_model(obj.get("model"))
 
     # ---------------- queue ----------------
 
@@ -162,6 +180,9 @@ class Runner:
         with self.cv:
             while not self.should_exit.is_set() and (self.busy or not self.pending):
                 self.cv.wait(1.0)
+                if (self.meta["harness"] == "khermes" and not self.busy and not self.pending
+                        and self.child_alive() and time.time() - self.last_activity > KHERMES_IDLE):
+                    self.stop_child()
             if self.should_exit.is_set():
                 return None
             item = self.pending.pop(0)
@@ -172,6 +193,7 @@ class Runner:
     def turn_done(self):
         with self.cv:
             was_busy, self.busy = self.busy, False
+            self.last_activity = time.time()
             self.cv.notify_all()
         if was_busy and not self.should_exit.is_set():
             self.set_state("idle")
@@ -191,36 +213,134 @@ class Runner:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, preexec_fn=os.setsid)
         self.child_pgid = os.getpgid(self.child.pid)
-        self.set_state("idle")
-        t = threading.Thread(target=self.reader_long_lived, daemon=True)
+        self.restart_child = False
+        self.ready, self.launch_log = False, []
+        t = threading.Thread(target=self.reader_long_lived, args=(self.child,), daemon=True)
         t.start()
+        if self.family:
+            # Answers with this chat's slash commands and models; costs no turn.
+            self.control("init", {"subtype": "initialize"})
 
-    def reader_long_lived(self):
+    def child_alive(self):
+        """The harness is up. False while a `!cmd` owns self.child (no stdin)."""
+        c = self.child
+        return c is not None and c.stdin is not None and c.poll() is None
+
+    def write_child(self, line):
+        with self.stdin_lock:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+
+    def control(self, request_id, request):
+        self.write_child(catalog.control(request_id, request))
+
+    def stop_child(self, now=False):
+        """Stop the harness but keep the chat: the next message starts it again
+        with --resume. Closing stdin lets it (and its launcher) exit cleanly."""
+        child, self.retiring = self.child, self.child
+        try:
+            with self.stdin_lock:
+                child.stdin.close()
+            child.wait(timeout=0.1 if now else 20)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            try:
+                os.killpg(os.getpgid(child.pid), signal.SIGTERM)
+                child.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                child.kill()
+        self.child, self.child_pgid = None, None
+
+    # ---------------- model ----------------
+
+    def set_model(self, wanted):
+        """Switch model without losing the chat. Claude Code does it live; DS
+        maps every name in its launcher, so it restarts before the next turn."""
+        h = self.meta["harness"]
+        model = catalog.resolve(h, wanted)
+        if not model:
+            self.emit({"type": "error", "text": f"{wanted} is not a model this chat can use"})
+            return
+        self.meta = sessionio.read_meta(self.sid)
+        before = self.meta.get("active_model") or self.meta.get("model")
+        if h in catalog.CLAUDE_HARNESSES and self.child_alive():
+            rid = f"model-{new_id()}"
+            self.model_requests[rid] = (model, before)
+            try:
+                self.control(rid, {"subtype": "set_model", "model": model})
+                return
+            except (OSError, ValueError):
+                self.model_requests.pop(rid, None)
+        self.restart_child = True
+        self.model_changed(model, announce=True)
+
+    def model_changed(self, model, announce=False, chosen=True):
+        fields = {"active_model": model}
+        if chosen:
+            fields["model"] = model
+        self.meta = sessionio.update_meta(self.sid, _touch=False, **fields)
+        name = catalog.label(model)
+        self.emit({"type": "model", "model": model, "label": name})
+        if announce:
+            self.emit({"type": "system", "kind": "model", "text": f"Now using {name}"})
+
+    def on_control(self, r):
+        rid, ok = r.get("request_id") or "", r.get("subtype") == "success"
+        if rid == "init" and ok:
+            catalog.save_initialize(self.meta["harness"], r.get("response") or {}, self.sid)
+        elif rid in self.model_requests:
+            model, before = self.model_requests.pop(rid)
+            if ok:
+                self.model_changed(model, announce=True)
+            else:
+                self.meta = sessionio.update_meta(self.sid, _touch=False, model=before)
+                self.emit({"type": "model", "model": before, "label": catalog.label(before)})
+                self.emit({"type": "error", "text": f"Could not switch model: {r.get('error') or 'refused'}"})
+
+    def reader_long_lived(self, child):
         is_agy = self.meta["harness"] == "agy"
         parse = adapters.agy_parse if is_agy else adapters.claude_parse
-        for line in self.child.stdout:
+        for line in child.stdout:
             line = line.strip()
             if not line:
                 continue
             try:
                 obj = json.loads(line)
             except json.JSONDecodeError:
-                self.emit({"type": "system", "text": line[:500]})
+                if line.startswith("[claude-code:"):  # CLI diagnostics
+                    pass
+                elif self.meta["harness"] == "khermes" and not self.ready:
+                    self.launch_log = (self.launch_log + [line])[-3:]
+                    waited = re.fullmatch(r"\w+, (\d+)s", line)
+                    if waited:
+                        self.emit({"type": "status", "state": "running",
+                                   "detail": f"Starting the free GPU, {waited.group(1)}s"})
+                else:
+                    self.emit({"type": "system", "text": line[:500]})
                 continue
+            self.ready = True
             try:
                 events, native_id = parse(obj, self.turn_n) if is_agy else parse(obj)
             except Exception as e:  # never crash the runner on a parse surprise
                 self.emit({"type": "system", "text": f"[parse-error] {e}: {line[:300]}"})
                 continue
-            if native_id and not self.meta.get("native_session_id"):
+            # /clear moves the chat to a new session id; keep up, or a later
+            # resume would bring the cleared context back.
+            if native_id and native_id != self.meta.get("native_session_id"):
                 self.set_state(self.meta["state"], native_session_id=native_id)
             for ev in events:
                 if self.handle_internal(ev):
                     continue
                 # An in-band interrupt ends the turn as error_during_execution;
-                # "interrupted current turn" already said so.
-                if ev["type"] == "error" and self.pc_interrupted and obj.get("type") == "result":
+                # "Stopped" already said so.
+                if ev["type"] == "error":
+                    if obj.get("type") == "result" and (self.interrupted or self.turn_error):
+                        continue
+                    self.turn_error = True
+                # After compacting, the CLI repeats earlier command replies.
+                if ev.pop("_local", False) and self.compacting:
                     continue
+                self.compacting = ev.get("kind") == "compacted" or (
+                    self.compacting and ev["type"] != "usage")
                 self.emit(ev)
                 if ev["type"] == "assistant":
                     self.turn_text = True
@@ -228,7 +348,12 @@ class Runner:
                     self.turn_done()
                 if ev["type"] == "status" and ev.get("state") == "running":
                     self.set_state("running")
-        rc = self.child.wait()
+        rc = child.wait()
+        if self.retiring is child:
+            self.retiring = None
+            return
+        if self.launch_log and not self.ready:
+            self.emit({"type": "error", "text": "The free GPU did not start: " + " ".join(self.launch_log)[:600]})
         self.set_state("exited")
         self.emit({"type": "status", "state": "exited", "detail": f"process exited code {rc}"})
         self.should_exit.set()
@@ -243,6 +368,23 @@ class Runner:
             if ev["fields"].get("commands"):
                 adapters.save_commands(self.meta["harness"], ev["fields"]["commands"])
             return True
+        if t == "_model":
+            # A switch waiting for the next start: this is still the old model.
+            if ev["model"] != self.meta.get("active_model") and not self.restart_child:
+                self.model_changed(ev["model"], chosen=False)
+            return True
+        if t == "_commands":
+            catalog.save_session_commands(self.sid, ev["commands"])
+            return True
+        if t == "_control":
+            self.on_control(ev["response"])
+            return True
+        if t == "_limits":
+            if self.meta["harness"] in catalog.CLAUDE_HARNESSES:
+                usage = catalog.save_rate_limit(self.meta["harness"], ev["info"])
+                if usage:
+                    self.emit({"type": "limits", "usage": usage})
+            return True
         if t == "_result_text":
             # Local slash commands (/cost, /context...) answer only in the
             # final result record, with no assistant message.
@@ -252,17 +394,18 @@ class Runner:
         return t.startswith("_")
 
     def send_long_lived(self, text, attachments):
-        if self.child is None or self.child.poll() is not None:
+        if self.restart_child and self.child_alive():
+            self.stop_child()
+        if not self.child_alive():
             self.start_long_lived()
         fn = adapters.agy_input_line if self.meta["harness"] == "agy" else adapters.claude_input_line
-        self.pc_interrupted = False
+        self.interrupted = False
         if self.on_pc:
             attachments = self.pc_attachments(attachments)
         self.set_state("running")
-        self.turn_text = False
+        self.turn_text = self.turn_error = False
         self.turn_n += 1
-        self.child.stdin.write(fn(text, attachments))
-        self.child.stdin.flush()
+        self.write_child(fn(text, attachments))
 
     def pc_attachments(self, attachments):
         """Images go inline (read from the box); other files are copied to
@@ -350,34 +493,39 @@ class Runner:
     # ---------------- interrupt ----------------
 
     def interrupt(self):
-        # A PC turn is interrupted in-band, like the Claude SDK does it:
-        # SIGINT would only kill the local ssh and with it the PC process.
-        # (A `!cmd` on the PC has stdin=DEVNULL and falls through to SIGINT.)
-        if self.on_pc and self.child is not None and self.child.stdin and self.child.poll() is None:
+        # Claude Code is interrupted in-band, like its SDK does it: the turn
+        # stops but the process, and on the PC the ssh link, stay up.
+        # (A `!cmd` has stdin=DEVNULL and falls through to SIGINT.)
+        if self.family and self.child_alive():
+            if not self.busy:
+                return
+            if self.meta["harness"] == "khermes" and not self.ready:
+                # Nothing is listening until the GPU is up: drop the launch.
+                # The GPU kernel stops by itself when nobody uses it.
+                self.stop_child(now=True)
+                self.emit({"type": "system", "text": "Stopped"})
+                self.turn_done()
+                return
             try:
-                self.child.stdin.write(json.dumps({"type": "control_request", "request_id": new_id(),
-                                                   "request": {"subtype": "interrupt"}}) + "\n")
-                self.child.stdin.flush()
-                self.pc_interrupted = True
-                self.emit({"type": "system", "text": "interrupted current turn"})
+                self.interrupted = True
+                self.control(new_id(), {"subtype": "interrupt"})
+                self.emit({"type": "system", "text": "Stopped"})
                 return
             except (OSError, ValueError):
                 pass
         if self.child_pgid:
             try:
                 os.killpg(self.child_pgid, signal.SIGINT)
-                self.emit({"type": "system", "text": "interrupted current turn"})
+                self.emit({"type": "system", "text": "Stopped"})
             except ProcessLookupError:
                 pass
 
     # ---------------- main loop ----------------
 
     def run(self):
-        resuming = bool(self.meta.get("native_session_id"))
-        self.emit({"type": "system", "text": "runner resumed session" if resuming else "runner started"})
-        if self.on_pc:
-            self.emit({"type": "system", "text": f"Claude Code runs on the PC in {self.meta['cwd']} (first reply takes ~15s)"})
-        self.set_state("idle")
+        # `runner` tells helmd which inbox ops this process understands.
+        self.set_state("idle", runner=2)
+        self.emit({"type": "status", "state": "idle", "detail": None})
         threading.Thread(target=self.inbox_loop, daemon=True).start()
 
         long_lived = self.meta["harness"] in adapters.LONG_LIVED
@@ -392,7 +540,11 @@ class Runner:
                 self.set_state("running")
                 self.emit({"type": "status", "state": "running", "detail": None})
                 try:
-                    if text.startswith("!") and len(text.strip()) > 1:
+                    model_cmd = MODEL_CMD.match(text) if catalog.model_info(self.meta["harness"]) else None
+                    if model_cmd:
+                        self.set_model(model_cmd.group(1))
+                        self.turn_done()
+                    elif text.startswith("!") and len(text.strip()) > 1:
                         self.run_shell(text[1:].strip())
                         self.turn_done()
                     elif long_lived:

@@ -47,40 +47,27 @@ human-readable transcript to the pane so `tmux attach -t hx-<id>` works.
 
 ### Harness object (`GET /harnesses`)
 ```json
-{ "id": "claude", "name": "Claude Code", "command": "claude",
-  "supports_profiles": false, "profiles": [], "available": true,
-  "models": [], "default_model": null, "note": null }
+{ "id": "claude", "name": "Claude Code", "command": "claude", "available": true,
+  "host": "box", "note": null, "default_cwd": "C:/Users/…",
+  "models": ["claude-opus-5-6"], "default_model": "claude-opus-5-6",
+  "model_info": [{ "id": "claude-opus-5-6", "name": "Opus 5.6", "note": "Best for hard work" }],
+  "default_model_name": "Opus 5.6", "supports_profiles": false, "profiles": [] }
 ```
-v1 harness ids: `claude`, `ds`, `cc`, `agy`, `codex` (later additions below). `codex` has
-`supports_profiles: true` and `profiles` = cx profile names (from `cx ls`).
-`dsh` is listed with `available: false, note: "phase 2"`.
+New chats can use four harnesses: `claude` (Claude Code), `pc` (Claude Code PC),
+`ds` (DS) and `khermes`. Chats made with a retired one (`cc`, `agy`, `codex`,
+`glm`, `dsv`, `sukuna`, `venice`, `api`) still open and resume.
+`default_cwd` is only on `pc`.
 
-Added harnesses (all claude-family, parsed by the claude NDJSON parser; each is
-a launcher that ends in `exec claude ... "$@"`, so Helm appends its stream-json
-flags to the launcher rather than reimplementing its env):
-- `glm`: GLM-5.3-Flash abliterated on Modal GPU burst (`/root/.local/bin/glm`,
-  which pins a warm container via `session.py run` for the session's life). Cold
-  start ~3 min; the `[burst-session]` banner lines arrive as `system` events.
-- `dsv`: DeepSeek-V4.1 abliterated on Modal GPU burst (`/root/.local/bin/dsv`).
-- `sukuna`: uncensored Venice model via the local LiteLLM proxy
-  (`/root/.local/bin/sukuna`), offensive-security profile, no refusals.
-- `venice`: any Venice model via `/usr/local/bin/v` (LiteLLM :8789,
-  `CLAUDE_CONFIG_DIR=~/.claude-venice`). `models` comes from `v --models`
-  (cached in `~/.helm/models-venice.json`, refreshed at most hourly, static
-  fallback); the chosen model is passed as `V_MODEL` in the launcher env.
-  `default_model` = `abliteration-abliterated-model-large-v2`. Paid per turn.
-- `api`: API/subscription models behind LiteLLM :4000 via
-  `/root/.local/bin/claude-burst` with `BURST_MODEL=<model>`. `models` = the
-  `/v1/models` ids minus `burst-*` (GPU harnesses), `pardalos-*`, `local-*`
-  (cached in `~/.helm/models-api.json`, hourly). `kbench-*` models also get
-  `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. `default_model` = `deepseek-v4-flash`.
+`models` is a list of ids and `model_info` the same list with names. Claude
+models are the newest version of each family that the CLI on that machine or
+`catalog.KNOWN_LATEST` knows. `models: []` means the model is fixed (khermes).
+A session stores a full model id; aliases such as `opus` are accepted and
+resolved. An unknown model is a 400.
 
-Model selection: a harness with a non-empty `models` list honours
-`Session.model` (`null`/empty = `default_model`, else the harness default):
-`claude` and `agy` via `--model`, `codex` via `-m` (list from
-`~/.codex/models_cache.json`, default from `~/.codex/config.toml`), `venice`
-and `api` via the env vars above. Harnesses with `models: []` (ds, cc, glm,
-dsv, sukuna) have the model fixed by their launcher.
+Session objects also carry `active_model` (what the chat runs on now) and
+`model_label` (its name, "Opus 5.6"). Changing the model keeps the
+conversation: Claude Code switches live, DS restarts before the next message.
+The result arrives as a `model` event.
 
 ## Event stream
 Events are append-only, numbered by `seq` (1-based, per session). Each line in
@@ -102,7 +89,9 @@ Types:
 | `status` | `state` (`running`/`idle`/`exited`), `detail` | turn started/finished, process exit |
 | `usage` | `input_tokens`, `output_tokens`, `cost_usd` (nullable) | end-of-turn usage |
 | `error` | `text` | harness or runner error, show as red system bubble |
-| `system` | `text` | informational (session started, resumed, model name) |
+| `system` | `text`, `kind?` | informational; `kind` is `cleared`, `compacted` or `model` when it marks one of those |
+| `model` | `model`, `label` | the chat now runs on this model |
+| `limits` | `usage` | account usage changed; same object as one entry of `GET /usage` |
 
 Clients render `assistant_delta` progressively and, when `assistant` with the
 same `msg_id` arrives, replace the bubble text. Deltas are optional; a harness
@@ -122,11 +111,12 @@ that only emits final `assistant` events is valid.
 | POST | `/sessions/{id}/messages` | `{text, attachments?: [path], client_id?}` | `{"ok":true,"queued":bool,"revived":bool}`; sent mid-turn it is queued, not rejected. `revived` means the chat's runner was dead and was restarted to take this message (a `status` event `state:"starting"`, detail `"runner was not running; restarted on send"`, is streamed first, so clients can show "Reconnecting…") |
 | DELETE | `/sessions/{id}/queue/{queue_id}` | | `{"ok":true}`, cancel one queued message |
 | DELETE | `/sessions/{id}/queue` | | `{"ok":true}`, cancel all queued messages |
-| GET | `/sessions/{id}/commands` | | `{"commands":[name],"shell":true}`, slash commands for `/` completion |
+| GET | `/sessions/{id}/commands` | | `{"commands":[name],"details":[Command],"shell":true}`, see Queue and commands |
 | POST | `/sessions/{id}/interrupt` | | `{"ok":true}` (SIGINT to current turn) |
 | POST | `/sessions/{id}/resume` | | `Session` (restart runner in tmux for an exited session, resuming native_session_id) |
 | POST | `/upload` | multipart `file`, form `session_id` | `{"path": "/root/.helm/sessions/<id>/uploads/<name>"}` (an existing name gets a `-1`, `-2` suffix) |
 | GET | `/dirs?path=/root/projects` | | `{"path", "entries":[{"name","is_dir"}]}` (dirs only, for cwd picker). A Windows path (`C:/...`) lists that folder **on the PC** and adds `parent` and `host:"pc"`; 404 if missing, 503 if the PC is offline |
+| GET | `/usage` | | `{harness: {"windows":[{id:"week"\|"session", name, used (0-1), resets_at}], "note", "updated"}}`; harnesses with no reading yet are missing |
 | GET | `/quota` | | raw JSON from `quota-axi --json` if available, else `{}` |
 
 ## Box remote control
@@ -181,8 +171,8 @@ Paths are Windows paths with forward slashes and an upper-case drive
 that is offline answers **503** (`PC unreachable`), a slow answer **504**.
 
 ### Claude Code on the PC: harness `pc`
-`GET /harnesses` lists `{"id":"pc","name":"Claude Code · PC","host":"pc",
-"default_cwd":"C:/Users/ennyo","models":["sonnet","haiku","opus"], "available":<PC online>}`.
+`GET /harnesses` lists `{"id":"pc","name":"Claude Code PC","host":"pc",
+"default_cwd":"C:/Users/ennyo","available":<PC online>}`.
 Every harness object now carries `host` (`"box"` or `"pc"`). Clients pick the
 `cwd` with `/dirs?path=C:/...` (PC folders) when the harness's host is `pc`.
 
@@ -258,6 +248,10 @@ restart) and are fed in order as each turn ends. `client_id` is an opaque id
 the client picks so it can match its optimistic bubble to `queued`/`user`.
 
 Message text is interpreted by its first character:
+- A `Command` is `{name, description, hint, group, run, choices}`. `run` tells the
+  client what a tap does: `now` sends it, `choices` offers `choices` as the
+  argument, `text` needs typing first, `model` opens the model picker.
+- `/clear` and `/compact` have no reply; they give a `system` event with a `kind`.
 - `/name args` is passed to the harness unchanged (Claude runs it as a slash
   command; output of local commands like `/cost` arrives as an `assistant` event).
 - `!cmd` runs `bash -lc cmd` in the session cwd on the box, not through the
