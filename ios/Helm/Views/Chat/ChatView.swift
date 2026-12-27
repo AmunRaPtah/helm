@@ -238,9 +238,11 @@ private struct ChatScroll: View {
 
     private func jumpDown(_ proxy: ScrollViewProxy) {
         follower.jump()
-        withHelmAnimation(HelmMotion.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
+        // Not animated: rows measured on the way down send the animation past the end,
+        // and the thread is blank until the next scroll.
+        proxy.scrollTo("bottom", anchor: .bottom)
         Task { @MainActor in
-            // Rows measured on the way down can leave the animation short of the end, or past it.
+            // The row just sent, or the keyboard, can still move the end.
             try? await Task.sleep(nanoseconds: 450_000_000)
             if follower.following, follower.isOffBottom { proxy.scrollTo("bottom", anchor: .bottom) }
         }

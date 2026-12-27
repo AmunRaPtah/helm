@@ -70,6 +70,8 @@ extension View {
 
 /// Scrolls the list of a root screen to the very top. A ScrollViewReader can only
 /// aim at a row, which leaves the large title collapsed.
+/// Also tells the navigation bar which list to follow. With a search field SwiftUI
+/// often misses that at launch, and the large title then stays on top of the rows.
 private struct ScrollProbe: UIViewControllerRepresentable {
     let tick: Int
 
@@ -82,6 +84,7 @@ private struct ScrollProbe: UIViewControllerRepresentable {
 
 private final class ProbeController: UIViewController {
     private var tick: Int
+    private var linking: Task<Void, Never>?
 
     init(tick: Int) {
         self.tick = tick
@@ -95,6 +98,31 @@ private final class ProbeController: UIViewController {
         super.viewDidLoad()
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        linking?.cancel()
+        // The list can arrive, or SwiftUI can clear the link, a little later.
+        linking = Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                guard let self, !Task.isCancelled else { return }
+                self.linkBar()
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        linking?.cancel()
+    }
+
+    private func linkBar() {
+        guard let root = navigationController?.viewControllers.first, view.isDescendant(of: root.view),
+              let scroll = Self.mainScrollView(in: root.view), root.contentScrollView(for: .top) !== scroll
+        else { return }
+        root.setContentScrollView(scroll, for: .top)
     }
 
     func update(tick: Int) {

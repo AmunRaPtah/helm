@@ -213,6 +213,8 @@ final class ScreenTour: XCTestCase {
         // All the way down and at rest: a tap on a coasting list only stops it.
         for _ in 0..<4 { again.swipeUp() }
         Thread.sleep(forTimeInterval: 1)
+        let bar = again.navigationBars.firstMatch.frame.height
+        XCTAssertLessThan(bar, 70, "the large title stays on top of the rows")
         toggle.tap()
         let opened = expectation(for: NSPredicate(format: "value == 'Expanded'"), evaluatedWith: toggle)
         wait(for: [opened], timeout: 3)
@@ -356,7 +358,13 @@ final class ScreenTour: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH 'Pending'")).firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 4), "the message is not marked as waiting")
         shoot("81-pending", after: 1)
-        XCTAssertTrue(waiting.isHittable, "the waiting message is off screen")
+        // The thread used to go blank a moment after the jump down.
+        for second in 1...3 {
+            let shown = waiting.exists && waiting.isHittable
+            XCTAssertTrue(shown, "the waiting message is off screen after \(second)s: "
+                          + "\(waiting.exists ? waiting.frame : .zero), field \(field.frame)")
+            Thread.sleep(forTimeInterval: 1)
+        }
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 60), "the message never goes out by itself")
         shoot("82-back-online", after: 0)
         XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "the notice stays after reconnecting")
