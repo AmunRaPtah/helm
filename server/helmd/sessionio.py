@@ -31,6 +31,36 @@ def read_meta(sid: str) -> Optional[dict]:
             return None
 
 
+_meta_cache: dict = {}  # sid -> (file stamp, meta)
+
+
+def _stamp(st) -> tuple:
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def read_meta_cached(sid: str) -> Optional[dict]:
+    """read_meta for the chat list, which wants every chat on every poll: an
+    unchanged file costs one stat instead of an open, a lock and a parse."""
+    p = config.meta_path(sid)
+    try:
+        hit = _meta_cache.get(sid)
+        if hit and hit[0] == _stamp(p.stat()):
+            return dict(hit[1])
+        with open(p, "r") as fh:
+            _lock(fh)
+            st = os.fstat(fh.fileno())
+            meta = json.load(fh)
+    except FileNotFoundError:
+        _meta_cache.pop(sid, None)
+        return None
+    except json.JSONDecodeError:
+        return None
+    # A file written a moment ago could change again within the same mtime tick.
+    if time.time() - st.st_mtime > 0.5:
+        _meta_cache[sid] = (_stamp(st), meta)
+    return dict(meta)
+
+
 def write_meta(sid: str, meta: dict) -> None:
     p = config.meta_path(sid)
     tmp = p.with_suffix(".tmp")

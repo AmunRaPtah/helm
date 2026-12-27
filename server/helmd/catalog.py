@@ -87,7 +87,23 @@ def _split(model):
     return (m.group(1), tuple(int(x) for x in m.group(2).split("-"))) if m else None
 
 
+_models_cache = {}  # harness -> (catalog file stamp, models)
+
+
 def _claude_models(harness):
+    """Asked for once per chat in the list, so parsed once per catalog change."""
+    try:
+        st = _path(harness).stat()
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        stamp = None
+    hit = _models_cache.get(harness)
+    if hit is None or hit[0] != stamp:
+        hit = _models_cache[harness] = (stamp, _build_claude_models(harness))
+    return [dict(m) for m in hit[1]]
+
+
+def _build_claude_models(harness):
     cat = _read(_path(harness)) or {}
     best = {}
     for mid in KNOWN_LATEST + [m.get("resolved") or "" for m in cat.get("models", [])]:
