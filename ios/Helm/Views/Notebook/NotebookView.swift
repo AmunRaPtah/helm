@@ -660,7 +660,7 @@ struct NotebookSourceView: View {
             // Lazy rows are measured as they appear, so aim twice.
             for wait in [80, 250] {
                 try await Task.sleep(for: .milliseconds(wait))
-                proxy.scrollTo(NotebookPart.anchor(seq), anchor: .center)
+                proxy.scrollTo(NotebookPart.anchor(seq), anchor: .top)
             }
         } catch is CancellationError {
         } catch { self.error = APIClient.describe(error) }
