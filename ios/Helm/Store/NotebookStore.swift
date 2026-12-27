@@ -258,11 +258,18 @@ final class NotebookStore {
                 if d.rev == nil {
                     // The box already had this note, with text that isn't from here.
                     if !(before + [mark]).contains(NoteDraft.mark(saved.title, saved.body)) { return clash(saved) }
-                    // An earlier try got through, and the note was pinned or moved here since.
-                    if saved.pinned != d.pinned || saved.book != d.book || saved.section != d.section {
-                        let moved = try? await api.updateNote(id, ["pinned": .bool(d.pinned), "rev": .number(Double(saved.rev)),
-                                                                   "book": d.book.map(JSONValue.string) ?? .null,
-                                                                   "section": d.section.map(JSONValue.string) ?? .null])
+                    // An earlier try got through, and the note was pinned or moved here since. Any
+                    // other difference was made on another device and stays.
+                    var fields: [String: JSONValue] = [:]
+                    let arranged = d.arranged ?? []
+                    if arranged.contains("pinned"), saved.pinned != d.pinned { fields["pinned"] = .bool(d.pinned) }
+                    if arranged.contains("book"), saved.book != d.book || saved.section != d.section {
+                        fields["book"] = d.book.map(JSONValue.string) ?? .null
+                        fields["section"] = d.section.map(JSONValue.string) ?? .null
+                    }
+                    if !fields.isEmpty {
+                        fields["rev"] = .number(Double(saved.rev))
+                        let moved = try? await api.updateNote(id, fields)
                         guard mine == era else { return }
                         if let moved { saved = moved }
                     }
@@ -274,6 +281,7 @@ final class NotebookStore {
                 if d.rev == nil {
                     texts[id]?.book = saved.book
                     texts[id]?.section = saved.section
+                    texts[id]?.pinned = saved.pinned
                 }
                 if var now = drafts[id] {
                     if landed, now.title == d.title, now.body == d.body {
@@ -331,6 +339,10 @@ final class NotebookStore {
     private func setSent(_ id: String, _ marks: [String]) {
         texts[id]?.sent = marks
         drafts[id]?.sent = marks
+        if marks.isEmpty {
+            texts[id]?.arranged = nil
+            drafts[id]?.arranged = nil
+        }
         saveDrafts()
     }
 
@@ -424,8 +436,10 @@ final class NotebookStore {
             try await quiet(id)
             guard isCurrent(api) else { return }
             let from = notes[id]?.book
-            if var t = texts[id], t.rev == nil {
+            // After a restart an unsent note is only in `drafts` until it is opened.
+            if var t = texts[id] ?? drafts[id], t.rev == nil {
                 local(&t)
+                if !t.sent.isEmpty { t.arranged = (t.arranged ?? []).union(fields.keys) }
                 texts[id] = t
                 if drafts[id] != nil { drafts[id] = t }
                 saveDrafts()

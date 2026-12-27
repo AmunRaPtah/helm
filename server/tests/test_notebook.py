@@ -201,9 +201,27 @@ class Sources(Case):
             self.assertEqual(sum(len(t) for _, t in nt._pdf(b"x")), 4000)
 
     def test_unclosed_tags_do_not_stall_the_reader(self):
-        t = time.monotonic()
+        t = time.process_time()
         nt._html("<svg>" * 40_000 + "</nav>" * 40_000)
-        self.assertLess(time.monotonic() - t, 5)
+        self.assertLess(time.process_time() - t, 5)
+
+    def test_menus_are_left_out_and_content_is_not(self):
+        def text(html):
+            return nt._html(html)[1][0][1]
+
+        def links(word, n):
+            return "<ul>" + "".join('<li><a href="#">%s %d</a></li>' % (word, i) for i in range(n)) + "</ul>"
+        prose = "<p>" + "Real words here. " * 60 + "</p>"
+        page = text(links("Lang", 12) + "<p>Then</p>" + links("Few", 2) + prose + links("Country", 12))
+        self.assertNotIn("Lang", page)
+        self.assertEqual((page.count("Then"), page.count("Few"), page.count("Country")), (1, 2, 12))
+        self.assertEqual(text("<h1>Drugs</h1>" + links("Drug", 20)).count("Drug "), 20)
+        steps = "".join("<p>Add %d mg buffer</p>" % i for i in range(10))
+        for a in ("<a name=top>", "<a href=x>"):
+            self.assertEqual(text(a + "<p>Intro</p>" + steps + prose).count("mg buffer"), 10)
+        self.assertNotIn("Skip", text("<div>Skip</div><main>" + prose + "</main><div>Skip</div>"))
+        self.assertIn("Outside", text("<main></main><p>Outside</p>"))
+        self.assertIn("Article", text("<main>" + prose + "</main><article>Article " + prose * 5 + "</article>"))
 
     def test_text_inside_a_form_is_kept(self):
         self.assertEqual(nt.split(nt._html("<form><p>The whole page</p><button>Go</button></form>")[1]), [(None, "The whole page")])

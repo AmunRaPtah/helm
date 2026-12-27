@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, catalog, config, control, drop, files, mission, notebook_api, pc, previews, reaper, sessionio, titles
+from . import adapters, box, catalog, config, control, drop, files, mission, notebook_ai, notebook_api, pc, previews, reaper, sessionio, titles
 from .harnesses import HARNESS_IDS, get_harnesses
 from .idgen import new_id
 
@@ -107,6 +107,7 @@ def on_startup():
     config.load_token()  # fail fast if missing
     reaper.start_background()
     control.start_background()
+    notebook_ai.warm()  # the vault takes over a minute, so not at the first question
     # Reconcile: any session claiming to be alive but with no tmux session
     # behind it (e.g. the box rebooted) is marked exited.
     if not config.SESSIONS_DIR.exists():

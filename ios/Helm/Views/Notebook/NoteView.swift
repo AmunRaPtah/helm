@@ -23,7 +23,7 @@ struct NoteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let theirs = notebook.conflicts[id] { ConflictCard(theirs: theirs).padding(HelmSpace.lg) }
+            if let theirs = notebook.conflicts[id] { ConflictCard(theirs: theirs, mine: notebook.drafts[id]).padding(HelmSpace.lg) }
             else if let p = notebook.problems[id], p.refused {
                 HelmErrorCard(message: "Not saved to the box: \(p.message)", retry: { await notebook.retry(id, store.api) })
                     .padding(HelmSpace.lg)
@@ -217,6 +217,19 @@ struct NoteView: View {
 private struct ConflictCard: View {
     @Environment(AppStore.self) private var store
     let theirs: NoteFull
+    let mine: NoteDraft?
+    @State private var reading = false
+
+    /// Starts at the first line that differs, so the preview shows what is at stake.
+    private var preview: String {
+        if theirs.body.isEmpty { return "The other version is empty." }
+        guard let mine else { return theirs.body }
+        let other = theirs.body.components(separatedBy: "\n"), own = mine.body.components(separatedBy: "\n")
+        guard let at = other.indices.first(where: { $0 >= own.count || other[$0] != own[$0] }) else {
+            return other.count < own.count ? "The other version ends earlier." : "The text is the same."
+        }
+        return (at > 0 ? "\u{2026}\n" : "") + other[at...].joined(separator: "\n")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HelmSpace.sm) {
@@ -224,10 +237,19 @@ private struct ConflictCard: View {
                   systemImage: "exclamationmark.triangle")
                 .font(HelmFont.subhead.weight(.semibold))
                 .foregroundStyle(HelmColor.warning)
-            Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
+            if theirs.title != mine?.title {
+                Text("Title: \(theirs.title.isEmpty ? "none" : theirs.title)")
+                    .font(HelmFont.caption.weight(.semibold))
+                    .foregroundStyle(HelmColor.textPrimary)
+                    .lineLimit(2)
+            }
+            Text(preview)
                 .font(HelmFont.caption)
                 .foregroundStyle(HelmColor.textSecondary)
                 .lineLimit(4)
+            Button { reading = true } label: { choice("Read the other version") }
+                .font(HelmFont.subhead)
+                .foregroundStyle(HelmColor.lime)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: HelmSpace.lg) { choices }
                 VStack(alignment: .leading, spacing: 0) { choices }
@@ -236,14 +258,40 @@ private struct ConflictCard: View {
             .foregroundStyle(HelmColor.lime)
         }
         .missionCard()
+        .sheet(isPresented: $reading) { full }
+    }
+
+    private var full: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: HelmSpace.md) {
+                    if !theirs.title.isEmpty { Text(theirs.title).font(HelmFont.body.weight(.semibold)) }
+                    Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
+                        .font(HelmFont.body)
+                        .textSelection(.enabled)
+                }
+                .foregroundStyle(HelmColor.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(HelmSpace.lg)
+            }
+            .helmScreen()
+            .navigationTitle("Other version")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { reading = false } } }
+        }
+    }
+
+    /// Finishes a word still being composed, so the choice covers all that was typed.
+    private func endTyping() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     @ViewBuilder private var choices: some View {
-        Button { Task { await NotebookStore.shared.keepMine(theirs.id, store.api) } } label: { choice("Keep mine") }
+        Button { endTyping(); Task { await NotebookStore.shared.keepMine(theirs.id, store.api) } } label: { choice("Keep mine") }
         if theirs.deleted == nil {
-            Button { NotebookStore.shared.useOther(theirs.id) } label: { choice("Use the other") }
+            Button { endTyping(); NotebookStore.shared.useOther(theirs.id) } label: { choice("Use the other") }
         }
-        Button { Task { await NotebookStore.shared.keepBoth(theirs.id, store.api) } } label: { choice("Keep both") }
+        Button { endTyping(); Task { await NotebookStore.shared.keepBoth(theirs.id, store.api) } } label: { choice("Keep both") }
     }
 
     private func choice(_ label: String) -> some View {
@@ -312,9 +360,17 @@ private struct NoteTextView: UIViewRepresentable {
     func updateUIView(_ v: UITextView, context: Context) {
         context.coordinator.parent = self
         controller.view = v
-        guard v.text != text, v.markedTextRange == nil else { return }
+        let c = context.coordinator
+        guard v.text != text else { return c.known = text }
+        // A word being composed is left alone, unless the note itself was replaced: typing on
+        // would then put the old text over the new version.
+        guard v.markedTextRange == nil || text != c.known else { return }
         let at = v.selectedRange.location
+        c.replacing = true
+        if v.markedTextRange != nil { v.unmarkText() }
         v.text = text
+        c.replacing = false
+        c.known = text
         v.selectedRange = NSRange(location: min(at, (text as NSString).length), length: 0)
     }
 
@@ -326,9 +382,19 @@ private struct NoteTextView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteTextView
-        init(_ p: NoteTextView) { parent = p }
+        /// The text last exchanged with the store.
+        var known: String
+        var replacing = false
+        init(_ p: NoteTextView) {
+            parent = p
+            known = p.text
+        }
 
-        func textViewDidChange(_ v: UITextView) { parent.changed(v.text) }
+        func textViewDidChange(_ v: UITextView) {
+            guard !replacing else { return }
+            known = v.text
+            parent.changed(v.text)
+        }
 
         func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText s: String) -> Bool {
             guard s == "\n", range.length == 0, v.markedTextRange == nil,
