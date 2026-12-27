@@ -8,29 +8,6 @@ enum SessionState: String, Codable {
     }
 }
 
-enum PermissionMode: String, CaseIterable, Identifiable, Codable {
-    case bypass, acceptEdits, `default`, plan
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .bypass: return "Bypass"
-        case .acceptEdits: return "Accept edits"
-        case .default: return "Ask"
-        case .plan: return "Plan"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .bypass: return "bolt.shield"
-        case .acceptEdits: return "pencil.and.outline"
-        case .default: return "hand.raised"
-        case .plan: return "list.bullet.clipboard"
-        }
-    }
-}
-
 /// The tool call a running chat is on.
 struct SessionStep: Codable, Hashable {
     var name: String
@@ -44,9 +21,12 @@ struct Session: Codable, Identifiable, Hashable {
     var title: String
     var harness: String
     var profile: String?
+    /// The model asked for.
     var model: String?
+    /// The model answering right now, and its name ("Opus 5.6").
+    var activeModel: String?
+    var modelLabel: String?
     var cwd: String
-    var permission: String
     var state: SessionState
     var created: Double
     var updated: Double
@@ -73,8 +53,9 @@ struct Session: Codable, Identifiable, Hashable {
         harness = json["harness"]?.string ?? "unknown"
         profile = json["profile"]?.string
         model = json["model"]?.string
+        activeModel = json["active_model"]?.string
+        modelLabel = json["model_label"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         cwd = json["cwd"]?.string ?? ""
-        permission = json["permission"]?.string ?? "bypass"
         state = SessionState(lenient: json["state"]?.string)
         created = json["created"]?.double ?? 0
         updated = json["updated"]?.double ?? created
@@ -100,8 +81,10 @@ struct Session: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, harness, profile, model, cwd, permission, state, created, updated, tmux, host, category
+        case id, title, harness, profile, model, cwd, state, created, updated, tmux, host, category
         case pinned, archived, preview, step
+        case activeModel = "active_model"
+        case modelLabel = "model_label"
         case titleSource = "title_source"
         case lastSeq = "last_seq"
         case nativeSessionId = "native_session_id"
@@ -114,8 +97,9 @@ struct Session: Codable, Identifiable, Hashable {
         try c.encode(harness, forKey: .harness)
         try c.encodeIfPresent(profile, forKey: .profile)
         try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(activeModel, forKey: .activeModel)
+        try c.encodeIfPresent(modelLabel, forKey: .modelLabel)
         try c.encode(cwd, forKey: .cwd)
-        try c.encode(permission, forKey: .permission)
         try c.encode(state.rawValue, forKey: .state)
         try c.encode(created, forKey: .created)
         try c.encode(updated, forKey: .updated)
@@ -129,6 +113,20 @@ struct Session: Codable, Identifiable, Hashable {
         try c.encode(archived, forKey: .archived)
         try c.encodeIfPresent(preview, forKey: .preview)
         try c.encodeIfPresent(step, forKey: .step)
+    }
+
+    /// What a model switch changes, edited as one value.
+    struct ModelChoice: Equatable {
+        var id: String?
+        var label: String?
+    }
+
+    var modelChoice: ModelChoice {
+        get { ModelChoice(id: activeModel ?? model, label: modelLabel) }
+        set {
+            activeModel = newValue.id
+            modelLabel = newValue.label
+        }
     }
 
     /// Said before every delete: it cannot be undone.
@@ -153,23 +151,12 @@ struct Session: Codable, Identifiable, Hashable {
         return "~" + cwd[r.upperBound...]
     }
 
-    /// Agent and model as people say them: "Claude Opus 5.6", "Codex gpt-5.4".
-    var agentLabel: String {
-        let agent = HarnessStyle.of(harness).shortName
-        guard var m = model?.trimmingCharacters(in: .whitespaces), !m.isEmpty, m.lowercased() != "default" else { return agent }
-        guard ["claude", "pc"].contains(harness.lowercased()) else { return "\(agent) \(m)" }
-        if let bracket = m.firstIndex(of: "[") { m = String(m[..<bracket]) }
-        var words: [String] = []
-        var version: [String] = []
-        for part in m.split(separator: "-") where part.lowercased() != "claude" {
-            if part.allSatisfy(\.isNumber) {
-                if part.count < 5 { version.append(String(part)) } // longer is a release date
-            } else {
-                words.append(part.prefix(1).uppercased() + part.dropFirst())
-            }
-        }
-        if !version.isEmpty { words.append(version.joined(separator: ".")) }
-        return ([agent] + words).joined(separator: " ")
+    /// The model as people say it. Nil when nothing is known about it.
+    var modelName: String? {
+        if let modelLabel { return modelLabel }
+        guard let m = (activeModel ?? model)?.trimmingCharacters(in: .whitespaces),
+              !m.isEmpty, m.lowercased() != "default" else { return nil }
+        return m
     }
 
     var updatedDate: Date { Date(timeIntervalSince1970: updated) }

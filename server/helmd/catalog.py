@@ -326,7 +326,8 @@ def save_rate_limit(harness, info):
 def _kaggle():
     out = subprocess.run(["/root/projects/llm-burst/kaggle/kaggle-quota", "--json"],
                          capture_output=True, text=True, timeout=100).stdout
-    q = json.loads(out)
+    # The Kaggle CLI prints upgrade warnings on stdout ahead of the JSON.
+    q = json.loads(next(l for l in out.splitlines() if l.startswith("{")))
     gpu = q["gpu"]
     resets = None
     if q.get("refresh"):

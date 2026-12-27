@@ -1,17 +1,20 @@
 import SwiftUI
 
-/// Grants, jobs, campaign and checklist items, filtered by stage and source,
-/// soonest deadline first.
+/// Every application in one area, filtered by stage and group, soonest
+/// deadline first.
 struct MissionOppsView: View {
     @Environment(AppStore.self) private var store
     @State private var mission = MissionStore.shared
     @State private var stage: OppStage
-    @State private var source: String?
+    @State private var group: String?
     @State private var query = ""
 
+    private let area: OppArea
+
     init(initial: OppFilter) {
+        area = initial.area
         _stage = State(initialValue: initial.stage)
-        _source = State(initialValue: initial.source)
+        _group = State(initialValue: initial.group)
     }
 
     var body: some View {
@@ -22,16 +25,18 @@ struct MissionOppsView: View {
             }
         }
         .helmScreen()
-        .navigationTitle(source.map(MissionStyle.sourceTitle) ?? "Opportunities")
+        .navigationTitle(group ?? areaTitle)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Title, organisation, note")
         .safeAreaInset(edge: .top, spacing: 0) {
             StageChips(stage: $stage, counts: stageCounts)
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { sourceMenu }
+            if groups.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) { groupMenu }
+            }
         }
-        .onChange(of: source) { Haptics.selection() }
+        .onChange(of: group) { Haptics.selection() }
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
     }
@@ -56,31 +61,34 @@ struct MissionOppsView: View {
         return "No items under \u{201C}\(stage.title)\u{201D} right now."
     }
 
-    private var sourceMenu: some View {
+    private var areaTitle: String { area == .job ? "Job applications" : "Opportunities" }
+
+    private var groupMenu: some View {
         Menu {
-            Picker("Source", selection: $source) {
-                Text("All sources").tag(String?.none)
-                ForEach(MissionStyle.sources, id: \.self) { s in
-                    Text(MissionStyle.sourceTitle(s)).tag(String?.some(s))
-                }
+            Picker("Kind", selection: $group) {
+                Text("All kinds").tag(String?.none)
+                ForEach(groups, id: \.self) { Text($0).tag(String?.some($0)) }
             }
         } label: {
-            Image(systemName: source == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+            Image(systemName: group == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
-        .tint(source == nil ? HelmColor.textSecondary : HelmColor.lime)
-        .accessibilityLabel("Filter by source")
+        .tint(group == nil ? HelmColor.textSecondary : HelmColor.lime)
+        .accessibilityLabel("Filter by kind")
+        .accessibilityIdentifier("opp-group-menu")
     }
 
     private var headerTitle: String {
-        guard let source else { return stage.title }
-        return "\(MissionStyle.sourceTitle(source)) \u{00B7} \(stage.title)"
+        group.map { "\($0): \(stage.title)" } ?? stage.title
     }
 
-    /// Opps from the chosen source (before the stage filter), for chip counts.
+    private var inArea: [MissionOpp] { (mission.data?.opps ?? []).filter { $0.area == area } }
+
+    private var groups: [String] { Set(inArea.map(\.group)).subtracting([""]).sorted() }
+
+    /// Applications of the chosen kind (before the stage filter), for chip counts.
     private var sourced: [MissionOpp] {
-        let all = mission.data?.opps ?? []
-        guard let source else { return all }
-        return all.filter { $0.src == source }
+        guard let group else { return inArea }
+        return inArea.filter { $0.group == group }
     }
 
     private var stageCounts: [OppStage: Int] {
@@ -98,7 +106,7 @@ struct MissionOppsView: View {
 
     private static func matches(_ o: MissionOpp, _ q: String) -> Bool {
         if q.isEmpty { return true }
-        let hay = "\(o.title) \(o.org) \(o.kind) \(o.note)".lowercased()
+        let hay = "\(o.title) \(o.org) \(o.kind) \(o.note) \(o.step)".lowercased()
         return hay.contains(q)
     }
 
@@ -133,7 +141,7 @@ private struct StageChips: View {
     }
 }
 
-private struct OppRow: View {
+struct OppRow: View {
     @Environment(MissionNav.self) private var nav
     @Environment(\.openURL) private var openURL
     let opp: MissionOpp
@@ -186,6 +194,12 @@ private struct OppRowLabel: View {
                     .foregroundStyle(HelmColor.textPrimary)
                     .lineLimit(2)
                 meta
+                if !opp.step.isEmpty {
+                    Text(opp.step)
+                        .font(HelmFont.caption)
+                        .foregroundStyle(HelmColor.textSecondary)
+                        .lineLimit(2)
+                }
                 OppTags(opp: opp)
             }
             Spacer(minLength: 0)
@@ -225,8 +239,9 @@ private struct OppTags: View {
 
     var body: some View {
         HStack(spacing: HelmSpace.xs) {
-            HelmTag(text: MissionStyle.sourceTitle(opp.src))
+            HelmTag(text: opp.group.isEmpty ? MissionStyle.sourceTitle(opp.src) : opp.group)
             if !opp.stage.isEmpty { HelmTag(text: stageTitle, tint: stageTint) }
+            if let (title, tint) = outcome { HelmTag(text: title, tint: tint) }
             if !opp.fit.isEmpty { HelmTag(text: MissionStyle.sentence(opp.fit)) }
             ForEach(opp.flags.prefix(2), id: \.self) { f in
                 HelmTag(text: f)
@@ -242,6 +257,15 @@ private struct OppTags: View {
 
     private var stageTitle: String {
         OppStage(rawValue: opp.stage)?.title ?? MissionStyle.sentence(opp.stage)
+    }
+
+    private var outcome: (String, Color)? {
+        switch opp.outcome {
+        case "progress": return ("In progress", HelmColor.textPrimary)
+        case "won": return ("Won", HelmColor.success)
+        case "lost": return ("Not selected", HelmColor.muted)
+        default: return nil
+        }
     }
 
     private var stageTint: Color {
@@ -324,6 +348,7 @@ private struct OppFacts: View {
                 fact("Deadline", "\(d) (\(MissionDate.label(d)))", tint: MissionStyle.dueTint(opp.daysLeft))
             }
             if !opp.deadlineNote.isEmpty { fact("Note", opp.deadlineNote) }
+            if !opp.step.isEmpty { fact("Next", opp.step) }
             if !opp.amount.isEmpty { fact("Amount", opp.amount) }
             if !opp.kind.isEmpty { fact("Kind", opp.kind) }
             if let s = opp.score, s > 0 { fact("Score", String(format: "%.0f", s)) }

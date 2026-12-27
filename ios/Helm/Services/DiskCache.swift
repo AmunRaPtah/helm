@@ -60,6 +60,9 @@ enum DiskCache {
     static func loadMission() -> JSONValue? { load(JSONValue.self, from: url("mission.json")) }
     static func saveMission(_ v: JSONValue) { save(v, to: url("mission.json")) }
 
+    static func loadMissionGraph() -> JSONValue? { load(JSONValue.self, from: url("mission-graph.json")) }
+    static func saveMissionGraph(_ v: JSONValue) { save(v, to: url("mission-graph.json")) }
+
     static func loadEvents(_ id: String) -> EventLog? { load(EventLog.self, from: eventsURL(id)) }
     static func saveEvents(_ id: String, _ log: EventLog) { save(log, to: eventsURL(id)) }
 
@@ -142,6 +145,7 @@ enum DiskCache {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("sessions.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-graph.json"))
             try? FileManager.default.createDirectory(at: r.appendingPathComponent("events"), withIntermediateDirectories: true)
         }
     }

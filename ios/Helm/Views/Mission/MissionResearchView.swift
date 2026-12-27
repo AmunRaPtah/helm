@@ -19,7 +19,7 @@ struct MissionResearchView: View {
             }
         }
         .helmScreen()
-        .navigationTitle("Research")
+        .navigationTitle("Papers & dossiers")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await mission.loadFull(store.api) }
         .task { await mission.ensureFull(store.api) }
@@ -127,117 +127,5 @@ private struct DossierRow: View {
                        systemImage: "folder", chevron: false)
         }
         .contextMenu { MissionFolderActions(nav: nav, path: dossier.path) }
-    }
-}
-
-// MARK: - Tasks
-
-/// Every to-do from the task list (the Needs-you queue folds the low ones into one row).
-/// Tasks carry no status, only a due date and a priority, so those make the groups.
-struct MissionTasksView: View {
-    @Environment(AppStore.self) private var store
-    @State private var mission = MissionStore.shared
-
-    var body: some View {
-        List {
-            MissionLoadState(mission: mission)
-            if let tasks = mission.data?.tasks {
-                if tasks.isEmpty {
-                    MissionEmptyRow(title: "No tasks", message: "To-dos from the box show up here.",
-                                    systemImage: "checklist")
-                } else {
-                    ForEach(MissionTaskGroup.build(tasks)) { g in TaskGroupSection(group: g) }
-                }
-            }
-        }
-        .helmScreen()
-        .navigationTitle("Tasks")
-        .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await mission.loadFull(store.api) }
-        .task { await mission.ensureFull(store.api) }
-    }
-}
-
-/// Dated tasks by how soon they are due, then undated ones by priority.
-private struct MissionTaskGroup: Identifiable {
-    let title: String
-    let tasks: [MissionTask]
-    var id: String { title }
-
-    static func build(_ tasks: [MissionTask]) -> [MissionTaskGroup] {
-        var overdue: [MissionTask] = [], soon: [MissionTask] = [], later: [MissionTask] = []
-        var undated: [MissionTask] = []
-        for t in tasks {
-            guard let days = t.daysLeft else { undated.append(t); continue }
-            if days < 0 { overdue.append(t) } else if days <= 7 { soon.append(t) } else { later.append(t) }
-        }
-        var groups = [
-            MissionTaskGroup(title: "Overdue", tasks: byDate(overdue)),
-            MissionTaskGroup(title: "Due within a week", tasks: byDate(soon)),
-            MissionTaskGroup(title: "Due later", tasks: byDate(later)),
-        ]
-        for p in MissionPriority.allCases {
-            groups.append(MissionTaskGroup(title: "No date \u{00B7} \(p.rawValue) priority",
-                                           tasks: undated.filter { $0.priority == p }))
-        }
-        return groups.filter { !$0.tasks.isEmpty }
-    }
-
-    private static func byDate(_ tasks: [MissionTask]) -> [MissionTask] {
-        tasks.sorted { ($0.daysLeft ?? 0) < ($1.daysLeft ?? 0) }
-    }
-}
-
-private extension MissionTask {
-    var daysLeft: Int? { due.flatMap(MissionDate.daysFromToday) }
-}
-
-private struct TaskGroupSection: View {
-    let group: MissionTaskGroup
-
-    var body: some View {
-        Section {
-            ForEach(group.tasks) { t in TaskRow(task: t).helmRow() }
-        } header: {
-            HelmSectionHeader(title: group.title, trailing: "\(group.tasks.count)")
-        }
-    }
-}
-
-private struct TaskRow: View {
-    @Environment(MissionNav.self) private var nav
-    let task: MissionTask
-
-    var body: some View {
-        Button {
-            Haptics.tap()
-            nav.taskBody = task.asAttention
-        } label: {
-            VStack(alignment: .leading, spacing: HelmSpace.xxs) {
-                Text(task.title)
-                    .font(HelmFont.body)
-                    .foregroundStyle(HelmColor.textPrimary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                if let due = task.due { dueLine(due) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable)
-        .accessibilityIdentifier("task-\(task.id)")
-    }
-
-    /// Dated groups mix priorities, so the row says which one it is.
-    private func dueLine(_ due: String) -> some View {
-        HStack(spacing: HelmSpace.sm) {
-            Text("Due \(MissionDate.label(due))")
-                .foregroundStyle(MissionStyle.dueTint(MissionDate.daysFromToday(due)))
-            Text("\(MissionStyle.sentence(task.priority.rawValue)) priority")
-                .foregroundStyle(HelmColor.muted)
-        }
-        .font(HelmFont.caption)
-        .monospacedDigit()
-        .lineLimit(1)
     }
 }

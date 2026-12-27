@@ -12,7 +12,7 @@ import {
   T, invoke, api, h, put, icon, md, U, enc, toast, fail, modal, ask, kfmt, cid, tilde, hstyle, when, whenLong, clock, contextMenu,
   app, on, emit, settings, registerView, provideCommands, runTransfer, transferPct, isCancel, fileGlyph, isPcSession, uploadBytes, reducedMotion,
 } from "./core.js";
-import { store, loadHarnesses, harnessOf, refreshSessions, setConn, markSeen } from "./sessions.js";
+import { store, loadHarnesses, harnessOf, refreshSessions, setConn, markSeen, modelsOf, modelName, refreshUsage, noteUsage } from "./sessions.js";
 import { toolKind, oneLine, caption, scene, trail, stepSummary, toolBlock, toolChip, todoPlan, editsOf, planList, activityPhrase, idlePhrase, KIND_ICON } from "./tools.js";
 import { highlight, langOf } from "./highlight.js";
 
@@ -57,7 +57,7 @@ function mount(el) {
     title: h("div", { class: "ch-title" }),
     cat: h("button", { class: "cat-chip hidden", title: "Category (click to change)", onclick: (e) => chooseCategory(e) }),
     sub: h("div", { class: "ch-sub" }),
-    usage: h("button", { class: "usage-meter hidden", title: "Tokens and cost reported by this session" }),
+    usage: h("span", { class: "usage-meter hidden" }),
     model: h("button", { class: "model-chip", title: "Model (/model)", onclick: () => chooseModel() }),
     interrupt: h("button", { class: "btn small warn hidden", title: "Interrupt the running turn (Ctrl+.)", onclick: () => interrupt() }, icon("stop"), "Stop"),
     resume: h("button", { class: "btn small hidden", onclick: () => resume() }, icon("play"), "Resume"),
@@ -78,6 +78,7 @@ function mount(el) {
       h("div", { class: "composer" }, ui.slash, ui.chips,
         h("div", { class: "comp-row" },
           h("button", { class: "icon-btn", title: "Attach files", onclick: pickAttachments }, icon("attach")),
+          h("button", { class: "icon-btn", title: "Commands (/)", onmousedown: (e) => e.preventDefault(), onclick: () => toggleCommands() }, icon("command")),
           input,
           h("button", { class: "send-btn", title: "Send (Enter)", onclick: () => send() }, icon("send"))))));
   ui.body = h("div", { class: "chat-body" }, ui.scroll, ui.jump, ui.compWrap);
@@ -86,8 +87,8 @@ function mount(el) {
       h("div", { class: "ch-left" }, ui.badge, ui.pcBadge,
         h("div", { class: "ch-text" }, h("div", { class: "ch-line" }, ui.conn, ui.title, ui.cat), ui.sub)),
       h("div", { class: "ch-right" }, ui.usage, ui.model, ui.interrupt, ui.resume,
-        h("button", { class: "icon-btn", title: "Rename", onclick: () => rename() }, icon("pencil")),
-        h("button", { class: "icon-btn", title: "Stop or delete", onclick: () => removeChat() }, icon("trash")),
+        h("button", { class: "icon-btn roomy", title: "Rename", onclick: () => rename() }, icon("pencil")),
+        h("button", { class: "icon-btn roomy", title: "Stop or delete", onclick: () => removeChat() }, icon("trash")),
         h("button", { class: "icon-btn", title: "Side panel (Ctrl+\\)", onclick: () => emit("toggle-panel") }, icon("panel")))),
     ui.body);
   el.append(ui.empty, ui.chat);
@@ -121,6 +122,7 @@ function mount(el) {
     markSeen(c.session);
   });
   on("harnesses", () => chat && renderHead());
+  on("usage", () => chat && renderHead());
   // One cheap tick: elapsed time, rotating phrases. Paused while hidden.
   setInterval(() => { if (chat && app.view === "chats" && !document.hidden) renderCard(); }, 500);
   document.addEventListener("visibilitychange", () => document.body.classList.toggle("app-hidden", document.hidden));
@@ -183,11 +185,16 @@ export function openChat(s) {
   renderJump();
   markSeen(s);
   loadInitial(c);
-  api("GET", `/sessions/${c.id}/commands`).then((r) => { if (chat === c) c.commands = r.commands || []; }).catch(() => {});
+  loadCommands(c).catch(() => {});
   loadHarnesses().catch(() => {});
+  refreshUsage();
   if (!["auto", "user"].includes(s.title_source)) watchTitle(c);
   emit("chat-open", c);
   setTimeout(() => ui.input.focus(), 0);
+}
+async function loadCommands(c) {
+  const r = await api("GET", `/sessions/${c.id}/commands`);
+  c.commands = r.details || (r.commands || []).map((n) => ({ name: n.replace(/^\//, "") }));
 }
 export function closeChat() {
   if (!chat) return;
@@ -464,6 +471,15 @@ function apply(c, ev) {
       c.usage.cost += Number(ev.cost_usd) || 0;
       c.usage.n++;
       c.headDirty = true;
+      if (!c.older && !c.replaying) refreshUsage();
+      break;
+    case "model":
+      if (c.older) break;
+      Object.assign(c.session, { active_model: ev.model, model_label: ev.label });
+      c.headDirty = true;
+      break;
+    case "limits":
+      if (!c.older && !c.replaying && ev.usage) noteUsage(c.session.harness, ev.usage);
       break;
     case "error":
       addItem(c, { kind: "line", cls: "error", text: ev.text || "error" });
@@ -967,27 +983,35 @@ function renderHead() {
   put(ui.sub,
     h("span", { class: "mono" }, tilde(s.cwd)),
     started ? h("span", {}, started) : null,
-    s.updated && busy(c) === false && s.updated - (s.created || 0) > 60 ? h("span", {}, `last active ${when(s.updated)}`) : null,
-    s.permission && s.permission !== "bypass" ? h("span", {}, s.permission) : null);
+    s.updated && busy(c) === false && s.updated - (s.created || 0) > 60 ? h("span", {}, `last active ${when(s.updated)}`) : null);
   ui.sub.title = [
     `Created: ${whenLong(s.created)}`, `Last activity: ${whenLong(s.updated)}`, `Folder: ${s.cwd || "?"}`,
-    `Harness: ${name}${s.model ? ` · ${s.model}` : ""}${s.profile ? ` · profile ${s.profile}` : ""}`, `Permission: ${s.permission || "?"}`,
+    `${name} · ${modelName(s)}`,
     `Category: ${s.category || "?"}`, `Session: ${s.id}`].join("\n");
   ui.title.title = `${title}${s.title_source === "auto" ? " (auto-titled)" : ""}\n${s.id}`;
   const hx = harnessOf(s.harness);
   const switchable = !!(hx && hx.models && hx.models.length);
-  ui.model.replaceChildren(icon("cpu"), h("span", {}, s.model || (hx && hx.default_model) || "default"), ...(switchable ? [icon("down")] : []));
+  ui.model.replaceChildren(icon("cpu"), h("span", {}, modelName(s)), ...(switchable ? [icon("down")] : []));
   ui.model.disabled = !switchable;
   ui.model.classList.toggle("fixed", !switchable);
   ui.interrupt.classList.toggle("hidden", s.state !== "running");
   ui.resume.classList.toggle("hidden", s.state !== "exited");
-  const u = c.usage;
-  ui.usage.classList.toggle("hidden", !u.n);
-  if (u.n) {
-    ui.usage.replaceChildren(icon("pulse"), h("span", { class: "num" }, `${kfmt(u.input)} in`), h("span", { class: "num" }, `${kfmt(u.output)} out`), u.cost ? h("span", { class: "num cost" }, `$${u.cost < 10 ? u.cost.toFixed(3) : u.cost.toFixed(2)}`) : "");
-    ui.usage.title = `${u.n} usage report${u.n > 1 ? "s" : ""} in the loaded history${c.hasMore ? " (scroll up for older turns)" : ""}: ${u.input.toLocaleString()} input + ${u.output.toLocaleString()} output tokens${u.cost ? `, $${u.cost.toFixed(4)}` : ""}`;
-  }
+  renderUsage(c);
   renderCard();
+}
+
+/** Weekly allowance used by this chat's agent, or why there is none to show. */
+function renderUsage(c) {
+  const p = store.usage[c.session.harness], u = c.usage;
+  const week = p && !p.blocked && (p.windows || []).find((w) => w.id === "week");
+  const text = week ? `Weekly ${Math.round(week.used * 100)}%` : (p && p.note) || "";
+  ui.usage.classList.toggle("hidden", !text);
+  ui.usage.classList.toggle("warn", !!(p && p.blocked) || !!(week && week.used >= 0.8));
+  ui.usage.replaceChildren(icon("pulse"), h("span", { class: "num" }, text));
+  ui.usage.title = [
+    ...((p && p.windows) || []).map((w) => `${w.name}: ${Math.round(w.used * 100)}% used${w.resets_at ? `, resets ${whenLong(w.resets_at)}` : ""}`),
+    p && p.note,
+    u.n ? `This chat: ${kfmt(u.input)} tokens in, ${kfmt(u.output)} out${u.cost ? `, $${u.cost.toFixed(2)}` : ""}` : null].filter(Boolean).join("\n");
 }
 
 /** Top of the transcript: skeleton while opening, paging state, or where the chat began. */
@@ -1091,7 +1115,7 @@ function onComposerKey(e) {
   const sl = ui.slash;
   const open = !sl.classList.contains("hidden");
   if (open) {
-    const opts = [...sl.querySelectorAll("li[data-val]")];
+    const opts = [...sl.querySelectorAll("li[data-i]")];
     let i = opts.findIndex((o) => o.classList.contains("sel"));
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -1101,29 +1125,13 @@ function onComposerKey(e) {
       opts[i].scrollIntoView({ block: "nearest" });
       return;
     }
-    if (e.key === "Tab" && opts[i]) { e.preventDefault(); pickSlash(opts[i].dataset.val); return; }
+    if (e.key === "Tab" && opts[i]) { e.preventDefault(); fillSlash(slashRows[opts[i].dataset.i].val); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); sl.classList.add("hidden"); return; }
-    // Enter picks the highlighted option unless the input already says it.
-    if (e.key === "Enter" && !e.shiftKey && opts[i] && ui.input.value.trim() !== opts[i].dataset.val.trim()) { e.preventDefault(); pickSlash(opts[i].dataset.val); return; }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && opts[i]) { e.preventDefault(); slashRows[opts[i].dataset.i].act(); return; }
   }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 }
 
-const CMD_HELP = {
-  model: "Switch model", compact: "Summarise the conversation to free context", context: "Show context window usage",
-  cost: "Token usage and cost so far", init: "Write a CLAUDE.md for this folder", review: "Review the current changes",
-  "security-review": "Security review of pending changes", clear: "Start a fresh conversation", help: "List commands",
-  memory: "Edit memory files", agents: "Manage subagents", mcp: "MCP server status", status: "Session status",
-  permissions: "Show permission rules", resume: "Resume an earlier conversation", usage: "Plan usage limits",
-};
-function slashCommands() {
-  const c = chat;
-  if (!c) return [];
-  const names = [...(c.commands || [])];
-  const hx = harnessOf(c.session.harness);
-  if (hx && hx.models && hx.models.length && !names.includes("model")) names.unshift("model");
-  return [...new Set(names)];
-}
 // Prefix matches first, then word-start, then anywhere in the name.
 function rankMatch(name, q) {
   const n = name.toLowerCase();
@@ -1132,39 +1140,81 @@ function rankMatch(name, q) {
   if (n.split(/[-_:]/).some((w) => w.startsWith(q))) return 2;
   return n.includes(q) ? 1 : 0;
 }
-function updateSlash() {
-  const sl = ui.slash;
-  const c = chat;
-  const hide = () => sl.classList.add("hidden");
-  if (!c) return hide();
-  const v = ui.input.value;
-  let rows = [], title = "Commands";
-  const arg = v.match(/^\/model\s+(\S*)$/);
-  const cmd = v.match(/^\/(\S*)$/);
-  if (arg) {
-    const hx = harnessOf(c.session.harness);
-    if (!hx || !hx.models || !hx.models.length) return hide();
-    const q = arg[1].toLowerCase();
-    title = `Models · ${hx.name}`;
-    rows = ["default", ...hx.models].map((m) => [m, rankMatch(m, q)]).filter(([, r]) => r).sort((x, y) => y[1] - x[1])
-      .map(([m]) => ({ val: `/model ${m}`, label: m, desc: m === "default" ? hx.default_model || "" : "", cur: (c.session.model || "default") === m }));
-  } else if (cmd) {
-    const q = cmd[1].toLowerCase();
-    rows = slashCommands().map((n) => [n, rankMatch(n, q)]).filter(([, r]) => r).sort((x, y) => y[1] - x[1])
-      .map(([n]) => ({ val: `/${n} `, label: `/${n}`, desc: CMD_HELP[n] || "" }));
-  } else return hide();
-  if (!rows.length) return hide();
-  sl.replaceChildren(h("li", { class: "slash-head" }, title, h("span", {}, "↑↓ move · Tab complete · Esc")),
-    ...rows.slice(0, 60).map((r, j) => h("li", { class: `${j === 0 ? "sel" : ""}${r.cur ? " cur" : ""}`, "data-val": r.val, onmousedown: (e) => { e.preventDefault(); pickSlash(r.val); } },
-      h("span", { class: "slash-name mono" }, r.label), r.desc ? h("span", { class: "slash-desc" }, r.desc) : null, r.cur ? icon("check", "mp-check") : null)));
-  sl.classList.remove("hidden");
+let slashRows = [];
+const hideSlash = () => ui.slash.classList.add("hidden");
+/** What picking a command does: run it, or put it in the box when it needs more. */
+function commandRow(d) {
+  const run = d.run || (d.name === "model" ? "model" : "text");
+  const val = `/${d.name} `;
+  return {
+    val, label: `/${d.name}`, desc: [d.hint, d.description].filter(Boolean).join("  "), group: d.group,
+    act: run === "now" ? () => runCommand(`/${d.name}`) : run === "model" ? () => { hideSlash(); clearSlashText(); chooseModel(); } : () => fillSlash(val),
+  };
 }
-function pickSlash(val) {
-  ui.input.value = val;
-  ui.slash.classList.add("hidden");
+function showSlash(title, rows) {
+  slashRows = rows;
+  if (!rows.length) return hideSlash();
+  const kids = [h("li", { class: "slash-head" }, title, h("span", {}, "↑↓ move · Enter run · Esc"))];
+  let group = null;
+  rows.forEach((r, j) => {
+    if (r.head && r.head !== group) { group = r.head; if (j) kids.push(h("li", { class: "slash-head" }, group)); }
+    kids.push(h("li", { class: j === 0 ? "sel" : "", "data-i": j, onmousedown: (e) => { e.preventDefault(); r.act(); } },
+      h("span", { class: "slash-name mono" }, r.label), r.desc ? h("span", { class: "slash-desc" }, r.desc) : null, r.cur ? icon("check", "mp-check") : null));
+  });
+  ui.slash.replaceChildren(...kids);
+  ui.slash.scrollTop = 0;
+  ui.slash.classList.remove("hidden");
+}
+function updateSlash() {
+  const c = chat;
+  if (!c) return hideSlash();
+  const v = ui.input.value;
+  const cmd = v.match(/^\/(\S*)$/), arg = v.match(/^\/(\S+)\s+(\S*)$/);
+  const list = c.commands || [];
+  const best = (rows, q) => rows.map((r) => [r, rankMatch(r.label.replace(/^\//, ""), q)]).filter(([, k]) => k).sort((x, y) => y[1] - x[1]).map(([r]) => r);
+  if (cmd) return showSlash("Commands", best(list.map(commandRow), cmd[1].toLowerCase()));
+  if (!arg) return hideSlash();
+  const d = list.find((x) => x.name === arg[1]);
+  if (arg[1] === "model") {
+    const hx = harnessOf(c.session.harness);
+    return showSlash("Model", best(modelsOf(hx).map((m) => ({
+      val: `/model ${m.id}`, label: m.name, desc: m.note, cur: m.id === (c.session.active_model || c.session.model),
+      act: () => { hideSlash(); clearSlashText(); setModel(m); },
+    })), arg[2].toLowerCase()));
+  }
+  if (d && d.choices && d.choices.length) return showSlash(`/${d.name}`, best(d.choices.map((o) => ({ val: `/${d.name} ${o}`, label: o, act: () => runCommand(`/${d.name} ${o}`) })), arg[2].toLowerCase()));
+  hideSlash();
+}
+/** The commands button: every command, grouped, whatever is typed. */
+async function toggleCommands() {
+  const c = chat;
+  if (!c) return;
+  if (!ui.slash.classList.contains("hidden")) return hideSlash();
+  ui.input.focus();
+  if (!c.commands) {
+    try { await loadCommands(c); } catch { toast("Couldn't load the commands. Try again."); return; }
+    if (chat !== c) return;
+  }
+  if (!c.commands.length) { toast("This agent has no commands"); return; }
+  const rows = c.commands.map(commandRow).map((r) => ({ ...r, head: r.group }));
+  showSlash(rows[0].head || "Commands", rows);
+}
+function clearSlashText() {
+  if (ui.input.value.startsWith("/")) { ui.input.value = ""; autosize(); }
+}
+// A command goes out on its own: a half-written message and its files stay put.
+function runCommand(text) {
+  hideSlash();
+  clearSlashText();
+  submit(text, []);
+}
+function fillSlash(val) {
+  const draft = ui.input.value.startsWith("/") ? "" : ui.input.value;
+  ui.input.value = val + draft;
+  hideSlash();
   ui.input.focus();
   autosize();
-  updateSlash(); // "/model " opens the model list straight away
+  updateSlash(); // a command with choices lists them straight away
 }
 
 export async function send() {
@@ -1172,22 +1222,20 @@ export async function send() {
   if (!c) return;
   const text = ui.input.value.trim();
   if (!text && !c.attachments.length) return;
-  // /model on harnesses without a native /model goes through helmd's PATCH;
-  // Claude takes /model itself (and accepts ids outside the short list).
-  const mm = !c.attachments.length && text.match(/^\/model(?:\s+(\S+))?$/);
-  if (mm && (c.session.harness !== "claude" || !mm[1])) {
-    ui.input.value = ""; autosize(); ui.slash.classList.add("hidden");
-    if (!mm[1]) chooseModel(); else setModel(mm[1] === "default" ? "" : mm[1]);
-    return;
-  }
+  if (!c.attachments.length && text === "/model") { hideSlash(); clearSlashText(); chooseModel(); return; }
   if (c.uploading) { toast("Wait for the upload to finish"); return; }
-  const p = { client_id: cid(), text, attachments: c.attachments.map((a) => a.path), state: "sending" };
-  c.pending.push(p);
+  const files = c.attachments.map((a) => a.path);
   c.attachments = [];
   renderChips();
   ui.input.value = "";
   autosize();
-  ui.slash.classList.add("hidden");
+  hideSlash();
+  submit(text, files);
+}
+function submit(text, attachments) {
+  const c = chat;
+  const p = { client_id: cid(), text, attachments, state: "sending" };
+  c.pending.push(p);
   c.following = true;
   c.unseen = false;
   renderPending();
@@ -1270,13 +1318,12 @@ async function pickAttachments() {
 }
 
 // ---------- models ----------
-// Searchable model list (Venice alone exposes 100+). Every term must match.
 export function modelPicker(hx, current, onPick) {
-  const models = hx.models || [];
-  const q = h("input", { class: "mp-q", placeholder: models.length > 8 ? `Search ${models.length} models` : "Filter models", spellcheck: "false", autocomplete: "off" });
+  const models = modelsOf(hx);
+  const q = h("input", { class: `mp-q${models.length > 8 ? "" : " mp-keys"}`, placeholder: "Search models", "aria-label": "Search models", spellcheck: "false", autocomplete: "off" });
   const list = h("ul", { class: "mp-list", role: "listbox" });
   let value = current || "", hits = [], sel = 0;
-  const all = [{ id: "", label: "Default", hint: hx.default_model || "harness default" }, ...models.map((m) => ({ id: m, label: m }))];
+  const all = models.map((m) => ({ id: m.id, label: m.name, hint: m.note }));
   const render = (scroll = true) => {
     const terms = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     hits = all.filter((o) => terms.every((t) => `${o.label} ${o.hint || ""}`.toLowerCase().includes(t)));
@@ -1284,7 +1331,7 @@ export function modelPicker(hx, current, onPick) {
     list.replaceChildren(...hits.map((o, i) => h("li", {
       class: `mp-opt${i === sel ? " sel" : ""}${o.id === value ? " cur" : ""}`, role: "option",
       onmousedown: (e) => { e.preventDefault(); choose(o.id); }, onmousemove: () => { if (sel !== i) { sel = i; render(false); } },
-    }, h("span", { class: "mp-name mono" }, o.label), o.hint ? h("span", { class: "mp-hint" }, o.hint) : null, o.id === value ? icon("check", "mp-check") : null)));
+    }, h("span", { class: "mp-name" }, o.label), o.hint ? h("span", { class: "mp-hint" }, o.hint) : null, o.id === value ? icon("check", "mp-check") : null)));
     if (!hits.length) list.append(h("li", { class: "mp-none" }, "No model matches"));
     if (scroll) { const el = list.children[sel]; if (el) el.scrollIntoView({ block: "nearest" }); }
   };
@@ -1298,15 +1345,13 @@ export function modelPicker(hx, current, onPick) {
   render();
   return { el: h("div", { class: "mp" }, q, list), get value() { return value; }, focus: () => q.focus() };
 }
-// claude switches live, other long-lived runners restart with --resume,
-// codex picks it up on the next turn. helmd decides.
 async function setModel(model) {
   const c = chat;
   if (!c) return;
   try {
-    c.session = await api("PATCH", `/sessions/${c.id}`, { model: model || null }, 60);
+    c.session = await api("PATCH", `/sessions/${c.id}`, { model: model.id }, 60);
     if (chat === c) renderHead();
-    toast(`Model: ${model || "default"}`, "good");
+    toast(`Model: ${model.name}`, "good");
     refreshSessions();
   } catch (e) {
     fail(String(e).includes("409") || /turn is running/.test(String(e)) ? "A turn is running. Stop it or wait, then switch model." : e);
@@ -1318,13 +1363,11 @@ export async function chooseModel() {
   let hx;
   try { await loadHarnesses(); hx = harnessOf(c.session.harness); } catch (e) { fail(e); return; }
   if (!hx || !(hx.models && hx.models.length)) { toast(`${hstyle(c.session.harness)[1]} has a fixed model`); return; }
-  const note = c.session.harness === "claude" ? "Switches in place; the conversation continues."
-    : U.LONG_LIVED.includes(c.session.harness) ? "The runner restarts and resumes this conversation on the new model."
-    : "Applies from your next message.";
-  const picked = await modal(`Model · ${hx.name}`, (close) => h("div", { class: "form" },
-    modelPicker(hx, c.session.model || "", (id) => close({ id })).el,
-    h("p", { class: "small muted" }, note)), [{ label: "Cancel", result: null }]);
-  if (picked && picked.id !== (c.session.model || "")) await setModel(picked.id);
+  const now = c.session.active_model || c.session.model || hx.default_model || "";
+  const picked = await modal("Model", (close) => h("div", { class: "form" },
+    modelPicker(hx, now, (id) => close({ id })).el), [{ label: "Cancel", result: null }]);
+  const m = picked && modelsOf(hx).find((x) => x.id === picked.id);
+  if (m && m.id !== now) await setModel(m);
 }
 
 registerView("chats", { mount, show, hide() {} });

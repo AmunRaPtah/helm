@@ -294,7 +294,9 @@ struct SessionsListView: View {
         .contextMenu {
             Button { renameText = s.title; renaming = s } label: { Label("Rename", systemImage: "pencil") }
             pinButton(s)
-            Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            if store.harness(s.harness) != nil {
+                Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            }
             if s.state.isLive {
                 Button { ask(.stop(s)) } label: { Label("Stop", systemImage: "stop") }
             }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Models for the Mission dashboard (PROTOCOL.md "Mission (box-wide dashboard)").
+/// Models for the Mission command centre (PROTOCOL.md "Mission (command centre)").
 /// Decoded from JSONValue like the Box models: every field is optional or
 /// defaulted, so a payload that grows or drops a key never fails the decode.
 /// The raw JSON is what gets cached (JSONValue is Codable).
@@ -18,6 +18,8 @@ enum MissionPriority: String, CaseIterable, Identifiable {
     }
 }
 
+/// A to-do. Rows in Needs you have been checked first: `why` says why it matters,
+/// `action` the next move. Rows still on hold also carry a `verdict` and `reason`.
 struct AttentionItem: Identifiable, Hashable {
     var id: String
     var kind: String
@@ -28,6 +30,19 @@ struct AttentionItem: Identifiable, Hashable {
     var stage: String?
     var ref: String?
     var body: String?
+    var url: String
+    /// Track id this belongs to, when the box could place it.
+    var track: String?
+    var why: String
+    var action: String
+    var effort: Int?
+    var requirements: String
+    var openTo: [String]
+    var sources: [String]
+    var vettedAt: Double?
+    var kept: Bool
+    var verdict: HeldVerdict?
+    var reason: String
 
     init?(json j: JSONValue) {
         guard let id = j["id"]?.string, !id.isEmpty else { return nil }
@@ -37,124 +52,154 @@ struct AttentionItem: Identifiable, Hashable {
         title = j["title"]?.string ?? ""
         org = j["org"]?.string ?? ""
         due = j["due"]?.nonEmptyString
-        stage = j["stage"]?.string
-        ref = j["ref"]?.string
+        stage = j["stage"]?.nonEmptyString
+        ref = j["ref"]?.nonEmptyString
         body = j["body"]?.nonEmptyString
+        url = j["url"]?.string ?? ""
+        track = j["track"]?.nonEmptyString
+        why = j["why"]?.string ?? ""
+        action = j["action"]?.string ?? ""
+        effort = j["effort"]?.int
+        requirements = j["requirements"]?.string ?? ""
+        openTo = j["open_to"]?.stringArray ?? []
+        sources = j["sources"]?.stringArray ?? []
+        vettedAt = j["vetted_at"]?.double
+        kept = j["kept"]?.bool ?? false
+        verdict = j["verdict"]?.string.flatMap(HeldVerdict.init(rawValue:))
+        reason = j["reason"]?.string ?? ""
     }
 
-    /// `src:<grants|jobs|campaign|checklist>` summary rows.
-    var sourceRef: String? {
-        guard let r = ref, r.hasPrefix("src:") else { return nil }
-        return String(r.dropFirst(4))
+    /// Kinds whose `ref` is an opportunity or job application id.
+    private static let oppKinds: Set<String> = ["grants", "jobs", "campaign", "checklist", "opps500"]
+    var oppId: String? {
+        guard let ref, Self.oppKinds.contains(kind) else { return nil }
+        return kind + "|" + ref
     }
+
+    var link: URL? { MissionLink.url(url) }
 
     var icon: String {
         switch kind {
-        case "box": return "server.rack"
         case "task": return "checklist"
-        case "grants": return "banknote"
-        case "jobs": return "briefcase"
-        case "campaign": return "paperplane"
-        case "checklist": return "list.bullet.rectangle"
+        case "work": return "hammer"
+        case "ladder": return "stairs"
+        case "grants", "opps500", "checklist": return "sparkles"
+        case "jobs", "campaign": return "briefcase"
         default: return "circle"
         }
     }
 }
 
-struct MissionHealth {
-    var diskUsedPct: Double?
-    var diskFreeGB: Double?
-    var memAvailGB: Double?
-    var memTotalGB: Double?
-    var swapUsedGB: Double?
-    var load: Double?
-    var cores: Int?
-    var containers: Int?
-    var services: Int?
-    var tmux: Int?
-    var failed: [String]
-
-    init(json j: JSONValue?) {
-        diskUsedPct = j?["disk_used_pct"]?.double
-        diskFreeGB = j?["disk_free_gb"]?.double
-        memAvailGB = j?["mem_avail_gb"]?.double
-        memTotalGB = j?["mem_total_gb"]?.double
-        swapUsedGB = j?["swap_used_gb"]?.double
-        load = j?["load"]?.double
-        cores = j?["cores"]?.int
-        containers = j?["containers"]?.int
-        services = j?["services"]?.int
-        tmux = j?["tmux"]?.int
-        failed = j?["failed"]?.stringArray ?? []
-    }
-
-    var memUsedPct: Double? {
-        guard let t = memTotalGB, t > 0, let a = memAvailGB else { return nil }
-        return (t - a) / t * 100
-    }
-
-    /// Load as a percentage of cores (100 = one runnable task per core).
-    var loadPct: Double? {
-        guard let l = load, let c = cores, c > 0 else { return nil }
-        return l / Double(c) * 100
-    }
-}
-
-struct MissionFunnel: Identifiable {
-    struct Step: Identifiable {
-        var label: String
-        var count: Int
-        var id: String { label }
-    }
-    var name: String
-    var steps: [Step]
-    var id: String { name }
+/// Why a to-do is not in Needs you.
+enum HeldVerdict: String, CaseIterable, Identifiable {
+    case checking, hold, stale, duplicate, drop
+    var id: String { rawValue }
 
     var title: String {
-        switch name {
-        case "grants": return "Grants"
-        case "jobs": return "Jobs"
-        case "campaign": return "Campaign"
-        default: return name.capitalized
+        switch self {
+        case .checking: return "Being checked"
+        case .hold: return "On hold"
+        case .stale: return "Out of date"
+        case .duplicate: return "Duplicates"
+        case .drop: return "Not worth it"
         }
     }
 
-    /// The last step is the outcome (Submitted / Applied).
-    var outcome: Step? { steps.last }
-
-    static func list(_ j: JSONValue?) -> [MissionFunnel] {
-        guard case .object(let o)? = j else { return [] }
-        let order = ["grants", "jobs", "campaign"]
-        let names = order.filter { o[$0] != nil } + o.keys.filter { !order.contains($0) }.sorted()
-        return names.map { (name: String) -> MissionFunnel in
-            let steps: [Step] = (o[name]?.array ?? []).compactMap { (pair: JSONValue) -> Step? in
-                // [label, count] pairs; tolerate {label, count} objects too.
-                if let a = pair.array, a.count >= 2, let l = a[0].string {
-                    return Step(label: l, count: a[1].int ?? 0)
-                }
-                if let l = pair["label"]?.string { return Step(label: l, count: pair["count"]?.int ?? 0) }
-                return nil
-            }
-            return MissionFunnel(name: name, steps: steps)
+    var icon: String {
+        switch self {
+        case .checking: return "magnifyingglass"
+        case .hold: return "pause.circle"
+        case .stale: return "clock.arrow.circlepath"
+        case .duplicate: return "square.on.square"
+        case .drop: return "xmark.circle"
         }
     }
 }
 
-struct MissionCounts {
-    var projects: Int?
-    var activeWeek: Int?
-    var live: Int?
-    var oppsOpen: Int?
-    var submitted: Int?
-    var papers: Int?
+enum MissionLink {
+    static func url(_ s: String) -> URL? {
+        let u = s.trimmingCharacters(in: .whitespaces)
+        guard u.hasPrefix("http") else { return nil }
+        return URL(string: u)
+    }
+}
+
+/// How a line of R&D work is going, worked out on the box from its activity and to-dos.
+enum TrackStatus: String, CaseIterable, Identifiable {
+    case waiting, drifting, moving, steady, quiet, paused, done
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .waiting: return "Waiting on you"
+        case .drifting: return "Drifting"
+        case .moving: return "Moving"
+        case .steady: return "Steady"
+        case .quiet: return "Quiet"
+        case .paused: return "Paused"
+        case .done: return "Done"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .waiting: return "hand.raised.fill"
+        case .drifting: return "exclamationmark.triangle.fill"
+        case .moving: return "arrow.up.right"
+        case .steady: return "equal"
+        case .quiet: return "moon"
+        case .paused: return "pause.fill"
+        case .done: return "checkmark"
+        }
+    }
+
+    var needsLook: Bool { self == .waiting || self == .drifting }
+}
+
+/// One R&D category in the summary: how many tracks, and how many in each status.
+struct TrackTally: Identifiable, Hashable {
+    var category: String
+    var total: Int
+    var status: [String: Int]
+    var id: String { category }
+
+    init?(json j: JSONValue) {
+        guard let c = j["category"]?.string else { return nil }
+        category = c
+        total = j["total"]?.int ?? 0
+        var s: [String: Int] = [:]
+        if case .object(let o)? = j["status"] {
+            for (k, v) in o { if let n = v.int { s[k] = n } }
+        }
+        status = s
+    }
+}
+
+/// The career numbers behind the home tiles.
+struct CareerTally: Hashable {
+    var goal: Int
+    var submitted: Int
+    /// Counted towards the campaign goal; `submitted` also includes older applications.
+    var campaignSubmitted: Int
+    var waiting: Int
+    var due30: Int
+    var progress: Int
+    var won: Int
+    var ladderDone: Int
+    var ladderTotal: Int
+    var ladderOverdue: Int
 
     init(json j: JSONValue?) {
-        projects = j?["projects"]?.int
-        activeWeek = j?["active_week"]?.int
-        live = j?["live"]?.int
-        oppsOpen = j?["opps_open"]?.int
-        submitted = j?["submitted"]?.int
-        papers = j?["papers"]?.int
+        goal = j?["goal"]?.int ?? 0
+        submitted = j?["submitted"]?.int ?? 0
+        campaignSubmitted = j?["campaign_submitted"]?.int ?? 0
+        waiting = j?["waiting"]?.int ?? 0
+        due30 = j?["due30"]?.int ?? 0
+        progress = j?["progress"]?.int ?? 0
+        won = j?["won"]?.int ?? 0
+        ladderDone = j?["ladder_done"]?.int ?? 0
+        ladderTotal = j?["ladder_total"]?.int ?? 0
+        ladderOverdue = j?["ladder_overdue"]?.int ?? 0
     }
 }
 
@@ -163,21 +208,20 @@ struct MissionSummary {
     var generated: Double
     var stale: Bool
     var building: Bool
-    var buildSeconds: Double?
     var errors: [String: String]
     var attention: [AttentionItem]
     var attentionHidden: Int
     var urgent: Int
-    var funnels: [MissionFunnel]
-    var goals: [String: Int]
-    var health: MissionHealth
-    var counts: MissionCounts
+    /// To-dos kept out of Needs you. The list itself is in the full payload.
+    var heldCount: Int
+    var tracks: [TrackTally]
+    var opps: CareerTally
+    var jobs: CareerTally
 
     init(json j: JSONValue) {
         generated = j["generated"]?.double ?? 0
         stale = j["stale"]?.bool ?? false
         building = j["building"]?.bool ?? false
-        buildSeconds = j["build_seconds"]?.double
         var errs: [String: String] = [:]
         if case .object(let o)? = j["errors"] {
             for (k, v) in o { if let s = v.string, !s.isEmpty { errs[k] = s } }
@@ -187,14 +231,11 @@ struct MissionSummary {
         attention = att
         attentionHidden = j["attention_hidden"]?.int ?? 0
         urgent = j["urgent"]?.int ?? att.filter { $0.priority == .high }.count
-        funnels = MissionFunnel.list(j["funnels"])
-        var g: [String: Int] = [:]
-        if case .object(let o)? = j["goals"] {
-            for (k, v) in o { if let n = v.int { g[k] = n } }
-        }
-        goals = g
-        health = MissionHealth(json: j["health"])
-        counts = MissionCounts(json: j["counts"])
+        // A count in the summary, the rows themselves in the full payload.
+        heldCount = j["held"]?.array?.count ?? j["held"]?.int ?? 0
+        tracks = (j["tracks"]?.array ?? []).compactMap(TrackTally.init(json:))
+        opps = CareerTally(json: j["career"]?["opps"])
+        jobs = CareerTally(json: j["career"]?["jobs"])
     }
 
     var generatedDate: Date? { generated > 0 ? Date(timeIntervalSince1970: generated) : nil }
@@ -207,32 +248,95 @@ struct MissionSummary {
     }
 }
 
-struct MissionProject: Identifiable, Hashable {
+/// A track: one line of research, publication or venture work, which may span
+/// several folders on the box.
+struct MissionTrack: Identifiable, Hashable {
+    struct Event: Hashable {
+        var at: Double
+        var text: String
+        var kind: String
+    }
+    struct Need: Hashable {
+        var text: String
+        var due: String?
+    }
+
+    var id: String
+    var name: String
+    var category: String
+    var theme: String
+    var field: String
+    var desc: String
+    var paths: [String]
+    var status: TrackStatus
+    var reason: String
+    var stage: String
+    var stageIndex: Int?
+    var stageGuessed: Bool
+    var next: String
+    var due: String?
+    var health: String
+    var last: Double?
+    /// Activity per week, oldest first.
+    var weeks: [Int]
+    var commits30: Int
+    var live: [String]
+    var tasksDone: Int
+    var tasksTotal: Int
+    var recent: [Event]
+    var needs: [Need]
+
+    init?(json j: JSONValue) {
+        let path = j["path"]?.nonEmptyString
+        guard let id = j["id"]?.nonEmptyString ?? path else { return nil }
+        self.id = id
+        name = j["name"]?.nonEmptyString ?? id
+        category = j["category"]?.nonEmptyString ?? "Research"
+        theme = j["theme"]?.string ?? ""
+        field = j["field"]?.string ?? ""
+        desc = j["desc"]?.string ?? ""
+        let all = j["paths"]?.stringArray ?? []
+        paths = all.isEmpty ? [path].compactMap { $0 } : all
+        status = TrackStatus(rawValue: j["status"]?.string ?? "") ?? .quiet
+        reason = j["reason"]?.string ?? ""
+        stage = j["stage"]?.string ?? ""
+        stageIndex = j["stage_index"]?.int
+        stageGuessed = j["stage_guessed"]?.bool ?? false
+        next = j["next"]?.string ?? ""
+        due = j["due"]?.nonEmptyString
+        health = j["health"]?.string ?? ""
+        last = j["last"]?.double
+        weeks = (j["weeks"]?.array ?? []).map { $0.int ?? 0 }
+        commits30 = j["commits30"]?.int ?? 0
+        live = j["live"]?.stringArray ?? []
+        tasksDone = j["tasks_done"]?.int ?? 0
+        tasksTotal = j["tasks_total"]?.int ?? 0
+        recent = (j["recent"]?.array ?? []).compactMap { e in
+            guard let t = e["text"]?.nonEmptyString else { return nil }
+            return Event(at: e["at"]?.double ?? 0, text: t, kind: e["kind"]?.string ?? "")
+        }
+        needs = (j["needs"]?.array ?? []).compactMap { n in
+            guard let t = n["text"]?.nonEmptyString else { return nil }
+            return Need(text: t, due: n["due"]?.nonEmptyString)
+        }
+    }
+
+    func matches(_ q: String) -> Bool {
+        [name, category, theme, field, desc, stage].contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+}
+
+/// A project folder on the box that no track claims yet.
+struct UnfiledFolder: Identifiable, Hashable {
     var name: String
     var path: String
-    var theme: String
-    var desc: String
-    var last: Double?
-    var commits: Int
-    var commits30: Int
-    var git: Bool
-    var live: [String]
     var id: String { path }
 
     init?(json j: JSONValue) {
-        guard let path = j["path"]?.string, !path.isEmpty else { return nil }
-        self.path = path
-        name = j["name"]?.string ?? (path as NSString).lastPathComponent
-        theme = j["theme"]?.string ?? "Unsorted"
-        desc = j["desc"]?.string ?? ""
-        last = j["last"]?.double
-        commits = j["commits"]?.int ?? 0
-        commits30 = j["commits30"]?.int ?? 0
-        git = j["git"]?.bool ?? false
-        live = j["live"]?.stringArray ?? []
+        guard let p = j["path"]?.nonEmptyString else { return nil }
+        path = p
+        name = j["name"]?.nonEmptyString ?? (p as NSString).lastPathComponent
     }
-
-    var lastDate: Date? { last.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil } }
 }
 
 enum OppStage: String, CaseIterable, Identifiable, Hashable {
@@ -271,6 +375,13 @@ struct MissionOpp: Identifiable, Hashable {
     var folder: String?
     var subs: [OppSub]
     var dropped: Bool
+    var area: OppArea
+    /// Kind of opportunity ("Fellowships", "Events"), the dashboard's grouping.
+    var group: String
+    /// "", or progress | won | lost.
+    var outcome: String
+    /// What the application is waiting on, in one sentence.
+    var step: String
     var id: String { src + "|" + oppId }
 
     init?(json j: JSONValue) {
@@ -293,16 +404,16 @@ struct MissionOpp: Identifiable, Hashable {
         folder = j["folder"]?.nonEmptyString
         subs = (j["subs"]?.array ?? []).compactMap(OppSub.init(json:))
         dropped = j["dropped"]?.bool ?? false
+        area = OppArea(rawValue: j["area"]?.string ?? "")
+            ?? (["jobs", "campaign"].contains(src) ? .job : .opportunity)
+        group = j["group"]?.string ?? ""
+        outcome = j["outcome"]?.string ?? ""
+        step = j["step"]?.string ?? ""
     }
-
 
     var isOpen: Bool { !dropped && stage != "submitted" && stage != "closed" }
     var folderPath: String? { folder.map { "/root/application-career/" + $0 } }
-    var link: URL? {
-        let u = url.trimmingCharacters(in: .whitespaces)
-        guard u.hasPrefix("http"), let url = URL(string: u) else { return nil }
-        return url
-    }
+    var link: URL? { MissionLink.url(url) }
     var daysLeft: Int? { deadline.flatMap(MissionDate.daysFromToday) }
 
     func matches(_ s: OppStage) -> Bool {
@@ -335,6 +446,8 @@ struct MissionPaper: Identifiable, Hashable {
     var inferred: Bool
     var last: Double?
     var files: Int
+    /// Track this manuscript belongs to.
+    var track: String?
     var id: String { path + "|" + title }
 
     init?(json j: JSONValue) {
@@ -346,6 +459,7 @@ struct MissionPaper: Identifiable, Hashable {
         inferred = j["inferred"]?.bool ?? false
         last = j["last"]?.double
         files = j["files"]?.int ?? 0
+        track = j["track"]?.nonEmptyString
     }
 }
 
@@ -367,46 +481,37 @@ struct MissionDossier: Identifiable, Hashable {
     }
 }
 
-struct MissionTask: Identifiable, Hashable {
-    var id: String
-    var title: String
-    var body: String
-    var priority: MissionPriority
-    var due: String?
-    var source: String
-
-    init?(json j: JSONValue) {
-        guard let id = j["id"]?.string else { return nil }
-        self.id = id
-        title = j["title"]?.string ?? id
-        body = j["body"]?.string ?? ""
-        priority = MissionPriority(rawValue: j["priority"]?.string ?? "") ?? .medium
-        due = j["due"]?.nonEmptyString
-        source = j["source"]?.string ?? ""
-    }
-}
-
 /// GET /mission: the summary plus every list.
 struct MissionData {
     var summary: MissionSummary
-    var projects: [MissionProject]
+    var tracks: [MissionTrack]
+    var unfiled: [UnfiledFolder]
     var opps: [MissionOpp]
+    var held: [AttentionItem]
+    var oppsBoard: OppsBoard
+    var jobsBoard: JobsBoard
     var papers: [MissionPaper]
     var dossiers: [MissionDossier]
-    var tasks: [MissionTask]
     var stages: [String]
-    var themeOrder: [String]
+    var categories: [String]
 
     init(json j: JSONValue) {
         summary = MissionSummary(json: j)
-        projects = (j["projects"]?.array ?? []).compactMap(MissionProject.init(json:))
+        let tr = (j["projects"]?.array ?? []).compactMap(MissionTrack.init(json:))
+        tracks = tr
+        unfiled = (j["unfiled"]?.array ?? []).compactMap(UnfiledFolder.init(json:))
         opps = (j["opps"]?.array ?? []).compactMap(MissionOpp.init(json:))
+        held = (j["held"]?.array ?? []).compactMap(AttentionItem.init(json:))
+        oppsBoard = OppsBoard(json: j["career"]?["opps"])
+        jobsBoard = JobsBoard(json: j["career"]?["jobs"])
         papers = (j["papers"]?.array ?? []).compactMap(MissionPaper.init(json:))
         dossiers = (j["dossiers"]?.array ?? []).compactMap(MissionDossier.init(json:))
-        tasks = (j["tasks"]?.array ?? []).compactMap(MissionTask.init(json:))
         stages = j["stages"]?.stringArray ?? []
-        themeOrder = j["theme_order"]?.stringArray ?? []
+        let order = j["theme_order"]?.stringArray ?? []
+        categories = order + Set(tr.map(\.category)).subtracting(order).sorted()
     }
+
+    func track(_ id: String) -> MissionTrack? { tracks.first { $0.id == id } }
 }
 
 /// yyyy-MM-dd deadlines, counted in whole days from today on this device.
@@ -441,21 +546,9 @@ enum MissionDate {
     }
 }
 
-private extension JSONValue {
+extension JSONValue {
     var nonEmptyString: String? {
         guard let s = string, !s.isEmpty else { return nil }
         return s
-    }
-}
-
-extension MissionTask {
-    /// The same task as a Needs-you row, for the shared task sheet.
-    var asAttention: AttentionItem? {
-        var o: [String: JSONValue] = [
-            "id": .string(id), "kind": .string("task"), "priority": .string(priority.rawValue),
-            "title": .string(title), "body": .string(body),
-        ]
-        if let due { o["due"] = .string(due) }
-        return AttentionItem(json: .object(o))
     }
 }

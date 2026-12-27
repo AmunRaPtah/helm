@@ -5,7 +5,7 @@ name: UI check
 on:
   workflow_dispatch:
   push:
-    branches: [ui-redesign]
+    branches: [ui-redesign, ios-test-ipa]
     paths:
       - 'ios/**'
       - '.github/workflows/ui-check.yml'

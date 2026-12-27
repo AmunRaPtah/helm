@@ -4,17 +4,22 @@ import Observation
 /// Screens pushed inside the Mission tab.
 enum MissionRoute: Hashable {
     case projects
-    case project(String)            // path
+    case project(String)            // MissionTrack.id
+    case oppsBoard
+    case jobsBoard
+    case ladder
     case opportunities(OppFilter)
     case opp(String)                // MissionOpp.id ("src|id")
+    case graph(String?)             // graph node to start on
     case research
-    case tasks
+    case held
     case folder(String)             // box path, opened in the Files browser
 }
 
 struct OppFilter: Hashable {
+    var area: OppArea = .opportunity
     var stage: OppStage = .needs
-    var source: String? = nil
+    var group: String? = nil
 }
 
 /// A box folder to start a chat in.
@@ -29,11 +34,21 @@ struct NewChatTarget: Identifiable {
 final class MissionNav {
     var path: [MissionRoute] = []
     var newChat: NewChatTarget?
-    var taskBody: AttentionItem?
+    /// The to-do open in the detail sheet.
+    var detail: AttentionItem?
 
     func push(_ r: MissionRoute) { path.append(r) }
     func openFolder(_ p: String) { Haptics.tap(); push(.folder(p)) }
     func startChat(in p: String) { Haptics.tap(); newChat = NewChatTarget(path: p) }
+
+    /// Closes the to-do sheet, then acts once it is out of the way.
+    func leaveDetail(_ then: @escaping @MainActor () -> Void) {
+        detail = nil
+        Task {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            then()
+        }
+    }
 
     static func copy(_ text: String) {
         UIPasteboard.general.string = text
@@ -66,9 +81,13 @@ enum MissionStyle {
     static func sourceTitle(_ src: String) -> String {
         switch src {
         case "grants": return "Grants"
-        case "jobs": return "Jobs"
-        case "campaign": return "Campaign"
+        case "opps500": return "Opportunity campaign"
         case "checklist": return "Checklist"
+        case "jobs": return "JobFinder"
+        case "campaign": return "Job campaign"
+        case "ladder": return "Career ladder"
+        case "work": return "Work list"
+        case "task": return "To-do"
         default: return src.capitalized
         }
     }
@@ -79,7 +98,18 @@ enum MissionStyle {
         return t.prefix(1).uppercased() + t.dropFirst()
     }
 
-    static let sources = ["checklist", "grants", "jobs", "campaign"]
+    static func statusTint(_ s: TrackStatus) -> Color {
+        switch s {
+        case .waiting: return HelmColor.warning
+        case .drifting: return HelmColor.danger
+        case .moving: return HelmColor.success
+        default: return HelmColor.textSecondary
+        }
+    }
+
+    static func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
+        "\(n) \(n == 1 ? one : many ?? one + "s")"
+    }
 }
 
 /// Shown on a sub-screen while the full payload has never been fetched.
@@ -165,5 +195,150 @@ struct MissionFolderActions: View {
         }
         Button { nav.openFolder(path) } label: { Label("Open folder", systemImage: "folder") }
         Button { MissionNav.copy(path) } label: { Label("Copy path", systemImage: "doc.on.doc") }
+    }
+}
+
+// MARK: - Figures
+
+/// A number over its label, for rows of figures inside a card.
+struct MissionStat: View {
+    let value: String
+    let label: String
+    var tint: Color = HelmColor.textPrimary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HelmSpace.xxs) {
+            Text(value)
+                .font(HelmFont.headline)
+                .monospacedDigit()
+                .foregroundStyle(tint)
+            Text(label)
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Count per week as thin bars, oldest first, the current week brighter. An empty
+/// week keeps a stub so the time axis stays readable.
+struct WeekBars: View {
+    let weeks: [Int]
+    var height: CGFloat = 20
+    var spacing: CGFloat = 2
+    /// What is being counted, for VoiceOver ("applications").
+    let noun: String
+
+    private var top: Int { max(1, weeks.max() ?? 1) }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: spacing) {
+            ForEach(Array(weeks.enumerated()), id: \.offset) { i, n in
+                UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+                    .fill(fill(i, n))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: n == 0 ? 2 : max(4, height * CGFloat(n) / CGFloat(top)))
+            }
+        }
+        .frame(height: height, alignment: .bottom)
+        .accessibilityElement()
+        .accessibilityLabel("Last \(weeks.count) weeks")
+        .accessibilityValue("\(weeks.reduce(0, +)) \(noun), \(weeks.last ?? 0) this week")
+    }
+
+    private func fill(_ i: Int, _ n: Int) -> Color {
+        if n == 0 { return HelmColor.fill }
+        return i == weeks.count - 1 ? HelmColor.textPrimary : HelmColor.muted
+    }
+}
+
+/// WeekBars with its time axis and this week's count written out.
+struct WeekChart: View {
+    let title: String
+    let weeks: [Int]
+    let noun: String
+
+    var body: some View {
+        if weeks.contains(where: { $0 > 0 }) {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
+                HStack {
+                    Text(title)
+                    Spacer(minLength: HelmSpace.sm)
+                    Text("Busiest week \(weeks.max() ?? 0)").monospacedDigit()
+                }
+                WeekBars(weeks: weeks, height: 48, spacing: 4, noun: noun)
+                HStack {
+                    Text("\(weeks.count) weeks ago")
+                    Spacer(minLength: HelmSpace.sm)
+                    Text("This week \(weeks.last ?? 0)").monospacedDigit()
+                }
+            }
+            .font(HelmFont.caption)
+            .foregroundStyle(HelmColor.muted)
+        }
+    }
+}
+
+/// Applications sent against a goal: the headline of both career dashboards.
+struct GoalHeader: View {
+    let sent: Int
+    let goal: Int
+    let noun: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: HelmSpace.sm) {
+                Text("\(sent)")
+                    .font(.system(.largeTitle, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(HelmColor.textPrimary)
+                Text(goal > 0 ? "of \(goal) \(noun) sent" : "\(noun) sent")
+                    .font(HelmFont.subhead)
+                    .monospacedDigit()
+                    .foregroundStyle(HelmColor.textSecondary)
+            }
+            if goal > 0 {
+                HelmBar(value: Double(sent) / Double(goal), tint: HelmColor.success, height: 6)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Show all 12" under a section that starts folded.
+struct MissionMoreRow: View {
+    let count: Int
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            withHelmAnimation(HelmMotion.smooth) { expanded.toggle() }
+        } label: {
+            HStack {
+                Text(expanded ? "Show fewer" : "Show all \(count)")
+                    .font(HelmFont.subhead)
+                    .foregroundStyle(HelmColor.textSecondary)
+                Spacer(minLength: HelmSpace.sm)
+                DisclosureChevron(isExpanded: expanded).foregroundStyle(HelmColor.muted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
+}
+
+/// A track's status: icon and word together, never colour alone.
+struct TrackStatusLabel: View {
+    let status: TrackStatus
+
+    var body: some View {
+        Label(status.title, systemImage: status.icon)
+            .labelStyle(.titleAndIcon)
+            .font(HelmFont.caption)
+            .foregroundStyle(MissionStyle.statusTint(status))
+            .lineLimit(1)
     }
 }

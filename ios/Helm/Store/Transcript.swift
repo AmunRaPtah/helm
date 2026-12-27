@@ -19,6 +19,12 @@ struct SystemItem: Equatable {
     enum Style: Equatable { case info, status, usage, error }
     var text: String
     var style: Style
+
+    /// The agent's note that the user stopped the turn. Older servers said "interrupted".
+    var saysStopped: Bool {
+        let t = text.lowercased()
+        return t.hasPrefix("interrupted") || t.hasPrefix("stopped")
+    }
 }
 
 struct ChatItem: Identifiable, Equatable {
@@ -49,6 +55,8 @@ struct ChatItem: Identifiable, Equatable {
 /// ignored; events are applied idempotently by seq.
 struct Transcript {
     private(set) var items: [ChatItem] = []
+    /// What a turn is waiting for before any output, e.g. "Starting the free GPU, 90s".
+    private(set) var progress: String?
     private var index: [String: Int] = [:]
     private(set) var maxSeq = 0
     private(set) var lastState: SessionState?
@@ -70,7 +78,7 @@ struct Transcript {
             if item.id == id { return false }
             switch item.kind {
             case .user: return true
-            case .system(let s) where s.style == .usage || s.text.lowercased().hasPrefix("interrupted"): return true
+            case .system(let s) where s.style == .usage || s.saysStopped: return true
             default: continue
             }
         }
@@ -89,6 +97,10 @@ struct Transcript {
             maxSeq = s
         }
         let fallbackId = "seq-\(e.seq ?? (items.count + 1_000_000))"
+        switch e.type {
+        case "status", "assistant", "assistant_delta", "thinking", "tool_call", "error", "system": progress = nil
+        default: break
+        }
 
         switch e.type {
         case "user":
@@ -159,6 +171,8 @@ struct Transcript {
             let detail = (e.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if state == .exited {
                 append(system(fallbackId, detail.isEmpty ? "Session exited" : "Exited: \(detail)", .status, e.ts))
+            } else if state == .running, !detail.isEmpty {
+                progress = detail
             } else if !detail.isEmpty {
                 append(system(fallbackId, detail, .status, e.ts))
             } else {
@@ -189,6 +203,7 @@ struct Transcript {
     /// isn't re-laid out per token. nil if the message is already final.
     mutating func beginLive(_ e: HelmEvent) -> (id: String, text: String)? {
         if let s = e.seq { maxSeq = max(maxSeq, s) }
+        progress = nil
         let key = Self.messageKey(e)
         if let i = index[key] {
             guard case .assistant(let t, let final) = items[i].kind, !final else { return nil }

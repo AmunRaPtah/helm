@@ -52,7 +52,7 @@ struct ChatTitle: View {
     }
 
     private var subtitle: String {
-        let agent = session.agentLabel + (session.profile.map { " (\($0))" } ?? "")
+        let agent = HarnessStyle.of(session.harness).shortName + (session.profile.map { " (\($0))" } ?? "")
         return session.cwd.isEmpty ? agent : "\(agent) \u{00B7} \(session.shortCwd)"
     }
 }
@@ -62,31 +62,12 @@ struct EmptyChatHeader: View {
     @State private var shown = false
 
     var body: some View {
-        let style = HarnessStyle.of(session.harness)
         VStack(spacing: 14) {
             HarnessBadge(harness: session.harness, size: 60)
-                .padding(.bottom, HelmSpace.xs)
-            VStack(spacing: 6) {
-                Text(style.shortName)
-                    .font(.system(.title3, weight: .bold))
-                    .tracking(-0.3)
-                    .foregroundStyle(HelmColor.textPrimary)
-                if !session.cwd.isEmpty {
-                    Text(session.cwd)
-                        .font(HelmFont.mono(.caption))
-                        .foregroundStyle(HelmColor.textSecondary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .multilineTextAlignment(.center)
-                }
-            }
-            HStack(spacing: 6) {
-                HelmTag(text: session.id, systemImage: "number")
-                HelmTag(text: session.permission, systemImage: "lock.open")
-            }
-            Text("Started \(HelmDates.full(session.createdDate))")
-                .font(HelmFont.mono(.caption2))
-                .foregroundStyle(HelmColor.muted)
+            Text("What should we work on?")
+                .font(HelmFont.title)
+                .foregroundStyle(HelmColor.textPrimary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)

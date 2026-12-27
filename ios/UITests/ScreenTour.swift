@@ -223,6 +223,85 @@ final class ScreenTour: XCTestCase {
         again.buttons["new-chat"].tap()
         XCTAssertTrue(again.buttons["harness-claude"].waitForExistence(timeout: 5))
         shoot("66-new-chat", after: 1)
+
+        // Pick a model, then start with a message.
+        again.buttons["new-chat-model"].tap()
+        let sonnet = again.buttons["model-claude-sonnet-5-6"]
+        XCTAssertTrue(sonnet.waitForExistence(timeout: 3))
+        shoot("67-new-chat-model", after: 1)
+        sonnet.tap()
+        let picked = expectation(for: NSPredicate(format: "label == 'Model, Sonnet 5.6'"),
+                                 evaluatedWith: again.buttons["new-chat-model"])
+        wait(for: [picked], timeout: 4)
+        again.descendants(matching: .any)["new-chat-message"].firstMatch.tap()
+        again.typeText("Plan the week")
+        shoot("68-new-chat-typed", after: 1)
+        again.buttons["new-chat-start"].tap()
+        let model = again.buttons["chat-model"]
+        XCTAssertTrue(model.waitForExistence(timeout: 8), "the new chat does not open")
+        XCTAssertEqual(model.label, "Model, Sonnet 5.6", "the chat is not on the model picked for it")
+    }
+
+    /// The commands list builds its rows as they scroll into view.
+    private func tapCommand(_ name: String, in app: XCUIApplication) {
+        let row = app.buttons["command-\(name)"]
+        _ = app.buttons["command-clear"].waitForExistence(timeout: 5)
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(row.exists && row.isHittable, "/\(name) is not in the list")
+        row.tap()
+    }
+
+    /// Model, weekly usage and every command, from inside a chat.
+    func testChatControls() {
+        let app = launch(chat: "demo-live")
+        let model = app.buttons["chat-model"], commands = app.buttons["chat-commands"]
+        XCTAssertTrue(model.waitForExistence(timeout: 10))
+        XCTAssertEqual(model.label, "Model, Opus 5.6")
+        let usage = app.descendants(matching: .any)["chat-usage"].firstMatch
+        XCTAssertTrue(usage.waitForExistence(timeout: 5))
+        let used = expectation(for: NSPredicate(format: "label CONTAINS '51 percent'"), evaluatedWith: usage)
+        wait(for: [used], timeout: 5)
+        shoot("46-chat-strip", after: 1)
+
+        model.tap()
+        let haiku = app.buttons["model-claude-haiku-5-5"]
+        XCTAssertTrue(haiku.waitForExistence(timeout: 3))
+        shoot("47-chat-models", after: 1)
+        haiku.tap()
+        let switched = expectation(for: NSPredicate(format: "label == 'Model, Haiku 5.5'"), evaluatedWith: model)
+        wait(for: [switched], timeout: 5)
+
+        // One tap runs a command.
+        commands.tap()
+        XCTAssertTrue(app.buttons["command-clear"].waitForExistence(timeout: 5))
+        shoot("48-chat-commands", after: 1)
+        tapCommand("context", in: app)
+        XCTAssertTrue(app.staticTexts["Ran /context"].waitForExistence(timeout: 5), "the command was not sent")
+
+        // One that has choices asks for one of them.
+        commands.tap()
+        tapCommand("effort", in: app)
+        XCTAssertTrue(app.buttons["choice-low"].waitForExistence(timeout: 3))
+        app.buttons["choice-low"].tap()
+        XCTAssertTrue(app.staticTexts["Ran /effort low"].waitForExistence(timeout: 5), "the choice was not sent")
+
+        // One that needs words waits in the message field.
+        commands.tap()
+        tapCommand("review", in: app)
+        let field = app.descendants(matching: .any)["composer-field"].firstMatch
+        let filled = expectation(for: NSPredicate(format: "value BEGINSWITH '/review'"), evaluatedWith: field)
+        wait(for: [filled], timeout: 4)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "the field does not take the cursor")
+        shoot("49-chat-command-draft", after: 1)
+
+        // Typing a slash lists them too.
+        let typing = launch(chat: "demo-done")
+        typing.descendants(matching: .any)["composer-field"].firstMatch.tap()
+        typing.typeText("/co")
+        XCTAssertTrue(typing.buttons["hint-compact"].waitForExistence(timeout: 5))
+        shoot("50-chat-command-hints", after: 1)
+        typing.buttons["hint-compact"].tap()
+        XCTAssertTrue(typing.staticTexts["Ran /compact"].waitForExistence(timeout: 5), "the typed command was not sent")
     }
 
     /// Box tab: machine cards, both machine pages, the long-press menu, restart asks first.
@@ -286,22 +365,66 @@ final class ScreenTour: XCTestCase {
     /// Mission: the groups, the three lists behind it and a detail of each.
     func testMission() {
         let app = launch(tab: .mission)
-        let projects = app.buttons["mission-browse-projects"]
-        XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 10))
-        for _ in 0..<8 where !projects.isHittable { app.swipeUp() }
-        XCTAssertTrue(projects.isHittable, "the way to Projects is missing or under the bar")
-        shoot("90-mission-end", after: 1)
+        let bar = app.tabBars.buttons["Mission"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
 
-        for (i, page) in ["projects", "opportunities", "research"].enumerated() {
-            let row = app.buttons["mission-browse-\(page)"]
-            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-            row.tap()
-            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForNonExistence(timeout: 3))
-            shoot("9\(i + 1)-\(page)", after: 2)
-            app.navigationBars.buttons.firstMatch.tap()
-            XCTAssertTrue(app.tabBars.buttons["Mission"].waitForExistence(timeout: 5))
+        // A checked to-do opens with its reason and next step.
+        let first = app.buttons["attention-att-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "no checked to-do")
+        first.tap()
+        XCTAssertTrue(app.buttons["attention-done"].waitForExistence(timeout: 5))
+        shoot("90-todo", after: 1)
+        app.buttons["attention-close"].tap()
+
+        open("mission-browse-projects", in: app, shot: "91-tracks") {
+            app.buttons["track-status-drifting"].tap()
+            XCTAssertTrue(app.buttons["track-balcony-soil"].waitForExistence(timeout: 3))
+            XCTAssertFalse(app.buttons["track-herb-guide"].exists, "the status filter does nothing")
+            app.buttons["track-status-all"].tap()
+            app.buttons["track-sourdough"].tap()
+            self.shoot("92-track", after: 2)
+            app.swipeUp()
+            self.shoot("93-track-end", after: 1)
+            self.back(app)
         }
+        open("mission-browse-opportunities", in: app, shot: "94-opportunities") {
+            app.swipeUp()
+            self.shoot("95-opportunities-end", after: 1)
+        }
+        open("mission-browse-jobs", in: app, shot: "96-jobs") {
+            let ladder = app.buttons["jobs-ladder"]
+            for _ in 0..<4 where !ladder.isHittable { app.swipeUp() }
+            ladder.tap()
+            self.shoot("97-ladder", after: 2)
+            self.back(app)
+        }
+        open("mission-browse-graph", in: app, shot: "98-graph") {
+            app.buttons["List"].tap()
+            let node = app.buttons["node-p:sourdough"]
+            XCTAssertTrue(node.waitForExistence(timeout: 5), "the graph list is empty")
+            node.tap()
+            XCTAssertTrue(app.buttons["graph-connect"].waitForExistence(timeout: 5))
+            self.shoot("99-graph-node", after: 2)
+        }
+        open("mission-held", in: app, shot: "9a-held") {}
+        open("mission-browse-research", in: app, shot: "9b-papers") {}
+        shoot("9c-mission-end", after: 1)
     }
+
+    /// Opens a Mission page from the home screen, checks the tab bar gives way, and comes back.
+    private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
+        let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        guard row.exists, row.isHittable else { return XCTFail("\(id) is missing or under the bar") }
+        row.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 3))
+        shoot(shot, after: 2)
+        visit()
+        back(app)
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+    }
+
+    private func back(_ app: XCUIApplication) { app.navigationBars.buttons.firstMatch.tap() }
 
     /// Every control screen behind the server card.
     func testBoxControl() {

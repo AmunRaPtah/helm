@@ -1,255 +1,167 @@
 import SwiftUI
 
-// MARK: - Health strip
-
-/// Disk, memory, load and failed services in one row; taps through to the Box tab.
-struct MissionHealthSection: View {
-    let health: MissionHealth
+/// The four ways into Mission, each with the number that says how it is going.
+struct MissionTilesSection: View {
+    @Environment(MissionNav.self) private var nav
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let summary: MissionSummary
+    let graph: MissionGraph?
 
     var body: some View {
         Section {
-            Button {
-                Haptics.tap()
-                HelmRouter.shared.show(tab: HelmTab.box)
-            } label: {
-                cells
-                    .padding(.vertical, HelmSpace.lg)
-                    .padding(.horizontal, HelmSpace.sm)
-                    .helmCard()
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: HelmSpace.md) { rnd; opps; jobs; map }
+                } else {
+                    Grid(horizontalSpacing: HelmSpace.md, verticalSpacing: HelmSpace.md) {
+                        GridRow { rnd; opps }
+                        GridRow { jobs; map }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(.pressable)
-            .accessibilityHint("Opens the Box tab")
-            .accessibilityIdentifier("mission-health")
             .missionPlainRow()
-        } header: {
-            HelmSectionHeader(title: "Box health")
         }
     }
 
-    private var cells: some View {
-        HStack(spacing: 0) {
-            disk
-            divider
-            memory
-            divider
-            load
-            divider
-            failed
-            Image(systemName: "chevron.right")
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(HelmColor.muted)
-                .accessibilityHidden(true)
-        }
-        .fixedSize(horizontal: false, vertical: true)
+    private func count(_ s: TrackStatus) -> Int {
+        summary.tracks.reduce(0) { $0 + ($1.status[s.rawValue] ?? 0) }
     }
 
-    /// Neutral while fine: these figures are up to 15 minutes old, so not "live" lime.
-    private func healthTint(_ pct: Double?, warn: Double, crit: Double) -> Color {
-        guard let pct else { return HelmColor.muted }
-        if pct >= crit { return HelmColor.danger }
-        return pct >= warn ? HelmColor.warning : HelmColor.textPrimary
+    private var rnd: some View {
+        let drifting = count(.drifting), waiting = count(.waiting)
+        var parts: [String] = []
+        if drifting > 0 { parts.append("\(drifting) drifting") }
+        if waiting > 0 { parts.append("\(waiting) waiting on you") }
+        let total = summary.tracks.reduce(0) { $0 + $1.total }
+        return tile("R&D", value: "\(total)", unit: total == 1 ? "track" : "tracks",
+                    detail: parts.isEmpty ? "On track" : parts.joined(separator: ", "),
+                    icon: "flask", id: "mission-browse-projects", route: .projects)
     }
 
-    private var divider: some View {
-        Rectangle().fill(HelmColor.line).frame(width: 1)
+    private var opps: some View {
+        tile("Opportunities", value: "\(summary.opps.campaignSubmitted)", unit: goal(summary.opps),
+             detail: "\(summary.opps.waiting) need you", icon: "sparkles",
+             id: "mission-browse-opportunities", route: .oppsBoard, progress: share(summary.opps))
     }
 
-    private var disk: some View {
-        let pct = health.diskUsedPct
-        return HealthCell(label: "Disk", value: pct.map { "\(Int($0))%" } ?? "\u{2013}",
-                          caption: health.diskFreeGB.map { "\(Int($0)) GB free" } ?? "",
-                          tint: healthTint(pct, warn: 80, crit: 90))
+    private var jobs: some View {
+        let late = summary.jobs.ladderOverdue
+        return tile("Jobs", value: "\(summary.jobs.campaignSubmitted)", unit: goal(summary.jobs),
+                    detail: late > 0 ? "\(MissionStyle.plural(late, "ladder step")) overdue"
+                                     : "\(summary.jobs.waiting) need you",
+                    icon: "briefcase", id: "mission-browse-jobs", route: .jobsBoard, progress: share(summary.jobs))
     }
 
-    private var memory: some View {
-        let pct = health.memUsedPct
-        return HealthCell(label: "Memory", value: pct.map { "\(Int($0))%" } ?? "\u{2013}",
-                          caption: health.memAvailGB.map { String(format: "%.1f GB free", $0) } ?? "",
-                          tint: healthTint(pct, warn: 80, crit: 92))
+    private var map: some View {
+        let review = graph?.suggested.count ?? 0
+        return tile("Graph", value: graph.map { "\($0.edges.count)" } ?? "\u{2013}", unit: "links",
+                    detail: review > 0 ? "\(review) to review" : "See how it connects",
+                    icon: "point.3.connected.trianglepath.dotted", id: "mission-browse-graph", route: .graph(nil))
     }
 
-    private var load: some View {
-        HealthCell(label: "Load", value: health.load.map { String(format: "%.1f", $0) } ?? "\u{2013}",
-                   caption: health.cores.map { "\($0) cores" } ?? "",
-                   tint: healthTint(health.loadPct, warn: 100, crit: 200))
+    private func goal(_ t: CareerTally) -> String { t.goal > 0 ? "of \(t.goal) sent" : "sent" }
+    private func share(_ t: CareerTally) -> Double? {
+        t.goal > 0 ? Double(t.campaignSubmitted) / Double(t.goal) : nil
     }
 
-    private var failed: some View {
-        let n = health.failed.count
-        return HealthCell(label: "Failed", value: n == 0 ? "OK" : "\(n)",
-                          caption: n == 0 ? "services" : "service\(n == 1 ? "" : "s")",
-                          tint: n == 0 ? HelmColor.success : HelmColor.danger)
-    }
-}
-
-private struct HealthCell: View {
-    let label: String
-    let value: String
-    let caption: String
-    let tint: Color
-
-    var body: some View {
-        VStack(spacing: HelmSpace.xxs) {
-            Text(value)
-                .font(HelmFont.headline)
+    private func tile(_ title: String, value: String, unit: String, detail: String, icon: String,
+                      id: String, route: MissionRoute, progress: Double? = nil) -> some View {
+        Button {
+            Haptics.tap()
+            nav.push(route)
+        } label: {
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
+                Label(title, systemImage: icon)
+                    .font(HelmFont.subhead)
+                    .foregroundStyle(HelmColor.textSecondary)
+                HStack(alignment: .firstTextBaseline, spacing: HelmSpace.xs) {
+                    Text(value)
+                        .font(.system(.title, weight: .semibold))
+                        .foregroundStyle(HelmColor.textPrimary)
+                    Text(unit)
+                        .font(HelmFont.caption)
+                        .foregroundStyle(HelmColor.muted)
+                }
                 .monospacedDigit()
-                .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(label)
-                .font(HelmFont.caption)
-                .foregroundStyle(HelmColor.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(caption)
-                .font(HelmFont.caption)
-                .monospacedDigit()
-                .foregroundStyle(HelmColor.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.8)
+                Text(detail)
+                    .font(HelmFont.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(HelmColor.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if let progress { HelmBar(value: progress, tint: HelmColor.success) }
+            }
+            .padding(HelmSpace.md)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .helmCard()
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.pressable)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(id)
     }
 }
 
-// MARK: - Funnels
+/// Tracks that are drifting or waiting on the user.
+struct MissionOffTrackSection: View {
+    let tracks: [MissionTrack]
 
-struct MissionFunnelSection: View {
-    let funnels: [MissionFunnel]
-    let goals: [String: Int]
+    private var limit: Int { 4 }
 
     var body: some View {
-        if !funnels.isEmpty {
+        let rows = tracks.filter(\.status.needsLook).sorted(by: MissionTrack.byStatus)
+        if !rows.isEmpty {
             Section {
-                ForEach(funnels) { f in
-                    NavigationLink(value: MissionRoute.opportunities(OppFilter(stage: .all, source: f.name))) {
-                        FunnelCard(funnel: f, goal: goals[f.name])
+                ForEach(rows.prefix(limit)) { TrackRow(track: $0).helmRow() }
+                if rows.count > limit {
+                    NavigationLink(value: MissionRoute.projects) {
+                        Text("See all \(rows.count)")
+                            .font(HelmFont.subhead)
+                            .foregroundStyle(HelmColor.textSecondary)
+                            .frame(minHeight: 44)
                     }
                     .helmRow()
                 }
             } header: {
-                HelmSectionHeader(title: "Funnels")
+                HelmSectionHeader(title: "Off track", trailing: "\(rows.count)")
             }
         }
     }
 }
 
-private struct FunnelCard: View {
-    let funnel: MissionFunnel
-    let goal: Int?
-
-    private var maxCount: Int { funnel.steps.map(\.count).max() ?? 1 }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: HelmSpace.md) {
-            HStack(spacing: HelmSpace.md) {
-                VStack(alignment: .leading, spacing: HelmSpace.xxs) {
-                    Text(funnel.title)
-                        .font(HelmFont.headline)
-                        .foregroundStyle(HelmColor.textPrimary)
-                    if let caption {
-                        Text(caption)
-                            .font(HelmFont.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(HelmColor.muted)
-                    }
-                }
-                Spacer(minLength: 0)
-                if let progress { HelmRing(value: progress, size: 36, tint: HelmColor.success) }
-            }
-            Grid(alignment: .leading, horizontalSpacing: HelmSpace.md, verticalSpacing: HelmSpace.sm) {
-                ForEach(funnel.steps) { step in
-                    FunnelStepRow(step: step, maxCount: maxCount, isOutcome: step.id == funnel.outcome?.id)
-                }
-            }
-        }
-        .padding(.vertical, HelmSpace.sm)
-    }
-
-    /// Outcome count over the goal; only the campaign has a goal today.
-    private var progress: Double? {
-        guard let goal, goal > 0, let o = funnel.outcome else { return nil }
-        return Double(o.count) / Double(goal)
-    }
-
-    private var caption: String? {
-        guard let o = funnel.outcome else { return nil }
-        guard let goal, let progress else { return "\(o.count) \(o.label.lowercased())" }
-        return "\(o.count) of \(goal) \(o.label.lowercased()) \u{00B7} \(Int(progress * 100))%"
-    }
-}
-
-/// Log-scaled bar so 15,000 found and 7 submitted are both visible.
-private struct FunnelStepRow: View {
-    let step: MissionFunnel.Step
-    let maxCount: Int
-    let isOutcome: Bool
-
-    private var fraction: Double {
-        guard maxCount > 0, step.count > 0 else { return 0 }
-        return log10(Double(step.count) + 1) / log10(Double(maxCount) + 1)
-    }
-
-    var body: some View {
-        GridRow {
-            Text(step.label)
-                .font(HelmFont.caption)
-                .foregroundStyle(HelmColor.textSecondary)
-                .lineLimit(1)
-            HelmBar(value: fraction, tint: isOutcome ? HelmColor.success : HelmColor.muted)
-                .frame(minWidth: 60)
-            Text(step.count.formatted())
-                .font(HelmFont.caption)
-                .monospacedDigit()
-                .foregroundStyle(isOutcome ? HelmColor.success : HelmColor.textSecondary)
-                .lineLimit(1)
-                .gridColumnAlignment(.trailing)
-        }
-    }
-}
-
-// MARK: - Browse
-
-struct MissionBrowseSection: View {
-    let counts: MissionCounts
+/// Papers, dossiers and the to-dos that did not make the list.
+struct MissionMoreSection: View {
+    let held: Int
+    let papers: Int?
+    let dossiers: Int?
 
     var body: some View {
         Section {
-            NavigationLink(value: MissionRoute.projects) {
-                HelmNavRow(title: "Projects", subtitle: projectsDetail, systemImage: "hammer", chevron: false)
-            }
-            .accessibilityIdentifier("mission-browse-projects")
-            NavigationLink(value: MissionRoute.opportunities(OppFilter(stage: .all, source: nil))) {
-                HelmNavRow(title: "Opportunities", subtitle: oppsDetail, systemImage: "scope", chevron: false)
-            }
-            .accessibilityIdentifier("mission-browse-opportunities")
             NavigationLink(value: MissionRoute.research) {
-                HelmNavRow(title: "Research", subtitle: researchDetail, systemImage: "doc.text.magnifyingglass", chevron: false)
+                HelmNavRow(title: "Papers & dossiers", subtitle: researchDetail,
+                           systemImage: "doc.text.magnifyingglass", chevron: false)
             }
             .accessibilityIdentifier("mission-browse-research")
+            NavigationLink(value: MissionRoute.held) {
+                HelmNavRow(title: "Held back", subtitle: heldDetail, systemImage: "tray", chevron: false)
+            }
+            .accessibilityIdentifier("mission-held")
         } header: {
-            HelmSectionHeader(title: "Browse")
+            HelmSectionHeader(title: "More")
         }
         .helmRow()
     }
 
-    private var projectsDetail: String? {
-        var parts: [String] = []
-        if let n = counts.projects { parts.append("\(n) projects") }
-        if let n = counts.activeWeek { parts.append("\(n) active this week") }
-        if let n = counts.live { parts.append("\(n) live") }
-        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    private var researchDetail: String? {
+        guard let papers, let dossiers else { return nil }
+        return "\(MissionStyle.plural(papers, "paper")), \(MissionStyle.plural(dossiers, "dossier"))"
     }
 
-    private var oppsDetail: String? {
-        var parts: [String] = []
-        if let n = counts.oppsOpen { parts.append("\(n) open") }
-        if let n = counts.submitted { parts.append("\(n) submitted") }
-        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
-    }
-
-    private var researchDetail: String {
-        counts.papers.map { "\($0) papers \u{00B7} dossiers" } ?? "Papers and dossiers"
+    private var heldDetail: String {
+        held == 0 ? "Every to-do has been checked" : "\(MissionStyle.plural(held, "to-do")) not on your list, and why"
     }
 }

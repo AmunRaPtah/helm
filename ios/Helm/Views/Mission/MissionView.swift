@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Mission tab: a box-wide dashboard of what needs you, box health, the
-/// application funnels, and the way into projects, opportunities and research.
+/// The Mission tab: what needs you, where the R&D is moving or drifting, and the
+/// ways into R&D, Opportunities, Jobs and the graph.
 /// Built on the box every 15 minutes by helm-mission-build; pull to rebuild now.
 struct MissionView: View {
     @Environment(AppStore.self) private var store
@@ -32,19 +32,20 @@ struct MissionView: View {
                 }
             }
         }
-        .sheet(item: $nav.taskBody) { item in
-            MissionTaskSheet(title: item.title, detail: item.body ?? "", due: item.due, priority: item.priority)
+        .sheet(item: $nav.detail) { item in
+            AttentionSheet(item: item).environment(nav)
         }
     }
 
     private var home: some View {
         List {
             MissionHeaderSection(mission: mission)
-            attention
             if let s = mission.summary {
-                MissionHealthSection(health: s.health)
-                MissionFunnelSection(funnels: s.funnels, goals: s.goals)
-                MissionBrowseSection(counts: s.counts)
+                MissionTilesSection(summary: s, graph: mission.graph)
+                attention(s)
+                MissionOffTrackSection(tracks: mission.data?.tracks ?? [])
+                MissionMoreSection(held: s.heldCount, papers: mission.data?.papers.count,
+                                   dossiers: mission.data?.dossiers.count)
             } else if let e = mission.error {
                 HelmLoadFailed(message: e, retry: { await mission.refreshSummary(store.api) })
                     .missionPlainRow()
@@ -66,38 +67,40 @@ struct MissionView: View {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
         }
+        .task {
+            await mission.ensureFull(store.api)
+            if mission.graph == nil { await mission.loadGraph(store.api) }
+        }
         .overlay(alignment: .bottom) { undoToast }
         .helmAnimation(HelmMotion.smooth, value: mission.summary?.attention.map(\.id) ?? [])
         .helmAnimation(HelmMotion.snappy, value: mission.undo)
     }
 
-    @ViewBuilder private var attention: some View {
-        if let s = mission.summary {
-            if s.attention.isEmpty {
-                Section {
-                    Label {
-                        Text("Nothing needs you right now.").foregroundStyle(HelmColor.textSecondary)
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
-                    }
-                    .font(HelmFont.subhead)
-                    .frame(minHeight: 44)
-                    .helmRow()
-                } header: {
-                    HelmSectionHeader(title: "Needs you", trailing: "All clear")
+    @ViewBuilder private func attention(_ s: MissionSummary) -> some View {
+        if s.attention.isEmpty {
+            Section {
+                Label {
+                    Text("Nothing needs you right now.").foregroundStyle(HelmColor.textSecondary)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(HelmColor.success)
                 }
+                .font(HelmFont.subhead)
+                .frame(minHeight: 44)
+                .helmRow()
+            } header: {
+                HelmSectionHeader(title: "Needs you", trailing: "All clear")
             }
-            ForEach(MissionPriority.allCases) { p in
-                let rows = s.attention.filter { $0.priority == p }
-                if !rows.isEmpty {
-                    AttentionSection(priority: p, items: rows, isFirst: p == firstPriority(s),
-                                     expanded: expandedBinding(p))
-                }
+        }
+        ForEach(MissionPriority.allCases) { p in
+            let rows = s.attention.filter { $0.priority == p }
+            if !rows.isEmpty {
+                AttentionSection(priority: p, items: rows, isFirst: p == firstPriority(s),
+                                 expanded: expandedBinding(p))
             }
-            if s.attentionHidden > 0 {
-                HiddenFooter(count: s.attentionHidden) {
-                    Task { await mission.restoreAll(api: store.api) }
-                }
+        }
+        if s.attentionHidden > 0 {
+            HiddenFooter(count: s.attentionHidden) {
+                Task { await mission.restoreAll(api: store.api) }
             }
         }
     }
@@ -129,12 +132,16 @@ private struct MissionDestination: View {
 
     var body: some View {
         switch route {
-        case .projects: MissionProjectsView()
-        case .project(let path): MissionProjectDetailView(path: path)
+        case .projects: MissionTracksView()
+        case .project(let id): MissionTrackDetailView(trackId: id)
+        case .oppsBoard: MissionOppsBoardView()
+        case .jobsBoard: MissionJobsView()
+        case .ladder: MissionLadderView()
+        case .graph(let focus): MissionGraphView(focus: focus)
         case .opportunities(let f): MissionOppsView(initial: f)
         case .opp(let id): MissionOppDetailView(oppId: id)
         case .research: MissionResearchView()
-        case .tasks: MissionTasksView()
+        case .held: MissionHeldView()
         case .folder(let path): FileBrowserView(path: path)
         }
     }

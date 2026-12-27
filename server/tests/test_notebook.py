@@ -1,0 +1,196 @@
+"""Notebook: notes, sections, search, sources and answers that cite only what was sent."""
+import io
+import os
+import pathlib
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from helmd import notebook as nb, notebook_ai as ai, notebook_text as nt  # noqa: E402
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        nb.DIR = pathlib.Path(self.tmp.name) / "n"
+        self.warm = mock.patch.object(ai, "warm")
+        self.warm.start()
+
+    def tearDown(self):
+        self.warm.stop()
+        self.tmp.cleanup()
+
+    def fails(self, code, fn, *a, **k):
+        with self.assertRaises(nb.Error) as e:
+            fn(*a, **k)
+        self.assertEqual(e.exception.code, code)
+        return e.exception
+
+    def ready(self, sid):
+        for _ in range(200):
+            s = nb.source(sid)
+            if s["status"] != "reading":
+                return s
+            time.sleep(0.02)
+        self.fail("still reading")
+
+
+class Notes(Case):
+    def test_names_and_checklists(self):
+        n = nb.create_note(body="# Shopping\n- [x] flour\n- [ ] rye\nsoon")
+        self.assertEqual((n["name"], n["todo"], n["done"], n["preview"]), ("Shopping", 2, 1, "flour rye soon"))
+        self.assertEqual(nb.create_note()["name"], "New note")
+
+    def test_conflict_keeps_the_newer_text(self):
+        n = nb.create_note(body="one")
+        nb.update_note(n["id"], {"body": "two", "rev": 1})
+        e = self.fails(409, nb.update_note, n["id"], {"body": "three", "rev": 1})
+        self.assertEqual(e.extra["note"]["body"], "two")
+        self.assertEqual(nb.note(n["id"])["body"], "two")
+
+    def test_pin_does_not_change_the_date_or_text(self):
+        n = nb.create_note(title="T", body="b")
+        p = nb.update_note(n["id"], {"pinned": True})
+        self.assertEqual((p["updated"], p["body"], p["title"], p["pinned"]), (n["updated"], "b", "T", True))
+
+    def test_move_between_books_and_sections(self):
+        a, b = nb.save_book(title="A")["id"], nb.save_book(title="B")["id"]
+        s = nb.save_section(book_id=b, title="S")["id"]
+        n = nb.create_note(body="x", book=a)["id"]
+        self.fails(400, nb.update_note, n, {"book": a, "section": s})
+        m = nb.update_note(n, {"section": s})
+        self.assertEqual((m["book"], m["section"]), (b, s))
+        nb.delete_section(s)
+        self.assertEqual((nb.note(n)["book"], nb.note(n)["section"]), (b, None))
+        self.assertIsNone(nb.update_note(n, {"book": None})["book"])
+
+    def test_deleting_a_book_keeps_its_notes_in_the_trash(self):
+        a = nb.save_book(title="A")["id"]
+        n = nb.create_note(body="keep me", book=a)["id"]
+        nb.add_source(a, text="source words")
+        nb.delete_book(a)
+        self.assertEqual([x["id"] for x in nb.trash()["notes"]], [n])
+        self.assertEqual(nb.search("keep")["hits"] + nb.search("source")["hits"], [])
+        self.assertIsNone(nb.update_note(n, {"restore": True})["deleted"])
+        self.assertEqual(len(nb.search("keep")["hits"]), 1)
+
+    def test_only_trash_can_be_deleted_for_good(self):
+        n = nb.create_note(body="x")["id"]
+        self.fails(400, nb.delete_note, n, True)
+        nb.delete_note(n)
+        nb.delete_note(n, True)
+        self.fails(404, nb.note, n)
+
+    def test_search_survives_symbols_and_finds_prefixes(self):
+        nb.create_note(title="Café", body='rye "starter" AND (hydration)')
+        for q in ('cafe', 'hydrat', '"starter', 'AND (', 'NEAR(*'):
+            nb.search(q)
+        self.assertEqual(len(nb.search("cafe hydr")["hits"]), 1)
+        self.assertEqual(nb.search('"*')["hits"], [])
+
+
+class Sources(Case):
+    def docx(self, text):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("word/document.xml", "<w:p><w:r><w:t xml:space=\"preserve\">%s</w:t></w:r></w:p>" % text)
+        return b.getvalue()
+
+    def test_word_file_and_bad_files(self):
+        a = nb.save_book(title="A")["id"]
+        s = self.ready(nb.add_source(a, data=self.docx("salt &amp; rye"), filename="r.docx")["id"])
+        self.assertEqual((s["status"], s["parts"][0]["text"]), ("ready", "salt & rye"))
+        for name, data in (("x.docx", b"nope"), ("x.pdf", b"nope"), ("x.txt", b"  ")):
+            self.assertEqual(self.ready(nb.add_source(a, data=data, filename=name)["id"])["status"], "failed")
+        self.fails(415, nb.add_source, a, data=b"x", filename="a.exe")
+
+    def test_private_addresses_are_refused(self):
+        for u in ("http://127.0.0.1/", "http://localhost/", "http://10.0.0.1/", "http://[::1]/",
+                  "http://169.254.169.254/", "http://[::ffff:127.0.0.1]/", "file:///etc/passwd"):
+            with self.assertRaises(nt.Unreadable, msg=u):
+                nt.from_url(u)
+
+    def test_redirect_to_a_private_address_is_refused(self):
+        real, calls = nt._get, []
+
+        def hop(u):
+            calls.append(u)
+            return ("", b"", "http://127.0.0.1/secret") if len(calls) == 1 else real(u)
+        with mock.patch.object(nt, "_get", hop), self.assertRaises(nt.Unreadable):
+            nt.from_url("http://example.com/")
+        self.assertEqual(len(calls), 2)
+
+    def test_page_text(self):
+        title, pages = nt._html("<title>A &amp; B</title><nav>menu</nav><script>x<1</script><p>One <b>two</b></p><p>Three</p>")
+        self.assertEqual((title, nt.split(pages)), ("A & B", [(None, "One two\n\nThree")]))
+
+    def test_split_loses_nothing(self):
+        text = "\n\n".join("Sentence number %d is here. " % i * 9 for i in range(80)) + "\n\n" + "x" * 5000
+        got = nt.split([(3, text)])
+        squash = lambda s: "".join(s.split())  # noqa: E731
+        self.assertEqual(squash("".join(t for _, t in got)), squash(text))
+        self.assertTrue(all(p == 3 and len(t) <= nt.CHUNK for p, t in got))
+
+
+class Answers(Case):
+    def ask(self, reply, question="How much salt?"):
+        a = nb.save_book(title="A")["id"]
+        nb.add_source(a, title="Oven", text="The oven is blue.")
+        nb.add_source(a, title="Salt", text="Use 12 g of salt.")
+        with mock.patch.object(ai, "_key", lambda i: "k"), mock.patch.object(ai, "_call", side_effect=reply) as c:
+            return nb.ask(a, question), c
+
+    def test_best_passage_first_and_citations_checked(self):
+        r, c = self.ask(["12 g [1, 9][7]. ![x](http://e.com/a)"])
+        self.assertEqual((r["answer"], r["grounded"]), ("12 g [1]. x", True))
+        self.assertEqual([(x["n"], x["name"], x["quote"]) for x in r["citations"]], [(1, "Salt", "Use 12 g of salt.")])
+        self.assertIn("[1] (Salt)", c.call_args[0][4])
+
+    def test_uncited_answer_is_marked(self):
+        self.assertFalse(self.ask(["The sources do not say."])[0]["grounded"])
+
+    def test_falls_back_to_the_next_service(self):
+        r, c = self.ask([ValueError("empty reply"), "ok [2]"])
+        self.assertEqual((c.call_count, r["citations"][0]["n"], r["citations"][0]["name"]), (2, 1, "Oven"))
+        self.assertTrue(r["model"].startswith(ai.SERVICES[1][0]))
+
+    def test_no_service_and_empty_notebook(self):
+        a = nb.save_book(title="A")["id"]
+        self.fails(400, nb.ask, a, "anything?")
+        nb.create_note(body="x", book=a)
+        with mock.patch.object(ai, "_key", lambda i: None):
+            self.fails(503, nb.ask, a, "anything?")
+
+    def test_long_summary_samples_the_whole_text_and_says_so(self):
+        rows = [{"name": "S", "page": i, "text": "p%03d " % i + "y" * 1000} for i in range(400)]
+        with mock.patch.object(ai, "_key", lambda i: "k"), mock.patch.object(ai, "_call", return_value="s") as c:
+            r = ai.summary(rows)
+        self.assertTrue(0.1 < r["covered"] < 0.2, r)
+        self.assertIn("p000", c.call_args[0][4])
+        self.assertTrue(any("p3%d" % i in c.call_args[0][4] for i in range(80, 100)))
+
+
+class Routes(Case):
+    def test_http(self):
+        from fastapi.testclient import TestClient
+        from helmd import main
+        with mock.patch.object(main, "check_auth", lambda a: None):
+            c = TestClient(main.app)
+            b = c.post("/notebook/books", json={"title": "A"}).json()["id"]
+            n = c.post("/notebook/notes", json={"body": "hi", "book": b}).json()
+            self.assertEqual(c.patch("/notebook/notes/" + n["id"], json={"body": "yo", "rev": 1}).status_code, 200)
+            r = c.patch("/notebook/notes/" + n["id"], json={"body": "no", "rev": 1})
+            self.assertEqual((r.status_code, r.json()["note"]["body"]), (409, "yo"))
+            r = c.post("/notebook/books/%s/files" % b, files={"file": ("a.txt", b"hello there")})
+            self.assertEqual(self.ready(r.json()["id"])["status"], "ready")
+            self.assertEqual(c.get("/notebook").json()["books"][0]["sources"], 1)
+            self.assertEqual(c.get("/notebook/books/nope").status_code, 404)
+        self.assertEqual(TestClient(main.app).get("/notebook").status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

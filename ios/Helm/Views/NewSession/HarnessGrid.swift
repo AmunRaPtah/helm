@@ -50,13 +50,15 @@ struct HarnessCard: View {
                 .font(HelmFont.headline)
                 .foregroundStyle(HelmColor.textPrimary)
                 .lineLimit(1)
-            Text(harness.available ? harness.command : (harness.note ?? "Unavailable"))
-                .font(harness.available ? HelmFont.mono() : HelmFont.caption)
-                .foregroundStyle(HelmColor.textSecondary)
-                .lineLimit(1)
+            if !harness.available {
+                Text(harness.note ?? "Unavailable")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.textSecondary)
+                    .lineLimit(2)
+            }
         }
         .padding(HelmSpace.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: HelmRadius.card, style: .continuous)
                 .fill(isSelected ? HelmColor.raised : HelmColor.fill)

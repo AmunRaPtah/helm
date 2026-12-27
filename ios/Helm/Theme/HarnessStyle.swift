@@ -9,8 +9,9 @@ struct HarnessStyle {
     static func of(_ id: String) -> HarnessStyle {
         switch id.lowercased() {
         case "claude": return .init(color: Color(hex: 0xD97757), symbol: "sparkle", shortName: "Claude")
+        case "khermes": return .init(color: Color(hex: 0x20BEFF), symbol: "bird.fill", shortName: "khermes")
         case "codex": return .init(color: Color(hex: 0x10A37F), symbol: "chevron.left.forwardslash.chevron.right", shortName: "Codex")
-        case "ds": return .init(color: Color(hex: 0x4D6BFE), symbol: "water.waves", shortName: "DeepSeek")
+        case "ds": return .init(color: Color(hex: 0x4D6BFE), symbol: "water.waves", shortName: "DS")
         case "cc": return .init(color: Color(hex: 0xA970FF), symbol: "bolt.fill", shortName: "Compound")
         case "agy": return .init(color: Color(hex: 0xF4B400), symbol: "atom", shortName: "Antigravity")
         case "dsh": return .init(color: Color(hex: 0x38BDF8), symbol: "terminal", shortName: "DSH")

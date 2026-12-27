@@ -41,7 +41,6 @@ struct APIClient {
         var profile: String?
         var model: String?
         var cwd: String?
-        var permission: String?
         var text: String?
     }
 
@@ -50,13 +49,23 @@ struct APIClient {
         if let p = n.profile, !p.isEmpty { body["profile"] = .string(p) }
         if let m = n.model, !m.isEmpty { body["model"] = .string(m) }
         if let c = n.cwd, !c.isEmpty { body["cwd"] = .string(c) }
-        if let p = n.permission { body["permission"] = .string(p) }
         if let t = n.text, !t.isEmpty { body["text"] = .string(t) }
         return try decodeSession(try await request("POST", "/sessions", body: .object(body)))
     }
 
     func rename(_ id: String, title: String) async throws -> Session {
         try decodeSession(try await request("PATCH", "/sessions/\(id)", body: .object(["title": .string(title)])))
+    }
+
+    /// Switches the model of a running chat; the conversation carries on.
+    func setModel(_ id: String, _ model: String) async throws -> Session {
+        try decodeSession(try await request("PATCH", "/sessions/\(id)", body: .object(["model": .string(model)])))
+    }
+
+    /// Allowance used, by harness id. Agents with nothing known are absent.
+    func usage() async throws -> [String: HarnessUsage] {
+        guard case .object(let all) = try await request("GET", "/usage") else { return [:] }
+        return all.mapValues(HarnessUsage.init(json:))
     }
 
     /// Sets `pinned` or `archived`. A helmd from before these existed ignores them,
@@ -117,8 +126,10 @@ struct APIClient {
     }
 
     /// Slash commands the session's harness accepts (without the leading `/`).
-    func commands(_ id: String) async throws -> [String] {
-        try await request("GET", "/sessions/\(id)/commands")["commands"]?.stringArray ?? []
+    func commands(_ id: String) async throws -> [SlashCommand] {
+        let v = try await request("GET", "/sessions/\(id)/commands")
+        let details = (v["details"]?.array ?? []).compactMap(SlashCommand.init(json:))
+        return details.isEmpty ? (v["commands"]?.stringArray ?? []).map(SlashCommand.init(name:)) : details
     }
 
     func interrupt(_ id: String) async throws {
