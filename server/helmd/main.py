@@ -17,14 +17,13 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, config, control, drop, files, mission, pc, previews, reaper, sessionio, titles
-from .harnesses import get_harnesses
+from . import adapters, box, catalog, config, control, drop, files, mission, pc, previews, reaper, sessionio, titles
+from .harnesses import HARNESS_IDS, get_harnesses
 from .idgen import new_id
 
 app = FastAPI()
 
 VALID_PERMISSIONS = {"bypass", "acceptEdits", "default", "plan"}
-VALID_HARNESSES = {h["id"] for h in get_harnesses()}
 SID_RE = re.compile(r"^[a-z0-9]{1,32}$")
 
 
@@ -157,6 +156,7 @@ def list_sessions(authorization: Optional[str] = Header(None)):
                 m = _reconcile(meta, live, "runner is not running")
                 # The list is loaded often; per-chat slash-command lists made up ~90%
                 # of it. Clients get those from GET /sessions/{id}/commands.
+                m = _public(m)
                 m.pop("commands", None)
                 if not m.get("category"):
                     m["category"] = titles.category_for_cwd(m.get("cwd") or "") or titles.GENERAL
@@ -174,14 +174,21 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     check_auth(authorization)
     body = await request.json()
     harness = body.get("harness")
-    if harness not in VALID_HARNESSES:
+    if harness not in HARNESS_IDS:
         raise HTTPException(400, f"unknown harness {harness!r}")
-    if not next((h for h in get_harnesses() if h["id"] == harness), {}).get("available", True):
-        raise HTTPException(400, f"harness {harness!r} is not available on this box")
+    hx = next(h for h in get_harnesses() if h["id"] == harness)
+    if not hx["available"]:
+        raise HTTPException(400, f"{hx['name']} is not available right now")
+    # Every chat gets a definite model, so it can always be shown.
+    model = body.get("model") or hx["default_model"]
+    if hx["models"]:
+        model = catalog.resolve(harness, model)
+        if not model:
+            raise HTTPException(400, f"{hx['name']} has no model {body.get('model')!r}")
     permission = body.get("permission", "bypass")
     if permission not in VALID_PERMISSIONS:
         raise HTTPException(400, f"bad permission {permission!r}")
-    host = next((h for h in get_harnesses() if h["id"] == harness), {}).get("host", "box")
+    host = hx["host"]
     if host == "pc":
         cwd = body.get("cwd") or pc.PC_HOME
         if not pc.is_win_path(cwd):
@@ -190,15 +197,15 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     else:
         cwd = body.get("cwd") or str(Path.home())
         if pc.is_win_path(cwd):
-            raise HTTPException(400, f"{cwd} is a PC folder; pick the Claude Code · PC harness")
+            raise HTTPException(400, f"{cwd} is a PC folder; pick Claude Code PC")
     sid = new_id()
     now = time.time()
     text = body.get("text")
-    title = titles.fallback_title(text or "") or harness
+    title = titles.fallback_title(text or "") or "New chat"
     meta = {
         "id": sid, "title": title, "harness": harness,
         "category": titles.category_for_cwd(cwd) or titles.GENERAL,
-        "profile": body.get("profile"), "model": body.get("model"),
+        "profile": body.get("profile"), "model": model,
         "cwd": cwd, "permission": permission, "state": "starting",
         "created": now, "updated": now, "last_seq": 0,
         "native_session_id": None, "tmux": f"hx-{sid}", "host": host,
@@ -218,7 +225,35 @@ async def create_session(request: Request, authorization: Optional[str] = Header
             titles.schedule(sid, text, meta)
         if not ok:
             sessionio.append_event(sid, {"type": "error", "text": "runner did not come up to accept first message"})
-    return sessionio.read_meta(sid)
+    return _public(sessionio.read_meta(sid))
+
+
+def _public(meta: dict) -> dict:
+    """Session as clients see it: the model actually in use, with its name."""
+    model = meta.get("active_model") or meta.get("model") or _last_model(meta) \
+        or catalog.default_model(meta["harness"])
+    alias = catalog.resolve(meta["harness"], model) or model
+    return {**meta, "active_model": alias, "model_label": catalog.label(alias)}
+
+
+_OLD_MODEL = re.compile(rb'session started \(model=([^)"]+)\)')
+
+
+def _last_model(meta: dict):
+    """Chats from before active_model was stored: read it once from the log."""
+    if "active_model" in meta:
+        return None
+    try:
+        with open(config.events_path(meta["id"]), "rb") as fh:
+            fh.seek(max(0, os.path.getsize(fh.name) - 2_000_000))
+            found = _OLD_MODEL.findall(fh.read())
+    except OSError:
+        return None
+    model = found[-1].decode(errors="replace") if found else None
+    if model == "default":
+        model = None
+    sessionio.update_meta(meta["id"], _touch=False, active_model=model)
+    return model
 
 
 def _require_session(sid: str) -> dict:
@@ -233,7 +268,7 @@ def _require_session(sid: str) -> dict:
 @app.get("/sessions/{sid}")
 def get_session(sid: str, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    return _reconcile(_require_session(sid), tmux_live_runners(), "runner is not running")
+    return _public(_reconcile(_require_session(sid), tmux_live_runners(), "runner is not running"))
 
 
 @app.patch("/sessions/{sid}")
@@ -251,46 +286,43 @@ async def patch_session(sid: str, request: Request, authorization: Optional[str]
         if flag in body:
             fields[flag] = bool(body[flag])
     if "model" in body:
-        return await _switch_model(sid, meta, body.get("model") or None, fields)
+        return _public(await _switch_model(sid, meta, body.get("model") or None, fields))
     # Pinning or archiving is not activity: keep the chat's place in the list.
     touch = not fields or bool(set(fields) - {"pinned", "archived"})
-    return sessionio.update_meta(sid, _touch=touch, **fields)
+    return _public(sessionio.update_meta(sid, _touch=touch, **fields))
 
 
 async def _switch_model(sid: str, meta: dict, model, fields: dict) -> dict:
-    """Change a chat's model mid-conversation; the transcript is kept.
-    claude switches live via its own /model; codex reads meta["model"] on
-    each turn; the other long-lived runners are restarted with --resume."""
+    """Change a chat's model mid-conversation; the transcript is kept. A live
+    runner does the switch and reports it as a `model` event; otherwise it
+    applies when the chat next starts."""
     loop = asyncio.get_event_loop()
-    hxs = await loop.run_in_executor(None, get_harnesses)
-    hx = next((h for h in hxs if h["id"] == meta["harness"]), None)
-    if not hx or not hx.get("models"):
-        raise HTTPException(400, f"{meta['harness']} has a fixed model")
-    if model is not None and model not in hx["models"]:
-        raise HTTPException(400, f"unknown model for {meta['harness']}: {model}")
-    if model == meta.get("model"):
-        return sessionio.update_meta(sid, **fields)
+    harness = meta["harness"]
+    if not catalog.model_info(harness):
+        raise HTTPException(400, f"{harness} has a fixed model")
+    wanted = catalog.resolve(harness, model or catalog.default_model(harness))
+    if not wanted:
+        raise HTTPException(400, f"unknown model for {harness}: {model}")
+    if fields:
+        meta = sessionio.update_meta(sid, **fields)
+    if wanted == (meta.get("active_model") or meta.get("model")):
+        return meta if meta.get("model") == wanted else sessionio.update_meta(sid, _touch=False, model=wanted)
     live = tmux_runner_alive(f"hx-{sid}")
-    long_lived = meta["harness"] in adapters.LONG_LIVED
-    restart = long_lived and live and not (meta["harness"] == "claude" and model)
-    if restart and meta.get("state") == "running":
-        raise HTTPException(409, "a turn is running; stop it or wait, then switch model")
-    meta = sessionio.update_meta(sid, model=model, **fields)
-    dm = hx.get("default_model")
-    shown = model or (f"default ({dm})" if dm else "default")
-    if long_lived and live and not restart:
-        # Live switch: the runner forwards "/model X" to claude, which
-        # confirms it in the transcript.
-        ok = await loop.run_in_executor(
-            None, sessionio.write_inbox, sid, _message_op({"text": f"/model {model}"}), 12.0)
-        if not ok:
+    if live and meta.get("runner") == 2:
+        if not await loop.run_in_executor(
+                None, sessionio.write_inbox, sid, {"op": "set_model", "model": wanted}, 12.0):
             raise HTTPException(503, "runner not accepting input")
-    else:
-        note = "restarting runner" if restart else "applies from the next message"
-        sessionio.append_event(sid, {"type": "system", "text": f"model set to {shown}; {note}"})
-        if restart:
-            sessionio.update_meta(sid, state="starting")
-            await loop.run_in_executor(None, tmux_start_runner, sid, meta["cwd"])
+        # active_model follows once the harness confirms; answer with the choice.
+        return {**sessionio.read_meta(sid), "model": wanted, "active_model": wanted}
+    if live and meta.get("state") == "running":
+        raise HTTPException(409, "a turn is running; stop it or wait, then switch model")
+    meta = sessionio.update_meta(sid, _touch=False, model=wanted, active_model=wanted)
+    name = catalog.label(wanted)
+    sessionio.append_event(sid, {"type": "model", "model": wanted, "label": name})
+    sessionio.append_event(sid, {"type": "system", "kind": "model", "text": f"Now using {name}"})
+    if live:   # a runner from before in-place switching
+        sessionio.update_meta(sid, state="starting")
+        await loop.run_in_executor(None, tmux_start_runner, sid, meta["cwd"])
     return sessionio.read_meta(sid)
 
 
@@ -342,7 +374,7 @@ async def post_message(sid: str, request: Request, authorization: Optional[str] 
     # A typed "/model X" in a claude chat: keep meta in step so the header,
     # the model picker and any later runner restart all use the new model.
     m = re.match(r"^/model\s+(\S+)\s*$", body.get("text") or "")
-    if m and meta["harness"] == "claude":
+    if m and meta["harness"] == "claude" and meta.get("runner") != 2:
         want = None if m.group(1) == "default" else m.group(1)
         if want != meta.get("model"):
             meta = sessionio.update_meta(sid, model=want)
@@ -404,7 +436,16 @@ async def dequeue_all(sid: str, authorization: Optional[str] = Header(None)):
 def session_commands(sid: str, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
     meta = _require_session(sid)
-    return {"commands": adapters.known_commands(meta), "shell": True}
+    if meta["harness"] not in adapters.CLAUDE_FAMILY:
+        return {"commands": adapters.known_commands(meta), "details": [], "shell": True}
+    details = catalog.command_details(meta)
+    return {"commands": [c["name"] for c in details], "details": details, "shell": True}
+
+
+@app.get("/usage")
+def usage(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return catalog.usage()
 
 
 @app.post("/sessions/{sid}/interrupt")
@@ -424,7 +465,7 @@ def resume_session(sid: str, authorization: Optional[str] = Header(None)):
     meta = _require_session(sid)
     sessionio.update_meta(sid, state="starting")
     tmux_start_runner(sid, meta["cwd"])
-    return sessionio.read_meta(sid)
+    return _public(sessionio.read_meta(sid))
 
 
 @app.post("/upload")

@@ -85,6 +85,7 @@ _STREAM_FLAGS = ["-p", "--input-format", "stream-json", "--output-format",
 BURST_LAUNCHERS = {
     "glm": ("/root/.local/bin/glm", ["--max-hours", "6"]),
     "dsv": ("/root/.local/bin/dsv", ["--max-hours", "6"]),
+    "khermes": ("/root/.local/bin/khermes", []),
 }
 SUKUNA_LAUNCHER = "/root/.local/bin/sukuna"
 
@@ -180,6 +181,13 @@ def claude_input_line(text, attachments):
     return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
 
 
+def plain_error(text):
+    """The provider's reason, without the proxy's routing dump around it."""
+    if "Insufficient Balance" in text:
+        return "DeepSeek balance is empty. Top it up at platform.deepseek.com to use DS."
+    return text[:2000]
+
+
 def claude_parse(obj):
     """Return list of normalized event dicts (no seq/ts) and an optional
     native_session_id update, from one raw NDJSON line of claude/ds/cc."""
@@ -188,11 +196,22 @@ def claude_parse(obj):
     t = obj.get("type")
     if t == "system" and obj.get("subtype") == "init":
         native_id = obj.get("session_id")
-        events.append({"type": "system", "text": f"session started (model={obj.get('model') or 'default'})"})
+        if obj.get("model"):
+            events.append({"type": "_model", "model": obj["model"]})
         if obj.get("slash_commands"):
             events.append({"type": "_meta", "fields": {"commands": obj["slash_commands"]}})
-    elif t == "system" and obj.get("subtype", "").startswith("hook_"):
-        pass  # local plugin noise, not protocol
+    elif t == "conversation_reset" or (t == "system" and obj.get("subtype") == "conversation_reset"):
+        events.append({"type": "system", "kind": "cleared", "text": "Context cleared"})
+    elif t == "system" and obj.get("subtype") == "compact_boundary":
+        events.append({"type": "system", "kind": "compacted", "text": "Conversation compacted"})
+    elif t == "system" and obj.get("subtype") == "commands_changed":
+        events.append({"type": "_commands", "commands": obj.get("commands") or []})
+    elif t == "system":
+        pass  # hooks, status ticks: local noise, not protocol
+    elif t == "control_response":
+        events.append({"type": "_control", "response": obj.get("response") or {}})
+    elif t == "rate_limit_event":
+        events.append({"type": "_limits", "info": obj.get("rate_limit_info") or {}})
     elif t == "stream_event":
         ev = obj.get("event", {})
         if ev.get("type") == "content_block_delta":
@@ -208,6 +227,9 @@ def claude_parse(obj):
     elif t == "assistant":
         msg = obj.get("message", {})
         msg_id = msg.get("id", "?")
+        # A subagent may run on another model; only the main thread's counts.
+        if msg.get("model") and msg["model"] != "<synthetic>" and not obj.get("parent_tool_use_id"):
+            events.append({"type": "_model", "model": msg["model"]})
         text_parts = []
         for block in msg.get("content", []) or []:
             if block.get("type") == "text":
@@ -217,12 +239,15 @@ def claude_parse(obj):
                                 "name": block.get("name", "?"),
                                 "input": json.dumps(block.get("input", {}), indent=1)})
         if obj.get("error"):
-            events.append({"type": "error", "text": "".join(text_parts) or obj["error"]})
-        elif text_parts:
-            events.append({"type": "assistant", "msg_id": msg_id, "text": "".join(text_parts)})
+            events.append({"type": "error", "text": plain_error("".join(text_parts) or obj["error"])})
+        elif text_parts and not (msg.get("model") == "<synthetic>" and obj.get("isReplay")):
+            events.append({"type": "assistant", "msg_id": msg_id, "text": "".join(text_parts),
+                           "_local": msg.get("model") == "<synthetic>"})
     elif t == "user":
-        msg = obj.get("message", {})
-        for block in msg.get("content", []) or []:
+        content = obj.get("message", {}).get("content")
+        # Plain text here is the CLI talking to itself: command output that is
+        # also in the result, or the summary after a compaction.
+        for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_result":
                 out = block.get("content")
                 if isinstance(out, list):
@@ -232,12 +257,14 @@ def claude_parse(obj):
                                 "output": out, "is_error": bool(block.get("is_error"))})
     elif t == "result":
         usage = obj.get("usage", {}) or {}
+        if obj.get("is_error"):
+            events.append({"type": "error", "text": plain_error(obj.get("result") or "The turn failed")})
         events.append({"type": "usage",
                         "input_tokens": usage.get("input_tokens", 0),
                         "output_tokens": usage.get("output_tokens", 0),
                         "cost_usd": obj.get("total_cost_usd")})
         if obj.get("is_error"):
-            events.append({"type": "error", "text": obj.get("result") or "turn errored"})
+            pass
         elif isinstance(obj.get("result"), str):
             events.append({"type": "_result_text", "text": obj["result"]})
     return events, native_id
@@ -409,4 +436,7 @@ def codex_parse(obj):
     return events, native_id
 
 
-LONG_LIVED = {"pc", "claude", "ds", "cc", "agy", "glm", "dsv", "sukuna", "venice", "api"}
+LONG_LIVED = {"pc", "claude", "ds", "khermes", "cc", "agy", "glm", "dsv", "sukuna", "venice", "api"}
+# Everything long-lived except agy is Claude Code underneath and takes its
+# in-band control requests (initialize, set_model, interrupt).
+CLAUDE_FAMILY = LONG_LIVED - {"agy"}
