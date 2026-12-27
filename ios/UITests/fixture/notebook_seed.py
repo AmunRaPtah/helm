@@ -12,16 +12,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "server"))
 from helmd import notebook, notebook_ai  # noqa: E402
 from helmd.notebook_api import router  # noqa: E402,F401
 
-HANDBOOK = """Proofing at 24 °C takes about four hours for a dough with 20% starter. At 20 °C the same dough needs closer to seven hours.
+# The cited passage sits well below the first screen, so the tour also tests the jump to it.
+HANDBOOK = "\n\n".join(
+    "Batch %d used the same flour and water, with the dough temperature logged every ten minutes. "
+    "The notes record the rise, the shape after the final fold and the crumb score given by two tasters." % n
+    for n in range(1, 13)) + """
+
+Proofing at 24 °C takes about four hours for a dough with 20% starter. At 20 °C the same dough needs closer to seven hours.
 
 The poke test is the simplest check. Press a floured finger into the dough: a slow, partial spring back means it is ready. A fast spring back means it needs longer.
 
-An overproofed loaf spreads in the oven and has a tight, gummy crumb near the base.
-
-""" + "\n\n".join(
-    "Batch %d used the same flour and water, with the dough temperature logged every ten minutes. "
-    "The notes record the rise, the shape after the final fold and the crumb score given by two tasters." % n
-    for n in range(1, 13))
+An overproofed loaf spreads in the oven and has a tight, gummy crumb near the base."""
 
 RYE = """Rye ferments faster than wheat because it carries more enzymes. Replacing 15% of the flour with rye shortened the proof by about 40 minutes in this trial.
 

@@ -590,7 +590,7 @@ struct NotebookSourceView: View {
                     if let error { HelmErrorCard(message: error, retry: { await load(proxy) }) }
                     if let s = source {
                         header(s)
-                        ForEach(parts) { p in passage(p).id(anchor(p.seq)) }
+                        ForEach(parts) { passage($0) }
                     } else if error == nil {
                         VStack { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
                     }
@@ -611,9 +611,6 @@ struct NotebookSourceView: View {
             }
         }
     }
-
-    /// A bare number would clash with the loading rows, whose ids are numbers too.
-    private func anchor(_ seq: Int) -> String { "passage-\(seq)" }
 
     private func header(_ s: NotebookSource) -> some View {
         VStack(alignment: .leading, spacing: HelmSpace.sm) {
@@ -663,7 +660,7 @@ struct NotebookSourceView: View {
             // Lazy rows are measured as they appear, so aim twice.
             for wait in [80, 250] {
                 try await Task.sleep(for: .milliseconds(wait))
-                proxy.scrollTo(anchor(seq), anchor: .center)
+                proxy.scrollTo(NotebookPart.anchor(seq), anchor: .center)
             }
         } catch is CancellationError {
         } catch { self.error = APIClient.describe(error) }

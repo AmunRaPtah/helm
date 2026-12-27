@@ -207,6 +207,7 @@ def _docx(data: bytes) -> list:
 
 MAIN_MIN = 500  # characters
 MENU_RUN = 8    # short links in a row
+PARAGRAPH = 80  # characters
 
 
 class _Page(HTMLParser):
@@ -223,10 +224,13 @@ class _Page(HTMLParser):
         self.out.append((text, self.links > 0, self.main > 0))
 
     def text(self):
-        """The page without its menus: only <main> when that holds real text, and no long runs of short links."""
+        """The page without its menus: only <main> when that holds most of the text, and no long run of
+        short links above the first paragraph. In doubt it all stays: a menu is harmless, a gap is not."""
         out = self.out
-        if sum(len(t.strip()) for t, _, main in out if main) >= MAIN_MIN:
-            out = [p for p in out if p[2]]
+        size = lambda ps: sum(len(t.strip()) for t, link, _ in ps if not link)
+        main = [p for p in out if p[2]]
+        if size(main) >= max(MAIN_MIN, size(out) / 2):
+            out = main
         blocks = [["", True]]  # text, and whether all of it is links
         for t, link, _ in out:
             if t == "\n\n":
@@ -235,15 +239,18 @@ class _Page(HTMLParser):
             else:
                 blocks[-1][0] += t
                 blocks[-1][1] = blocks[-1][1] and (link or not t.strip())
+        first = next((i for i, (t, linked) in enumerate(blocks) if not linked and len(t.strip()) >= PARAGRAPH), 0)
         kept, run = [], []
-        for text, linked in blocks + [["", False]]:
+        for text, linked in blocks[:first] + [["", False]]:
             if linked and 0 < len(text.strip()) <= 30:
                 run.append(text)
                 continue
             kept += run if len(run) < MENU_RUN else []
             run = []
             kept.append(text)
-        return "\n\n".join(kept)
+        kept += [t for t, _ in blocks[first:]]
+        whole = [t for t, _ in blocks]
+        return "\n\n".join(kept if sum(map(len, kept)) >= 0.8 * sum(map(len, whole)) else whole)
 
     def handle_starttag(self, tag, attrs):
         if tag in self.DROP:
@@ -252,8 +259,9 @@ class _Page(HTMLParser):
         elif tag == "title":
             self.in_title = True
         elif tag == "a":
-            self.links = 1  # links cannot nest
+            self.links = int(any(k == "href" for k, _ in attrs))  # links cannot nest
         elif tag in self.BLOCK:
+            self.links = 0  # one that was never closed must not run on
             self.main += tag == "main"
             self.add("\n\n")
         elif tag in ("td", "th"):

@@ -205,16 +205,25 @@ class Sources(Case):
         nt._html("<svg>" * 40_000 + "</nav>" * 40_000)
         self.assertLess(time.process_time() - t, 5)
 
+    def test_menus_are_left_out_and_content_is_not(self):
+        def text(html):
+            return nt._html(html)[1][0][1]
+
+        def links(word, n):
+            return "<ul>" + "".join('<li><a href="#">%s %d</a></li>' % (word, i) for i in range(n)) + "</ul>"
+        prose = "<p>" + "Real words here. " * 60 + "</p>"
+        page = text(links("Lang", 12) + "<p>Then</p>" + links("Few", 2) + prose + links("Country", 12))
+        self.assertNotIn("Lang", page)
+        self.assertEqual((page.count("Then"), page.count("Few"), page.count("Country")), (1, 2, 12))
+        self.assertEqual(text("<h1>Drugs</h1>" + links("Drug", 20)).count("Drug "), 20)
+        steps = "".join("<p>Add %d mg buffer</p>" % i for i in range(10))
+        for a in ("<a name=top>", "<a href=x>"):
+            self.assertEqual(text(a + "<p>Intro</p>" + steps + prose).count("mg buffer"), 10)
+        self.assertNotIn("Skip", text("<div>Skip</div><main>" + prose + "</main><div>Skip</div>"))
+        self.assertIn("Outside", text("<main></main><p>Outside</p>"))
+        self.assertIn("Article", text("<main>" + prose + "</main><article>Article " + prose * 5 + "</article>"))
+
     def test_text_inside_a_form_is_kept(self):
-        menu = "<ul>" + "".join('<li><a href="#">Lang %d</a></li>' % i for i in range(12)) + "</ul>"
-        few = '<ul><li><a href="#">One</a></li><li><a href="#">Two</a></li></ul>'
-        flour = "<ul>" + "<li>Flour</li>" * 12 + "</ul>"
-        text = nt.split(nt._html("<p>Start</p>" + menu + "<p>Then</p>" + few + flour + "<p>End</p>")[1])[0][1]
-        self.assertNotIn("Lang", text)
-        self.assertEqual((text.count("One"), text.count("Two"), text.count("Flour")), (1, 1, 12))
-        body = "<p>" + "Real words here. " * 40 + "</p>"
-        self.assertNotIn("Skip", nt._html("<div>Skip</div><main>" + body + "</main><div>Skip</div>")[1][0][1])
-        self.assertIn("Outside", nt._html("<main></main><p>Outside</p>")[1][0][1])
         self.assertEqual(nt.split(nt._html("<form><p>The whole page</p><button>Go</button></form>")[1]), [(None, "The whole page")])
 
     def link(self, first):

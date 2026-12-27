@@ -70,6 +70,8 @@ struct NoteDraft: Identifiable, Hashable, Codable {
     /// Marks of the texts sent since the box last confirmed one. When its copy matches a
     /// mark, that save got through and only the reply was lost.
     var sent: [String] = []
+    /// What was changed here (pinned, book, section) after a first save whose reply was lost.
+    var arranged: Set<String>?
 
     /// The box cuts titles after this many characters.
     static let maxTitle = 200
@@ -205,7 +207,9 @@ struct NotebookPart: Identifiable, Hashable {
     let seq: Int
     let page: Int?
     let text: String
-    var id: Int { seq }
+    /// Not the bare number, which would clash with other rows in the same list.
+    var id: String { Self.anchor(seq) }
+    static func anchor(_ seq: Int) -> String { "passage-\(seq)" }
 
     init?(json: JSONValue) {
         guard let seq = json["seq"]?.int else { return nil }

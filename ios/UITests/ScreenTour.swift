@@ -450,6 +450,7 @@ final class ScreenTour: XCTestCase {
             cite.tap()
             let passage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'takes about four hours'")).firstMatch
             XCTAssertTrue(passage.waitForExistence(timeout: 5), "the cited passage is not shown")
+            XCTAssertTrue(passage.isHittable, "the cited passage is off the screen")
             self.shoot("a4-citation", after: 2)
             self.back(app)
 
