@@ -13,7 +13,7 @@ PROJ = "/root/projects"
 CAREER = ROOT + "/application-career"
 CAMPAIGN = ROOT + "/job-search/campaign-500"
 OUT = os.environ.get("HELM_MISSION_OUT", ROOT + "/.helm/mission")
-# Personal curation (tracks.json, vetting.json, links.json, profile.txt) stays on the box:
+# Personal curation (tracks.json, vetting.json, private_terms.json, links.json) stays on the box:
 # this repo is public. A test build can write elsewhere and still read the real curation.
 CONF = os.environ.get("HELM_MISSION_CONF", ROOT + "/.helm/mission")
 NOW = time.time()
@@ -41,12 +41,18 @@ def ro(db):
 
 
 def read_json(path, default):
+    """A missing file is the default. A damaged one raises, so nobody mistakes it for empty."""
+    name = os.path.basename(path)
     try:
         with open(path, encoding="utf-8") as f:
             v = json.load(f)
-        return v if isinstance(v, type(default)) else default
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return default
+    except (OSError, ValueError) as e:
+        raise ValueError("%s cannot be read: %s" % (name, str(e)[:120]))
+    if not isinstance(v, type(default)):
+        raise ValueError("%s is damaged: expected a %s" % (name, type(default).__name__))
+    return v
 
 
 def write_json(path, value, **kw):
@@ -108,3 +114,20 @@ def norm(text):
     drop = {"the", "a", "an", "of", "for", "and", "in", "at", "to", "apply", "application", "programme",
             "program", "call", "cohort", "submit", "finish"}
     return " ".join(w for w in words if w not in drop and not re.match(r"^20\d\d$", w))
+
+
+def _years(text):
+    out = set()
+    for y, end in re.findall(r"\b(20\d\d)(?:\s*[/-]\s*(\d\d)\b)?", str(text or "")):
+        out.update({y, "20" + end} if end else {y})
+    return out
+
+
+def clash(a, b):
+    """Two records with one title are still two calls: another organiser or another edition.
+    Many sources leave the organiser or the year out, and that is no clash."""
+    x, y = set(norm(a.get("org")).split()), set(norm(b.get("org")).split())
+    if x and y and not (x <= y or y <= x):
+        return True
+    x, y = _years(a["title"]), _years(b["title"])
+    return bool(x and y and not x & y)

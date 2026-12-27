@@ -291,11 +291,18 @@ def _place(c, book_id, section_id):
     return book_id or None, None
 
 
-def create_note(title="", body="", book=None, section=None, pinned=False) -> dict:
+def create_note(title="", body="", book=None, section=None, pinned=False, note_id=None) -> dict:
+    """`note_id` is chosen by the device, so a create sent twice after a lost reply makes one note."""
+    if note_id and not re.fullmatch(r"[0-9a-f]{12}", note_id):
+        raise Error(400, "a note id is 12 hex digits")
     if len(body) > MAX_NOTE:
         raise Error(413, "that note is too long; add it as a source instead")
-    now, nid = time.time(), _id()
+    now, nid = time.time(), note_id or _id()
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        there = c.execute("SELECT * FROM notes WHERE id=?", (nid,)).fetchone()
+        if there:
+            return _note(there)
         book, section = _place(c, book, section)
         c.execute("INSERT INTO notes(id, book_id, section_id, title, body, pinned, created, updated) VALUES(?,?,?,?,?,?,?,?)",
                   (nid, book, section, _title(title), body, int(pinned), now, now))

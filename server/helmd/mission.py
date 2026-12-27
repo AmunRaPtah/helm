@@ -50,6 +50,13 @@ def _read(path) -> dict:
         return {}
     if not isinstance(s, dict):
         raise ValueError("%s is not an object" % path.name)
+    ok = all(isinstance(s.get(k, {}), dict) for k in ("dismissed", "snoozed", "kept")) \
+        and all(isinstance(v, str) for v in s.get("snoozed", {}).values()) \
+        and all(isinstance(s.get(k, []), list) for k in ("links", "rejected")) \
+        and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "a", "b")) for x in s.get("links", [])) \
+        and all(isinstance(x, str) for x in s.get("rejected", []))
+    if not ok:
+        raise ValueError("%s has a field of the wrong type" % path.name)
     return s
 
 
@@ -108,10 +115,16 @@ def _attention(data: dict) -> tuple:
 
 def _meta(data: dict) -> dict:
     gen = data.get("generated") or 0
+    errors = dict(data.get("errors", {}))
+    for path in (STATE, LINKS):
+        try:
+            _read(path)
+        except (OSError, ValueError):
+            errors[path.stem] = path.name + " is damaged"
     return {"generated": gen, "age": int(time.time() - gen) if gen else None,
             "stale": (not gen) or time.time() - gen > STALE_AFTER,
             "building": building(), "build_seconds": data.get("build_seconds"),
-            "errors": data.get("errors", {})}
+            "errors": errors}
 
 
 def _track_counts(projects: list) -> list:
@@ -154,7 +167,7 @@ def summary() -> dict:
         "counts": {
             "projects": len(projects),
             "active_week": sum(1 for p in projects if (p.get("last") or 0) >= week),
-            "live": sum(1 for p in projects if p.get("live")),
+            "live": 0,  # retired; kept because older clients read it
             "opps_open": sum(1 for o in opps if o.get("stage") not in ("submitted", "closed") and not o.get("dropped")),
             "submitted": sum(1 for o in opps if o.get("stage") == "submitted"),
             "papers": len(d.get("papers", [])),

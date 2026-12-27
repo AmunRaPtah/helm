@@ -19,8 +19,12 @@ MOVING, QUIET = 7, 21  # days since the last piece of evidence
 
 
 def config():
-    c = read_json(os.path.join(CONF, "tracks.json"), {})
-    c.setdefault("tracks", [])
+    """The curation, or ValueError when it is damaged: guessing would bring ruled-out items back."""
+    c = {"tracks": [], "rule_out": [], "skip": {}, "places": [], **read_json(os.path.join(CONF, "tracks.json"), {})}
+    texts = [c["rule_out"], c["places"]] + [t.get("aliases", []) for t in c["tracks"] if isinstance(t, dict)]
+    if not (isinstance(c["tracks"], list) and all(isinstance(t, dict) for t in c["tracks"]) and isinstance(c["skip"], dict)
+            and all(isinstance(x, list) and all(isinstance(w, str) for w in x) for x in texts)):
+        raise ValueError("tracks.json is damaged: a field has the wrong type")
     return c
 
 
@@ -120,9 +124,7 @@ def _due(text):
     return m.group(0) if m else None
 
 
-def build(papers, stages):
-    cfg = config()
-    ws = workstate.load()
+def build(papers, stages, cfg, ws):
     port = portfolio()
     ruled = set(cfg.get("rule_out", []))
     defs, claimed_div, claimed_paper = [], set(), set()
@@ -158,7 +160,7 @@ def build(papers, stages):
     with ThreadPoolExecutor(max_workers=6) as ex:
         got = list(ex.map(gather, defs))
     bulk = bulk_hours([g[2] for g in got])
-    out = []
+    out, used = [], set()
     for t, (paths, log, files) in zip(defs, got):
         files = [f for f in files if int(f // 3600) not in bulk]
         lists = [(n, ws[n]) for n in ws
@@ -187,12 +189,16 @@ def build(papers, stages):
         recent = [{"at": ts, "text": clip(s, 140), "kind": "commit"} for ts, s in log[:8]]
         recent += [{"at": f.get("_at", 0), "text": clip(n, 140), "kind": f.get("status", "note")} for n, f in tasks]
         recent.sort(key=lambda r: -r["at"])
+        path = paths[0] if paths else PROJ
+        while path in used:  # older apps list tracks by path; "/a/./b" is the same place as "/a/b"
+            path = os.path.join(os.path.dirname(path), ".", os.path.basename(path))
+        used.add(path)
         info = t.get("desc") or row.get("goal") or ""
         out.append({
-            "id": t["id"], "name": t.get("label") or t["id"], "path": paths[0] if paths else "",
+            "id": t["id"], "name": t.get("label") or t["id"], "path": path,
             "paths": paths, "theme": t["category"], "category": t["category"], "field": t.get("field", ""),
             "desc": clip(info, 240), "last": int(last), "commit": log[0][0] if log else 0, "commits": len(log),
-            "commits30": sum(1 for c in log if c[0] >= NOW - 30 * DAY), "git": bool(log), "live": [],
+            "commits30": sum(1 for c in log if c[0] >= NOW - 30 * DAY), "git": bool(log), "live": [],  # retired
             "status": status, "reason": reason, "stage": stage,
             "stage_index": stages.index(stage) if stage in stages else None,
             "stage_guessed": bool(paper and paper.get("inferred") and not t.get("stage")),
@@ -203,7 +209,7 @@ def build(papers, stages):
         })
     order = {"waiting": 0, "drifting": 1, "moving": 2, "steady": 3, "quiet": 4, "paused": 5, "done": 6}
     out.sort(key=lambda t: (CATEGORIES.index(t["category"]), order[t["status"]], -t["last"]))
-    return out, unclassified(cfg, defs, ruled), ws
+    return out, unclassified(cfg, defs, ruled)
 
 
 def unclassified(cfg, defs, ruled):

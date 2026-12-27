@@ -620,6 +620,7 @@ class SectionBody(BaseModel):
 
 
 class NoteBody(BaseModel):
+    id: Optional[str] = None  # new notes only
     title: Optional[str] = None
     body: Optional[str] = None
     book: Optional[str] = None
@@ -692,7 +693,7 @@ def notebook_section_delete(section_id: str, authorization: Optional[str] = Head
 @app.post("/notebook/notes")
 def notebook_note_new(body: NoteBody, authorization: Optional[str] = Header(None)):
     return _nb(authorization, notebook.create_note, body.title or "", body.body or "", body.book, body.section,
-               bool(body.pinned))
+               bool(body.pinned), body.id)
 
 
 @app.get("/notebook/notes/{note_id}")

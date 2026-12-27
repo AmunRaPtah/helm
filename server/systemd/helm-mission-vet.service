@@ -10,4 +10,5 @@ ExecStart=/usr/bin/python3 /root/projects/helm/server/mission/vet.py
 ExecStopPost=/usr/bin/systemctl start --no-block helm-mission-build.service
 Nice=15
 IOSchedulingClass=idle
-TimeoutStartSec=3600
+# 36 items: 6 batches, 3 at a time, each at most 15 minutes on each of 2 accounts, plus slack
+TimeoutStartSec=4500

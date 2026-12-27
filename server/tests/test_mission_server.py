@@ -80,6 +80,18 @@ class Serving(unittest.TestCase):
         self.assertEqual(mission.LINKS.read_text(), "{broken")
         self.assertEqual(len(mission.graph()["edges"]), 1)
 
+    def test_wrong_shapes_count_as_damage(self):
+        for f, bad in ((mission.STATE, '{"dismissed": []}'), (mission.STATE, '{"snoozed": {"a": 5}}'),
+                       (mission.LINKS, '{"links": ["x"]}'), (mission.LINKS, '{"links": [{"id": "1"}]}')):
+            f.write_text(bad)
+            s = mission.summary()
+            self.assertEqual((len(s["attention"]), f.stem in s["errors"], s["counts"]["live"]), (1, True, 0))
+            self.assertEqual(len(mission.graph()["edges"]), 1)
+            done = mission.act(A, "dismiss") if f == mission.STATE else mission.link("x", "z")
+            self.assertFalse(done["ok"])
+            self.assertEqual(f.read_text(), bad)
+            f.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()
