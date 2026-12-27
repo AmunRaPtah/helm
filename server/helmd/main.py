@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, config, control, drop, files, mission, pc, reaper, sessionio, titles
+from . import adapters, box, config, control, drop, files, mission, pc, previews, reaper, sessionio, titles
 from .harnesses import get_harnesses
 from .idgen import new_id
 
@@ -160,6 +160,10 @@ def list_sessions(authorization: Optional[str] = Header(None)):
                 m.pop("commands", None)
                 if not m.get("category"):
                     m["category"] = titles.category_for_cwd(m.get("cwd") or "") or titles.GENERAL
+                try:
+                    previews.add(m)
+                except Exception:  # a preview must never cost the list
+                    pass
                 out.append(m)
     out.sort(key=lambda m: m.get("updated", 0), reverse=True)
     return out
@@ -243,9 +247,14 @@ async def patch_session(sid: str, request: Request, authorization: Optional[str]
         fields["title_source"] = "user"
     if "category" in body:
         fields["category"] = str(body["category"] or "").strip()[:60] or titles.GENERAL
+    for flag in ("pinned", "archived"):
+        if flag in body:
+            fields[flag] = bool(body[flag])
     if "model" in body:
         return await _switch_model(sid, meta, body.get("model") or None, fields)
-    return sessionio.update_meta(sid, **fields)
+    # Pinning or archiving is not activity: keep the chat's place in the list.
+    touch = not fields or bool(set(fields) - {"pinned", "archived"})
+    return sessionio.update_meta(sid, _touch=touch, **fields)
 
 
 async def _switch_model(sid: str, meta: dict, model, fields: dict) -> dict:
@@ -343,6 +352,8 @@ async def post_message(sid: str, request: Request, authorization: Optional[str] 
         None, sessionio.write_inbox, sid, _message_op(body), 30.0 if revived else 12.0)
     if not ok:
         raise HTTPException(503, "runner not accepting input")
+    if meta.get("archived"):
+        sessionio.update_meta(sid, archived=False)  # back in use
     titles.schedule(sid, body.get("text") or "", meta)
     # Messages sent mid-turn are queued by the runner, not rejected.
     return {"ok": True, "queued": meta.get("state") == "running" or bool(meta.get("queue")),
@@ -707,6 +718,13 @@ def fs_move(body: FsMove, authorization: Optional[str] = Header(None)):
     return {"path": str(_fs(files.rename, body.src, body.dst))}
 
 
+@app.post("/box/fs/copy")
+def fs_copy(body: FsMove, authorization: Optional[str] = Header(None)):
+    """Files or whole folders. Never overwrites."""
+    check_auth(authorization)
+    return {"path": str(_fs(files.copy, body.src, body.dst))}
+
+
 @app.post("/box/fs/delete")
 def fs_delete(body: FsPath, authorization: Optional[str] = Header(None)):
     """Moves to ~/.helm/trash (purged after a week), never unlinks directly."""
@@ -845,6 +863,8 @@ async def stream(ws: WebSocket, sid: str):
                     if not ok:
                         sessionio.append_event(sid, {"type": "error", "text": "message not delivered: runner not accepting input"})
                     else:
+                        if m.get("archived"):
+                            sessionio.update_meta(sid, archived=False)  # back in use
                         titles.schedule(sid, msg.get("text") or "", m)
                 elif msg.get("type") == "dequeue":
                     await asyncio.get_event_loop().run_in_executor(

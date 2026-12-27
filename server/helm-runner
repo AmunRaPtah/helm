@@ -20,7 +20,7 @@ from helmd import config, sessionio, adapters, pc  # noqa: E402
 from helmd.idgen import new_id  # noqa: E402
 
 SHELL_TIMEOUT = 600
-SHELL_OUTPUT_MAX = 4000
+SHELL_OUTPUT_MAX = 40_000
 
 C_RESET = "\033[0m"
 C_USER = "\033[36m"
