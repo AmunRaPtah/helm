@@ -96,10 +96,10 @@ class Runner:
         self.stdin_lock = threading.Lock()
         self.model_requests = {}   # request_id -> (wanted model, model before)
         self.restart_child = False # start the harness afresh before the next turn
-        self.retiring = None       # child being stopped on purpose
+        self.retiring = set()      # children being stopped on purpose
+        self.turn_id = 0           # so a late stop cannot end a newer turn
         self.last_activity = time.time()
         self.ready = False         # harness has produced its first record
-        self.launch_log = []       # what its launcher printed before that
         self.compacting = False
 
     def local_cwd(self):
@@ -194,11 +194,16 @@ class Runner:
                 return None
             item = self.pending.pop(0)
             self.busy = True
+            self.turn_id += 1
+            self.interrupted = False
             self.save_queue()
             return item
 
-    def turn_done(self):
+    def turn_done(self, turn=None):
+        """End the turn. With `turn`, only if that one is still the current one."""
         with self.cv:
+            if turn is not None and turn != self.turn_id:
+                return
             was_busy, self.busy = self.busy, False
             self.last_activity = time.time()
             self.cv.notify_all()
@@ -221,10 +226,10 @@ class Runner:
             text=True, bufsize=1, preexec_fn=os.setsid)
         self.child_pgid = os.getpgid(self.child.pid)
         self.restart_child = False
-        self.ready, self.launch_log = False, []
+        self.ready = False
         if self.meta["harness"] == "khermes":
             self.emit({"type": "status", "state": "running", "detail": "Starting the free GPU"})
-        t = threading.Thread(target=self.reader_long_lived, args=(self.child,), daemon=True)
+        t = threading.Thread(target=self.reader_long_lived, args=(self.child, self.turn_id), daemon=True)
         t.start()
         if self.family:
             # Answers with this chat's slash commands and models; costs no turn.
@@ -252,7 +257,7 @@ class Runner:
         child = self.child
         if child is None:
             return
-        self.retiring = child
+        self.retiring.add(child)
         try:
             if now:   # a turn may be stuck writing to it: do not wait for the lock
                 raise OSError
@@ -265,7 +270,8 @@ class Runner:
                 child.wait(timeout=10)
             except (OSError, subprocess.TimeoutExpired):
                 child.kill()
-        self.child, self.child_pgid = None, None
+        if self.child is child:   # the next turn may have started another
+            self.child, self.child_pgid = None, None
 
     # ---------------- model ----------------
 
@@ -280,10 +286,10 @@ class Runner:
         self.meta = sessionio.read_meta(self.sid)
         before = self.meta.get("active_model") or self.meta.get("model") or catalog.default_model(h)
         waiting = list(self.model_requests.values())
-        if model == (waiting[-1][0] if waiting else self.meta.get("active_model")):
-            if not waiting:
-                self.model_changed(model)
+        if waiting and waiting[-1][0] == model:
             return
+        # active_model also follows a command that ran on another model for one
+        # turn, so a live Claude Code is always told.
         if h in catalog.CLAUDE_HARNESSES and self.child_alive():
             rid = f"model-{new_id()}"
             self.model_requests[rid] = (model, before)
@@ -292,6 +298,9 @@ class Runner:
                 return
             except (OSError, ValueError):
                 self.model_requests.pop(rid, None)
+        if not waiting and model == self.meta.get("active_model"):
+            self.model_changed(model)
+            return
         self.restart_child = True
         self.model_changed(model, announce=True)
 
@@ -312,13 +321,14 @@ class Runner:
         elif rid in self.model_requests:
             model, before = self.model_requests.pop(rid)
             if ok:
-                self.model_changed(model, announce=True)
+                self.model_changed(model, announce=model != self.meta.get("active_model"))
             else:
                 self.meta = sessionio.update_meta(self.sid, _touch=False, model=before)
                 self.emit({"type": "model", "model": before, "label": catalog.label(before)})
                 self.emit({"type": "error", "text": f"Could not switch model: {r.get('error') or 'refused'}"})
 
-    def reader_long_lived(self, child):
+    def reader_long_lived(self, child, turn):
+        launch_log, ready = [], False   # what a launcher printed before the harness spoke
         is_agy = self.meta["harness"] == "agy"
         parse = adapters.agy_parse if is_agy else adapters.claude_parse
         for line in child.stdout:
@@ -330,8 +340,8 @@ class Runner:
             except json.JSONDecodeError:
                 if line.startswith("[claude-code:"):  # CLI diagnostics
                     pass
-                elif self.meta["harness"] == "khermes" and not self.ready:
-                    self.launch_log = (self.launch_log + [line])[-3:]
+                elif self.meta["harness"] == "khermes" and not ready:
+                    launch_log = (launch_log + [line])[-3:]
                     waited = re.fullmatch(r"\w+, (\d+)s", line)
                     if waited:
                         self.emit({"type": "status", "state": "running",
@@ -339,7 +349,9 @@ class Runner:
                 else:
                     self.emit({"type": "system", "text": line[:500]})
                 continue
-            self.ready = True
+            ready = True
+            if self.child is child:
+                self.ready = True
             try:
                 events, native_id = parse(obj, self.turn_n) if is_agy else parse(obj)
             except Exception as e:  # never crash the runner on a parse surprise
@@ -371,20 +383,23 @@ class Runner:
                 if ev["type"] == "status" and ev.get("state") == "running":
                     self.set_state("running")
         rc = child.wait()
-        if self.retiring is child:
-            self.retiring = None
+        if child in self.retiring:
+            self.retiring.discard(child)
             return
-        if self.launch_log and not self.ready:
+        if launch_log and not ready:
             # Kaggle's queue can outlast the launcher. The chat stays usable.
-            late = re.search(r"not up after (\d+) min", self.launch_log[-1])
+            late = re.search(r"not up after (\d+) min", launch_log[-1])
             why = (f"still in Kaggle's queue after {late.group(1)} min" if late
-                   else " ".join(self.launch_log)[:600].rstrip("."))
+                   else " ".join(launch_log)[:600].rstrip("."))
             self.emit({"type": "error", "text": f"The free GPU did not start: {why}. "
                        "Send a message to try again."})
-            self.interrupted = True
-            self.child, self.child_pgid = None, None
-            self.turn_done()
+            if self.child is child:
+                self.interrupted = True
+                self.child, self.child_pgid = None, None
+            self.turn_done(turn)
             return
+        if self.child is not child:
+            return   # replaced, or a `!cmd` is running: the next message restarts it
         self.set_state("exited")
         self.emit({"type": "status", "state": "exited", "detail": f"process exited code {rc}"})
         self.should_exit.set()
@@ -430,10 +445,10 @@ class Runner:
         if not self.child_alive():
             self.start_long_lived()
         fn = adapters.agy_input_line if self.meta["harness"] == "agy" else adapters.claude_input_line
-        self.interrupted = False
         if self.on_pc:
             attachments = self.pc_attachments(attachments)
-        self.set_state("running")
+        if self.interrupted:
+            raise OSError("stopped")
         self.turn_text = self.turn_error = False
         self.turn_n += 1
         self.write_child(fn(text, attachments))
@@ -533,10 +548,11 @@ class Runner:
             if self.meta["harness"] == "khermes" and not self.ready:
                 # Nothing is listening until the GPU is up: drop the launch.
                 # The GPU kernel stops by itself when nobody uses it.
+                turn = self.turn_id
                 self.interrupted = True
-                self.stop_child(now=True)
                 self.emit({"type": "system", "text": "Stopped"})
-                self.turn_done()
+                self.stop_child(now=True)
+                self.turn_done(turn)
                 return
             try:
                 self.interrupted = True
@@ -571,7 +587,6 @@ class Runner:
                            "queue_id": item["queue_id"], "client_id": item.get("client_id")})
                 self.set_state("running")
                 self.emit({"type": "status", "state": "running", "detail": None})
-                self.interrupted = False
                 try:
                     model_cmd = MODEL_CMD.match(text) if catalog.model_info(self.meta["harness"]) else None
                     if model_cmd:

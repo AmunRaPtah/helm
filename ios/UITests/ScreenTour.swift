@@ -242,6 +242,15 @@ final class ScreenTour: XCTestCase {
         XCTAssertEqual(model.label, "Model, Sonnet 5.6", "the chat is not on the model picked for it")
     }
 
+    /// The commands list builds its rows as they scroll into view.
+    private func tapCommand(_ name: String, in app: XCUIApplication) {
+        let row = app.buttons["command-\(name)"]
+        _ = app.buttons["command-clear"].waitForExistence(timeout: 5)
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(row.exists && row.isHittable, "/\(name) is not in the list")
+        row.tap()
+    }
+
     /// Model, weekly usage and every command, from inside a chat.
     func testChatControls() {
         let app = launch(chat: "demo-live")
@@ -264,24 +273,21 @@ final class ScreenTour: XCTestCase {
 
         // One tap runs a command.
         commands.tap()
-        let context = app.buttons["command-context"]
-        XCTAssertTrue(context.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["command-clear"].waitForExistence(timeout: 5))
         shoot("48-chat-commands", after: 1)
-        context.tap()
+        tapCommand("context", in: app)
         XCTAssertTrue(app.staticTexts["Ran /context"].waitForExistence(timeout: 5), "the command was not sent")
 
         // One that has choices asks for one of them.
         commands.tap()
-        XCTAssertTrue(app.buttons["command-effort"].waitForExistence(timeout: 5))
-        app.buttons["command-effort"].tap()
+        tapCommand("effort", in: app)
         XCTAssertTrue(app.buttons["choice-low"].waitForExistence(timeout: 3))
         app.buttons["choice-low"].tap()
         XCTAssertTrue(app.staticTexts["Ran /effort low"].waitForExistence(timeout: 5), "the choice was not sent")
 
         // One that needs words waits in the message field.
         commands.tap()
-        XCTAssertTrue(app.buttons["command-review"].waitForExistence(timeout: 5))
-        app.buttons["command-review"].tap()
+        tapCommand("review", in: app)
         let field = app.descendants(matching: .any)["composer-field"].firstMatch
         let filled = expectation(for: NSPredicate(format: "value BEGINSWITH '/review'"), evaluatedWith: field)
         wait(for: [filled], timeout: 4)
