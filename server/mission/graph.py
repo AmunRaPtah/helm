@@ -1,19 +1,19 @@
-"""Connections graph for mission control.
+"""Connections graph: R&D tracks, papers, applications and vault notes.
 
-Nodes: projects, papers, application folders.
-Edges are only drawn from evidence on disk:
-  - a project's own README/CLAUDE/top-level notes naming another project
-  - a paper linked to a project in tags.json, or its text naming one
-  - an application folder whose name or documents name a project
+Edges are only drawn from evidence on disk (a note or document that names a track, a paper
+that belongs to one, shared work). Links the user draws themselves live in
+~/.helm/mission/links.json and are merged in by helmd, so they appear at once.
 """
 import os
 import re
+from collections import defaultdict
 
-GENERIC = {"system", "bridge", "oracle", "research", "publications", "imprint", "signet",
-           "sigils", "pihole", "magnus", "meridian", "aqueduct", "leviathan", "prometheus"}
-TEXT_EXT = (".md", ".txt", ".qmd", ".json", ".yml", ".yaml")
-SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "logs", "data", ".next",
-        "dist", "build", ".cache", "screenshots", "backups", "extracted_texts"}
+from common import CAREER, ROOT, SKIP as BASE_SKIP
+
+VAULT = ROOT + "/knowledge-base"
+TEXT_EXT = (".md", ".txt", ".qmd")
+SKIP = BASE_SKIP | {"extracted_texts", ".obsidian", ".trash"}
+MAX_NOTES = 60
 
 
 def _read(path, cap=40000):
@@ -24,102 +24,129 @@ def _read(path, cap=40000):
         return ""
 
 
-def _top_text(path, max_files=8):
-    """Top-level notes of a folder (README, CLAUDE, other .md)."""
-    out, n = [], 0
-    try:
-        names = sorted(os.listdir(path), key=lambda s: (not s.lower().startswith(("readme", "claude")), s.lower()))
-    except OSError:
-        return ""
-    for name in names:
-        if n >= max_files:
-            break
-        fp = os.path.join(path, name)
-        if name.lower().endswith((".md", ".txt")) and os.path.isfile(fp):
-            out.append(_read(fp))
-            n += 1
-    return "\n".join(out)
-
-
-def _deep_text(path, max_files=30):
-    out, n = [os.path.basename(path)], 0
+def _text(path, max_files=25):
+    """Names and notes of a folder, shallowest first."""
     if os.path.isfile(path):
         return os.path.basename(path) + "\n" + _read(path)
+    out, n = [os.path.basename(path)], 0
     for dp, dn, fn in os.walk(path):
-        dn[:] = [d for d in dn if d not in SKIP and not d.startswith(".")]
-        out.append(os.path.basename(dp))
-        for f in sorted(fn):
-            out.append(f)
-            if n < max_files and f.lower().endswith(TEXT_EXT):
-                out.append(_read(os.path.join(dp, f)))
+        dn[:] = sorted(d for d in dn if d not in SKIP and not d.startswith("."))
+        for f in sorted(fn, key=lambda s: (not s.lower().startswith(("readme", "claude", "charter")), s.lower())):
+            if n >= max_files:
+                return "\n".join(out)
+            if f.lower().endswith(TEXT_EXT):
+                out.append(f + "\n" + _read(os.path.join(dp, f)))
                 n += 1
     return "\n".join(out)
 
 
-def _matchers(projects):
+def _matchers(tracks):
     ms = []
-    for p in projects:
-        name, path = p["name"], p["path"]
-        pats = [re.compile(re.escape(path) + r"(?![\w-])")]
-        if len(name) >= 6 and name.lower() not in GENERIC:
-            pats.append(re.compile(r"(?<![\w/-])" + re.escape(name) + r"(?![\w-])", re.I))
-        ms.append((name, pats))
+    for t in tracks:
+        words = [w for w in t["aliases"] + [t["name"]] if len(w) >= 3]
+        pats = [(w.lower(), re.compile(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", 0 if w.isupper() else re.I))
+                for w in words]
+        ms.append((t["id"], pats))
     return ms
 
 
-def _mentions(text, matchers, skip=None):
-    found = []
-    for name, pats in matchers:
-        if name == skip:
-            continue
-        if any(p.search(text) for p in pats):
-            found.append(name)
-    return found
+def _mentions(text, matchers):
+    """{track id: times named}"""
+    out, low = {}, text.lower()
+    for tid, pats in matchers:  # the plain substring test is what keeps this fast
+        n = max((len(p.findall(text)) for w, p in pats if w in low), default=0)
+        if n:
+            out[tid] = n
+    return out
 
 
 def build_graph(data):
-    projects = data["projects"]
-    theme = {p["name"]: p["theme"] for p in projects}
-    matchers = _matchers(projects)
+    tracks = data["projects"]
+    matchers = _matchers(tracks)
     nodes, edges, seen = [], [], set()
 
     def edge(a, b, why):
         k = tuple(sorted((a, b)))
-        if a == b or k in seen:
-            return
-        seen.add(k)
-        edges.append({"a": a, "b": b, "why": why})
+        if a != b and k not in seen:
+            seen.add(k)
+            edges.append({"a": a, "b": b, "why": why})
 
-    for p in projects:
-        nodes.append({"id": "p:" + p["name"], "label": p["name"], "type": "project",
-                      "theme": p["theme"], "last": p["last"], "info": p["desc"]})
-    for p in projects:
-        for other in _mentions(_top_text(p["path"]), matchers, skip=p["name"]):
-            edge("p:" + p["name"], "p:" + other, "notes mention")
-
-    for pa in data["papers"]:
-        pid = "r:" + pa["path"]
-        linked = pa.get("project") or ""
-        names = set(_mentions(_deep_text(pa["path"], 12), matchers))
-        if linked in theme:
-            names.add(linked)
-        nodes.append({"id": pid, "label": pa["title"], "type": "paper",
-                      "theme": theme.get(linked, "Research & science"), "last": pa["last"],
-                      "info": "Stage: " + pa["stage"] + (" (guessed)" if pa.get("inferred") else "")})
-        for n in sorted(names):
-            if n == "publications" or n == "research":
-                continue
-            edge(pid, "p:" + n, "paper from this project" if n == linked else "paper mentions")
+    for t in tracks:
+        nodes.append({"id": "p:" + t["id"], "label": t["name"], "type": "track", "theme": t["category"],
+                      "last": t["last"], "info": t["desc"], "status": t["status"], "ref": t["id"], "path": t["path"]})
+    divisions, paths = defaultdict(list), defaultdict(list)
+    for t in tracks:
+        for d in t["divisions"]:
+            divisions[d].append(t["id"])
+        for p in t["paths"]:
+            paths[p].append(t["id"])
+        named = _mentions("\n".join(_text(p, 8) for p in t["paths"]), matchers)
+        for other, n in named.items():
+            if n >= 2:  # one passing mention is not a connection
+                edge("p:" + t["id"], "p:" + other, "notes name it %d times" % n)
+    for shared, why in ((divisions, "same venture division"), (paths, "same folder")):
+        for ids in shared.values():
+            for i in ids[1:]:
+                edge("p:" + ids[0], "p:" + i, why)
+    for t in tracks:  # a paper written inside another track's folder came from it
+        for o in tracks:
+            if t is not o and any(a != b and a.startswith(b + "/") for a in t["paths"] for b in o["paths"]):
+                edge("p:" + t["id"], "p:" + o["id"], "lives in its folder")
 
     for d in data["dossiers"]:
-        names = [n for n in _mentions(_deep_text(d["path"]), matchers)
-                 if n not in ("grantfinder", "jobfinder", "mission-control")]
-        if not names:
+        named = _mentions(_text(d["path"]), matchers)
+        top = sorted(named, key=lambda i: -named[i])[:4]
+        if not top:
             continue
-        did = "a:" + d["path"]
-        nodes.append({"id": did, "label": d["cat"] + " / " + d["name"], "type": "application",
-                      "theme": "Opportunities & career", "last": d["last"],
-                      "info": "%d files in %s" % (d["files"], d["path"])})
-        for n in names:
-            edge(did, "p:" + n, "application cites")
-    return {"nodes": nodes, "edges": edges}
+        nid = "a:" + d["path"]
+        nodes.append({"id": nid, "label": d["name"].replace("-", " "), "type": "application", "theme": "Applications",
+                      "last": d["last"], "info": d["cat"].replace("-", " "), "status": "", "ref": None, "path": d["path"]})
+        for i in top:
+            edge(nid, "p:" + i, "application cites it")
+
+    notes = []
+    for dp, dn, fn in os.walk(VAULT):
+        dn[:] = [x for x in dn if x not in SKIP and not x.startswith(".")]
+        for f in fn:
+            if not f.endswith(".md"):
+                continue
+            fp = os.path.join(dp, f)
+            named = _mentions(f + "\n" + _read(fp, 20000), matchers)
+            if len(named) >= 2:  # a note earns its place by joining things up
+                try:
+                    notes.append((os.path.getmtime(fp), fp, named))
+                except OSError:
+                    pass
+    notes.sort(key=lambda n: (-len(n[2]), -n[0]))
+    for last, fp, named in notes[:MAX_NOTES]:
+        nid = "n:" + os.path.relpath(fp, VAULT)
+        nodes.append({"id": nid, "label": os.path.basename(fp)[:-3][:80], "type": "note", "theme": "Notes",
+                      "last": int(last), "info": os.path.dirname(os.path.relpath(fp, VAULT)) or "Vault", "status": "",
+                      "ref": None, "path": fp})
+        for i in sorted(named, key=lambda i: -named[i])[:5]:
+            edge(nid, "p:" + i, "note names it")
+    return {"nodes": nodes, "edges": edges, "suggested": suggest(nodes, edges)}
+
+
+def suggest(nodes, edges, limit=8):
+    """Track pairs with no link that share neighbours, best first."""
+    near = defaultdict(set)
+    for e in edges:
+        near[e["a"]].add(e["b"])
+        near[e["b"]].add(e["a"])
+    label = {n["id"]: n["label"] for n in nodes}
+    tracks = [n["id"] for n in nodes if n["type"] == "track"]
+    out = []
+    for i, a in enumerate(tracks):
+        for b in tracks[i + 1:]:
+            if b in near[a]:
+                continue
+            both = near[a] & near[b]
+            # a hub that touches everything says little, so weigh neighbours by how selective they are
+            score = sum(1 / len(near[x]) for x in both)
+            if len(both) >= 2:
+                names = sorted(both, key=lambda x: len(near[x]))[:2]
+                out.append({"a": a, "b": b, "score": round(score, 2),
+                            "why": "Both connect to " + " and ".join(label[x] for x in names)})
+    out.sort(key=lambda s: -s["score"])
+    return out[:limit]

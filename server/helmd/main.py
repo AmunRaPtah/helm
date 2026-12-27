@@ -504,6 +504,31 @@ def mission_graph(authorization: Optional[str] = Header(None)):
     return mission.graph()
 
 
+class MissionLink(BaseModel):
+    a: str
+    b: str
+    note: str = ""
+    reject: bool = False
+
+
+@app.post("/mission/links")
+def mission_link(body: MissionLink, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    r = mission.link(body.a, body.b, body.note, body.reject)
+    if not r["ok"]:
+        raise HTTPException(400, r["error"])
+    return r
+
+
+@app.delete("/mission/links/{link_id}")
+def mission_unlink(link_id: str, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    r = mission.unlink(link_id)
+    if not r["ok"]:
+        raise HTTPException(404, r["error"])
+    return r
+
+
 @app.post("/mission/refresh")
 def mission_refresh(authorization: Optional[str] = Header(None)):
     check_auth(authorization)

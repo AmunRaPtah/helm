@@ -281,53 +281,78 @@ Message text is interpreted by its first character:
   image content blocks; codex: `-i path`); other files are referenced by path in
   the message text.
 
-## Mission (box-wide dashboard)
+## Mission (command centre)
 
-Mission used to be a standalone page (`/root/projects/mission-control`, :3390). It now
-lives in Helm. `server/mission/build.py` scans the box every 15 minutes
-(`helm-mission-build.timer`, units in `server/systemd/`) and writes
-`~/.helm/mission/data.json`. helmd serves it. Edit `server/mission/tags.json` to theme,
-describe or hide projects and to set paper titles and stages.
+`server/mission/build.py` runs every 15 minutes (`helm-mission-build.timer`, units in
+`server/systemd/`) and writes `~/.helm/mission/data.json`; helmd serves it. Mission covers
+research and development, opportunities, jobs and the connections between them. Software
+products and box health are not part of it (health lives in the Box view).
+
+Files on the box, all in `~/.helm/mission/`:
+- `tracks.json`: what counts as an R&D track and what is ruled out. See
+  `server/mission/tracks.example.json`. Folders in neither list come back as `unfiled`.
+- `vetting.json`: research verdicts, written by `vet.py` (`helm-mission-vet.timer`).
+- `state.json`, `links.json`: the user's dismissals, snoozes, kept rows and own graph links.
+
+**Vetting.** An item reaches `attention` only after two gates. The build drops anything
+expired, already sent, duplicated, ruled out or stale. The rest is researched on the web and
+stored with a verdict, the reason, the next step and the pages read. Until then it sits in
+`held` as `checking`; an item due within 3 days is shown early and says it is unchecked. Only
+the subject, a public URL and the date leave the box.
 
 - `GET /mission/summary`: small payload for the Mission home and the tab badge.
   ```json
   { "generated": 1796910727, "age": 101, "stale": false, "building": false,
-    "build_seconds": 36.7, "errors": {"campaign": "..."},
-    "attention": [ {"id": "129fe4984b", "kind": "checklist|grants|jobs|campaign|task|box",
+    "build_seconds": 12.1, "errors": {"campaign": "..."},
+    "attention": [ {"id": "129fe4984b", "kind": "task|opps500|checklist|grants|jobs|campaign|work|ladder",
                     "priority": "high|medium|low", "title": "...", "org": "", "due": "2026-12-01",
-                    "stage": "overdue", "ref": "cl-17", "body": "task detail (tasks only)"} ],
-    "attention_hidden": 1, "urgent": 20,
-    "funnels": {"grants": [["Found", 15432], ...], "jobs": [...], "campaign": [...]},
-    "goals": {"campaign": 500},
-    "health": {"disk_used_pct": 91, "disk_free_gb": 13, "mem_avail_gb": 4.2, "mem_total_gb": 11.7,
-               "swap_used_gb": 4.8, "load": 10.0, "cores": 6, "containers": 8, "services": 75,
-               "tmux": 10, "failed": ["x.service"]},
-    "counts": {"projects": 82, "active_week": 10, "live": 18, "opps_open": 204, "submitted": 78, "papers": 8} }
+                    "stage": "", "ref": "op-17", "body": "...", "url": "https://...", "track": "track id or null",
+                    "why": "Open until 12 Jan, no fee", "action": "Record the 2-minute video",
+                    "effort": 45, "requirements": "", "open_to": ["Africa"], "sources": ["https://..."], "vetted_at": 1796910000,
+                    "kept": true} ],
+    "attention_hidden": 1, "urgent": 3, "held": 40,
+    "tracks": [ {"category": "Research", "total": 17, "status": {"moving": 6, "drifting": 2}} ],
+    "career": {"opps": {"submitted": 40, "campaign_submitted": 22, "goal": 500, "waiting": 60, "due30": 41,
+                        "progress": 1, "won": 1},
+               "jobs": {"submitted": 127, "campaign_submitted": 107, "goal": 500, "waiting": 100, "drafted": 40,
+                        "ladder_done": 12, "ladder_total": 60, "ladder_overdue": 9, "next": {"text": "...", "due": "..."}}},
+    "funnels": {"grants": [["Found", 15432]], "jobs": [], "campaign": []},
+    "goals": {"campaign": 500, "opps": 500},
+    "counts": {"projects": 36, "active_week": 20, "live": 4, "opps_open": 204, "submitted": 167, "papers": 8} }
   ```
-  `attention` is the Needs-you queue: ranked high > medium > low, then by `due`. Urgent
-  items are single rows, and long tails collapse into one summary row each (`ref` = `src:<src>`,
-  `missed`, `tasks`). Items the user dismissed or snoozed are already removed.
-  `urgent` = number of high rows (use it for the badge).
-- `GET /mission[?graph=1]`: everything in summary plus `projects`, `opps`, `papers`,
-  `dossiers`, `tasks`, `stages`, `theme_order`, `today` (and `graph` with `?graph=1`).
-  - project: `{name, path, theme, desc, last, commit, commits, commits30, git, live: ["service x", "tmux y", "container z"]}`
-  - opp: `{src: checklist|grants|jobs|campaign, stage: needs|todo|drafted|overdue|submitted|closed,
-    id, title, org, kind, amount, deadline, deadline_note, url, fit, score, when, note, flags, folder, subs, dropped}`.
-    `folder` is relative to `/root/application-career` when set.
-  - paper: `{title, path, project, stage, inferred, last, files}`. dossier: `{cat, name, path, files, last}`.
-  - task: `{id, title, body, priority, due, source}`.
-- `GET /mission/graph`: `{nodes: [{id, label, type, theme, last, info}], edges: [{a, b, why}]}`.
-- `POST /mission/refresh`: starts a rebuild (takes ~40 s). Returns `{ok, building}`. Poll
-  summary until `building` is false and `generated` changes.
-- `POST /mission/attention/{id}/{dismiss|snooze|restore|restore-all}[?days=N]`: hides one
-  Needs-you row for good, or until today+N days (1 to 90). Kept in `~/.helm/mission/state.json`.
-  For `restore-all`, pass any valid id.
+  `urgent` = number of high rows (use it for the badge). `kept` marks a held row the user pulled up.
+- `GET /mission[?graph=1]`: everything above plus:
+  - `projects` (tracks): `{id, name, category: Research|Publications|Ventures, field, desc, path, paths, status, reason,
+    stage, stage_index, stage_guessed, next, due, health, last, weeks[12], commit, commits, commits30, git, live[],
+    tasks_done, tasks_total, recent: [{at, text, kind}], needs: [{text, due}], lists, divisions, aliases}`.
+    `theme` repeats `category` for older clients. `status` is one of `waiting` (on the user), `drifting` (idle over a
+    week with a milestone over a week late, or marked red), `moving`, `steady`, `quiet` (21 days without evidence),
+    `paused`, `done`; `reason` states the evidence. `weeks` is activity per week, oldest first.
+  - `held`: attention rows with `verdict: checking|hold|stale|duplicate|drop` and `reason`.
+  - `unfiled`: `[{name, path}]`, folders not yet classified.
+  - `opps`: `{src: opps500|checklist|grants|jobs|campaign, area: opportunity|job, group, stage:
+    needs|todo|drafted|overdue|submitted|closed, outcome, step, id, title, org, kind, amount, deadline, deadline_note,
+    url, fit, score, when, note, flags, folder, subs, dropped}`. `folder` is relative to `/root/application-career`.
+  - `career.opps`: `{goal, submitted, campaign_submitted, open, waiting, due30, progress, won, lost,
+    groups: [{name, open, submitted, waiting, won}], weeks[12]}`.
+  - `career.jobs`: `{goal, submitted, campaign_submitted, waiting, drafted, matches, sources, weeks[12], ladder: {status[],
+    done, total, overdue, steps: [{text, due, done, proof, group, phase, decision, overdue}]}, upskilling: [{title,
+    cost, hours, track, state: done|overdue|planned|later, due}], freelance: [...], metrics: [{name, baseline, target}]}`.
+  - `papers`: `{title, path, project, stage, inferred, last, files, track}`. `dossiers`: `{cat, name, path, files, last}`.
+  - `stages`, `theme_order`, `tasks`, `today`.
+- `GET /mission/graph`: `{nodes: [{id, label, type: track|application|note, theme, last, info, status, ref, path}],
+  edges: [{a, b, why, id?, mine?}], suggested: [{a, b, score, why}]}`. `ref` is the track id.
+- `POST /mission/links` `{a, b, note?, reject?}`: join two nodes, or with `reject` turn down a suggestion. Returns
+  `{ok, id}`. `DELETE /mission/links/{id}` removes a link the user drew.
+- `POST /mission/refresh`: starts a rebuild. Returns `{ok, building}`. Poll summary until `building` is false and
+  `generated` changes.
+- `POST /mission/attention/{id}/{dismiss|snooze|keep|unkeep|restore|restore-all}[?days=N]`: hides a row for good or
+  until today+N days (1 to 90), or moves a held row onto the list and back. For `restore-all`, pass any valid id.
 
 Client actions that tie Mission into the rest of Helm:
 - Project → **New chat here**: `POST /sessions` with `cwd` = project `path`.
 - Project, paper or dossier → **Open folder**: the box Files view at `path`.
 - Opp with `folder` → Files at `/root/application-career/<folder>`. Opp with `url` → open in browser.
-- Box alert → the Box view (services and system).
 
 ## Chat list and history loading (2026-12-10)
 

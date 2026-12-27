@@ -1,0 +1,13 @@
+{
+ "_help": "Copy to ~/.helm/mission/tracks.json. category is Research, Publications or Ventures. Paths are relative to /root. lists and list_prefixes name claude-mem work-state lists. rule_out names folders under /root/projects that are software or personal, never R&D.",
+ "rule_out": ["demo-app", "holiday-photos"],
+ "tracks": [
+  {"id": "tide-pools", "label": "Tide pool survey", "category": "Research", "field": "Ecology",
+   "paths": ["projects/tide-pools"], "lists": ["tide-pools"], "aliases": ["tide pool"],
+   "desc": "Seasonal counts at three beaches", "due": "2030-01-31"},
+  {"id": "pub-tides", "label": "Tide pool paper", "category": "Publications", "field": "Manuscript",
+   "papers": ["projects/publications/tides"]},
+  {"id": "shell-shop", "label": "Shell shop", "category": "Ventures", "field": "Retail",
+   "divisions": ["shell-shop"], "parked": "Waiting for summer"}
+ ]
+}

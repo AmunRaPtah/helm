@@ -1,0 +1,13 @@
+[Unit]
+Description=Helm Mission: research to-do candidates before they reach the list
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/projects/helm/server/mission
+Environment=HOME=/root
+ExecStart=/usr/bin/python3 /root/projects/helm/server/mission/vet.py
+ExecStopPost=/usr/bin/systemctl start --no-block helm-mission-build.service
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3600

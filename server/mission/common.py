@@ -1,0 +1,110 @@
+"""Shared helpers for the Mission build. Everything here only reads the box."""
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = "/root"
+PROJ = "/root/projects"
+CAREER = ROOT + "/application-career"
+CAMPAIGN = ROOT + "/job-search/campaign-500"
+OUT = os.environ.get("HELM_MISSION_OUT", ROOT + "/.helm/mission")
+# Personal curation (tracks.json, vetting.json, links.json, profile.txt) stays on the box:
+# this repo is public. A test build can write elsewhere and still read the real curation.
+CONF = os.environ.get("HELM_MISSION_CONF", ROOT + "/.helm/mission")
+NOW = time.time()
+TODAY = dt.date.today()
+DAY = 86400
+SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "logs", "data",
+        ".next", "dist", "build", ".cache", "screenshots", ".page_cache", "backups"}
+NOISE_EXT = (".db", ".log", ".db-wal", ".db-shm", ".sqlite", ".pid", ".pyc")
+MONTHS = {m: i + 1 for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+OPEN_STAGES = ("needs", "todo", "drafted", "overdue")
+
+
+def sh(cmd, timeout=25):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except Exception:
+        return ""
+
+
+def ro(db):
+    c = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, value, **kw):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(value, f, ensure_ascii=False, **kw)
+    os.replace(tmp, path)
+
+
+def iso(s):
+    """A YYYY-MM-DD prefix, or None."""
+    m = re.match(r"^\d{4}-\d{2}-\d{2}", str(s or ""))
+    if not m:
+        return None
+    try:
+        return dt.date.fromisoformat(m.group(0)).isoformat()
+    except ValueError:
+        return None
+
+
+def days_to(date):
+    d = iso(date)
+    return (dt.date.fromisoformat(d) - TODAY).days if d else None
+
+
+def stamp(date):
+    """Epoch seconds for a date string, 0 when it has none."""
+    d = iso(date)
+    return int(time.mktime(dt.date.fromisoformat(d).timetuple())) if d else 0
+
+
+def weeks(stamps, n=12):
+    """Events per week, oldest first; the last bucket is the past seven days."""
+    out = [0] * n
+    for t in stamps:
+        i = int((NOW - t) // (7 * DAY))
+        if 0 <= i < n:
+            out[n - 1 - i] += 1
+    return out
+
+
+def clean(text):
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", str(text or ""))
+    return re.sub(r"\s+", " ", re.sub(r"[*`]", "", text)).strip()
+
+
+def clip(text, n):
+    """Cut on a word so rows never end mid-word."""
+    text = clean(text)
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+
+
+def norm(text):
+    """Loose identity for a title: lower case words, no years or filler."""
+    words = re.findall(r"[a-z0-9]+", clean(text).lower())
+    drop = {"the", "a", "an", "of", "for", "and", "in", "at", "to", "apply", "application", "programme",
+            "program", "call", "cohort", "submit", "finish"}
+    return " ".join(w for w in words if w not in drop and not re.match(r"^20\d\d$", w))

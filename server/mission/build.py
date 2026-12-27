@@ -6,40 +6,22 @@ and on demand by POST /mission/refresh.
 """
 import csv
 import hashlib
-import datetime as dt
 import json
 import os
 import re
-import shutil
-import sqlite3
-import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = "/root"
-PROJ = "/root/projects"
+import career
+import tracks
+import vet
+from common import (CAMPAIGN, CAREER, HERE, MONTHS, NOW, OPEN_STAGES, OUT, PROJ, ROOT, SKIP, TODAY, clip, dt, ro,
+                    write_json)
+
 GF_DB = PROJ + "/grantfinder/pipeline.db"
 JF_DB = PROJ + "/jobfinder/pipeline.db"
 JF_CSV = PROJ + "/jobfinder/applications.csv"
-CAREER = ROOT + "/application-career"
-CAMPAIGN = ROOT + "/job-search/campaign-500"
-OUT = os.environ.get("HELM_MISSION_OUT", ROOT + "/.helm/mission")
-NOW = time.time()
-TODAY = dt.date.today()
-SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "logs", "data",
-        ".next", "dist", "build", ".cache", "screenshots", ".page_cache", "backups"}
-NOISE_EXT = (".db", ".log", ".db-wal", ".db-shm", ".sqlite", ".pid", ".pyc")
 STAGES = ["Idea", "Analysis", "Draft", "Preprint", "Submission package", "Under review", "Published"]
-MONTHS = {m: i + 1 for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
-
-
-def sh(cmd, timeout=25):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
-    except Exception:
-        return ""
 
 
 def load_tags():
@@ -51,132 +33,7 @@ def load_tags():
         return {}
 
 
-def top_mtime(path):
-    """Newest mtime among top-level entries, ignoring noisy files."""
-    best = 0
-    try:
-        for e in os.scandir(path):
-            if e.name in SKIP or e.name.endswith(NOISE_EXT):
-                continue
-            try:
-                best = max(best, e.stat(follow_symlinks=False).st_mtime)
-            except OSError:
-                pass
-    except OSError:
-        pass
-    return best
-
-
-def readme_line(path):
-    for c in ("README.md", "readme.md", "CLAUDE.md"):
-        f = os.path.join(path, c)
-        if os.path.isfile(f):
-            try:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    for i, line in enumerate(fh):
-                        if i > 60:
-                            break
-                        s = line.strip()
-                        if not s or re.match(r"^(#|<|!\[|---|\[|=|\||```)", s):
-                            continue
-                        s = re.sub(r"^>\s*", "", s)
-                        s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
-                        s = re.sub(r"[*`]", "", s)
-                        return s[:170]
-            except OSError:
-                pass
-    return ""
-
-
-# ---------------------------------------------------------------- projects
-def live_sources():
-    units = sh(["systemctl", "show", "--type=service", "--state=running",
-                "-p", "Id", "-p", "WorkingDirectory", "-p", "ExecStart", "*"])
-    unit_blocks = [b for b in units.split("\n\n") if b.strip()]
-    docker = [l.split("|", 1) for l in sh(
-        ["docker", "ps", "--format",
-         '{{.Names}}|{{.Label "com.docker.compose.project.working_dir"}}']).splitlines() if l]
-    tmux = [l.split("|", 1) for l in sh(
-        ["tmux", "list-panes", "-a", "-F", "#{session_name}|#{pane_current_path}"]).splitlines() if "|" in l]
-    return unit_blocks, docker, tmux
-
-
-def project_live(name, path, unit_blocks, docker, tmux):
-    out = []
-    pat = re.compile(re.escape(path) + r"(?=[/\s;\"']|$)", re.M)
-    for b in unit_blocks:
-        if pat.search(b):
-            m = re.search(r"^Id=(.+?)(\.service)?$", b, re.M)
-            if m:
-                out.append("service " + m.group(1))
-    for d in docker:
-        cname, wd = d[0], (d[1] if len(d) > 1 else "")
-        if (wd and (wd == path or wd.startswith(path + "/"))) or cname.startswith(name.lower() + "-"):
-            out.append("container " + cname)
-    seen = set()
-    for sess, cwd in tmux:
-        if (cwd == path or cwd.startswith(path + "/")) and sess not in seen:
-            seen.add(sess)
-            out.append("tmux " + sess)
-    return out[:6]
-
-
-def scan_projects(tags):
-    theme_of = {}
-    for theme, names in tags.get("themes", {}).items():
-        for n in names:
-            theme_of[n] = theme
-    hide = set(tags.get("hide", []))
-    descs = tags.get("descriptions", {})
-    unit_blocks, docker, tmux = live_sources()
-    paths = []
-    try:
-        for e in sorted(os.scandir(PROJ), key=lambda e: e.name.lower()):
-            if e.is_dir(follow_symlinks=False):
-                paths.append(e.path)
-    except OSError:
-        pass
-    for p in tags.get("extra_roots", []):
-        if os.path.isdir(p):
-            paths.append(p)
-    since30 = NOW - 30 * 86400
-
-    def one(path):
-        name = os.path.basename(path)
-        commit_ts, commits, commits30 = 0, 0, 0
-        if os.path.isdir(os.path.join(path, ".git")):
-            # one git call instead of three: every commit time, newest first
-            stamps = sh(["git", "-c", "safe.directory=*", "-C", path, "log", "--format=%ct"], timeout=40)
-            ts = [int(x) for x in stamps.split() if x.isdigit()]
-            if ts:
-                commit_ts, commits = ts[0], len(ts)
-                commits30 = sum(1 for t in ts if t >= since30)
-        last = max(commit_ts, top_mtime(path))
-        return {
-            "name": name,
-            "path": path,
-            "theme": theme_of.get(name, "Unsorted"),
-            "desc": descs.get(name) or readme_line(path),
-            "last": int(last),
-            "commit": commit_ts,
-            "commits": commits,
-            "commits30": commits30,
-            "git": bool(commit_ts),
-            "live": project_live(name, path, unit_blocks, docker, tmux),
-        }
-
-    paths = [p for p in paths if not (os.path.basename(p) in hide or os.path.basename(p).startswith("."))]
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        return list(ex.map(one, paths))
-
-
 # ---------------------------------------------------------------- opportunities
-def ro(db):
-    c = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=10)
-    c.row_factory = sqlite3.Row
-    return c
-
-
 def grantfinder():
     res = {"funnel": [], "items": [], "error": None}
     if not os.path.isfile(GF_DB):
@@ -398,7 +255,7 @@ def parse_checklist():
                 "src": "checklist", "stage": stage, "id": "cl-%d" % len(items),
                 "title": short, "org": "", "kind": kind, "amount": "",
                 "deadline": deadline, "deadline_note": datetxt[:40] if not deadline else "",
-                "url": "", "fit": "", "score": 0, "when": "", "note": title[:400] if len(title) > len(short) else "",
+                "url": "", "fit": "", "score": 0, "when": "", "note": title[:400] if len(title) > len(short) else "", "raw": text,
                 "flags": flags, "folder": folder, "subs": [],
                 "dropped": stage == "closed" and kind != "Admin" and mark != " ",
             }
@@ -514,51 +371,6 @@ def papers(tags):
     return out
 
 
-# ---------------------------------------------------------------- box
-def health():
-    du = shutil.disk_usage("/")
-    mem = {}
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                k, v = line.split(":", 1)
-                mem[k] = int(v.split()[0])
-    except OSError:
-        pass
-    return {
-        "disk_used_pct": round(du.used / du.total * 100),
-        "disk_free_gb": round(du.free / 2 ** 30),
-        "mem_avail_gb": round(mem.get("MemAvailable", 0) / 2 ** 20, 1),
-        "mem_total_gb": round(mem.get("MemTotal", 0) / 2 ** 20, 1),
-        "swap_used_gb": round((mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) / 2 ** 20, 1),
-        "load": round(os.getloadavg()[0], 1),
-        "cores": os.cpu_count(),
-        "containers": len([l for l in sh(["docker", "ps", "-q"]).splitlines() if l]),
-        "services": len([l for l in sh(["systemctl", "list-units", "--type=service", "--state=running",
-                                        "--no-legend", "--plain"]).splitlines() if l]),
-        "tmux": len([l for l in sh(["tmux", "ls"]).splitlines() if l]),
-        "failed": [l.split()[0] for l in sh(["systemctl", "list-units", "--type=service", "--state=failed",
-                                             "--no-legend", "--plain"]).splitlines() if l.strip()][:20],
-    }
-
-
-def health_alerts(h):
-    """Box problems worth a line in the Needs you queue."""
-    out = []
-    if h["disk_used_pct"] >= 85:
-        out.append(("high" if h["disk_used_pct"] >= 92 else "medium",
-                    "Disk %d%% full (%d GB free)" % (h["disk_used_pct"], h["disk_free_gb"])))
-    if h["mem_total_gb"] and h["mem_avail_gb"] / h["mem_total_gb"] < 0.12:
-        out.append(("medium", "Memory low: %.1f of %.1f GB available" % (h["mem_avail_gb"], h["mem_total_gb"])))
-    if h["cores"] and h["load"] > h["cores"] * 1.5:
-        out.append(("medium", "Load %.1f on %d cores" % (h["load"], h["cores"])))
-    failed = [u.replace(".service", "") for u in h.get("failed", [])]
-    if failed:
-        out.append(("medium", "%d service%s failed: %s" % (
-            len(failed), "" if len(failed) == 1 else "s", ", ".join(failed[:5]) + (" …" if len(failed) > 5 else ""))))
-    return out
-
-
 # ---------------------------------------------------------------- job campaign + needs-you
 
 def campaign():
@@ -628,9 +440,6 @@ def needs_you_tasks():
     return out
 
 
-OPEN_STAGES = ("needs", "todo", "drafted", "overdue")
-
-
 def expired(item, today=None):
     """Past its date and still open: a deadline nobody met or a to-do whose day has gone.
     Submitted and closed items are kept, they still wait on an outcome."""
@@ -641,105 +450,55 @@ def expired(item, today=None):
     return item.get("stage", "todo") in OPEN_STAGES and not item.get("dropped")
 
 
-def attention(data):
-    """One ranked queue of what needs the user. Individual rows only for what is urgent;
-    long tails (old misses, undated waiting items, low to-dos) collapse into one summary row each."""
-    out, rank = [], {"high": 0, "medium": 1, "low": 2}
-    for pri, text in health_alerts(data["health"]):
-        out.append({"kind": "box", "priority": pri, "title": text, "due": None, "ref": None})
-    low_tasks = 0
-    for t in data["tasks"]:
-        pri = {"normal": "medium"}.get(t["priority"], t["priority"])
-        if pri not in rank:
-            pri = "medium"
-        if pri == "low":
-            low_tasks += 1
-            continue
-        out.append({"kind": "task", "priority": pri, "title": t["title"], "due": t["due"],
-                    "ref": t["id"], "body": t["body"]})
-    if low_tasks:
-        out.append({"kind": "task", "priority": "low", "title": "%d lower-priority to-dos" % low_tasks,
-                    "due": None, "ref": "tasks"})
-    waiting = {}
-    for o in data["opps"]:
-        if o.get("dropped") or o["stage"] in ("submitted", "closed"):
-            continue
-        days = None
-        if o.get("deadline"):
-            try:
-                days = (dt.date.fromisoformat(o["deadline"]) - TODAY).days
-            except ValueError:
-                pass
-        if days is not None and days < 0:  # expired items are cleared in main(); never show them
-            continue
-        if days is not None and days <= 14:
-            pri = "high" if days <= 7 else "medium"
-        else:
-            if o["stage"] == "needs":
-                waiting[o["src"]] = waiting.get(o["src"], 0) + 1
-            continue
-        out.append({"kind": o["src"], "priority": pri, "title": o["title"], "org": o.get("org", ""),
-                    "due": o.get("deadline"), "ref": o["id"], "stage": o["stage"]})
-    label = {"grants": "grant items", "jobs": "jobfinder applications", "campaign": "campaign applications",
-             "checklist": "checklist items"}
-    for src, n in sorted(waiting.items()):
-        out.append({"kind": src, "priority": "low", "title": "%d %s waiting on you" % (n, label.get(src, src)),
-                    "due": None, "ref": "src:" + src})
-    far = "9999-12-31"
-    out.sort(key=lambda a: (rank[a["priority"]], a.get("due") or far))
-    for a in out:  # stable id so a dismissal or snooze in helmd survives rebuilds
-        ref = a.get("ref") or ""
-        positional = re.match(r"^(cl|c5)-", ref)  # checklist/campaign ids shift as files change
-        key = a["kind"] + "|" + (ref if ref and not positional else re.sub(r"\d+", "#", a["title"]))
-        a["id"] = hashlib.sha1(key.encode()).hexdigest()[:10]
-    return out
-
 def main():
     t0 = time.time()
     tags = load_tags()
     with ThreadPoolExecutor(max_workers=4) as ex:
-        f_proj = ex.submit(scan_projects, tags)
         f_gf, f_jf, f_c5 = ex.submit(grantfinder), ex.submit(jobfinder), ex.submit(campaign)
-        f_health = ex.submit(health)
-        gf, jf, c5 = f_gf.result(), f_jf.result(), f_c5.result()
+        f_op, f_do = ex.submit(career.opportunity_campaign), ex.submit(dossiers)
+        gf, jf, c5, op = f_gf.result(), f_jf.result(), f_c5.result(), f_op.result()
+    found = papers(tags)
+    errors = {k: v["error"] for k, v in (("grantfinder", gf), ("jobfinder", jf), ("campaign", c5),
+                                         ("opportunities", op)) if v["error"]}
+    try:
+        rd, unfiled, ws = tracks.build(found, STAGES)
+    except Exception as e:  # one broken source must not blank the page
+        rd, unfiled, ws = [], [], {}
+        errors["tracks"] = str(e)[:200]
+    for p in found:
+        rel = os.path.relpath(p["path"], ROOT)
+        p["track"] = next((t["id"] for t in rd if t["category"] == "Publications" and p["path"] in t["paths"]), None)
+        p["rel"] = rel
+    # Past-deadline opportunities that were never submitted and to-dos whose day has gone
+    # leave Mission entirely; only the counts remain.
+    opps = career.merge(parse_checklist() + op["items"] + gf["items"] + jf["items"] + c5["items"])
+    tasks = needs_you_tasks()
+    live = [o for o in opps if not expired(o)]
     data = {
-        "generated": int(NOW),
-        "today": TODAY.isoformat(),
-        "stages": STAGES,
-        "projects": f_proj.result(),
-        "theme_order": list(tags.get("themes", {}).keys()) + ["Unsorted"],
-        "opps": parse_checklist() + gf["items"] + jf["items"] + c5["items"],
+        "generated": int(NOW), "today": TODAY.isoformat(), "stages": STAGES,
+        "projects": rd, "theme_order": tracks.CATEGORIES, "unfiled": unfiled,
+        "opps": live, "tasks": tasks, "papers": found, "dossiers": f_do.result(), "errors": errors,
+        "cleared": {"opps": len(opps) - len(live), "tasks": 0},
         "funnels": {"grants": gf["funnel"], "jobs": jf["funnel"], "campaign": c5["funnel"]},
-        "goals": {"campaign": c5.get("goal")},
-        "tasks": needs_you_tasks(),
-        "errors": {k: v for k, v in (("grantfinder", gf["error"]), ("jobfinder", jf["error"]),
-                                       ("campaign", c5["error"])) if v},
-        "dossiers": dossiers(),
-        "papers": papers(tags),
-        "health": f_health.result(),
+        "goals": {"campaign": c5.get("goal"), "opps": op["goal"]},
+        "career": {"opps": career.opportunity_dashboard(opps, op["goal"]),
+                   "jobs": career.jobs_dashboard(live, c5.get("goal") or 500)},
     }
-    # Auto-clear stale items: past-deadline opportunities that were never submitted and
-    # to-dos whose due date has gone. They leave Mission entirely; only the counts remain.
-    n_opps, n_tasks = len(data["opps"]), len(data["tasks"])
-    data["opps"] = [o for o in data["opps"] if not expired(o)]
-    data["tasks"] = [t for t in data["tasks"] if not expired(t)]
-    data["cleared"] = {"opps": n_opps - len(data["opps"]), "tasks": n_tasks - len(data["tasks"])}
+    shown, held, queue = vet.triage(data, ws, rd, tracks.config().get("skip", {}))
+    data["attention"], data["held"] = shown, held
+    data["vetting"] = {"queued": len(queue), "held": len(held)}
     try:
         from graph import build_graph
         data["graph"] = build_graph(data)
     except Exception as e:  # the graph is optional; never block the page on it
-        data["graph"] = {"nodes": [], "edges": []}
+        data["graph"] = {"nodes": [], "edges": [], "suggested": []}
         data["errors"]["graph"] = str(e)[:200]
-    data["attention"] = attention(data)
     data["build_seconds"] = round(time.time() - t0, 1)
-    data["version"] = 2
-    os.makedirs(OUT, exist_ok=True)
-    tmp = os.path.join(OUT, "data.json.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, os.path.join(OUT, "data.json"))
-    print("built in %.1fs: %d projects, %d opportunities, %d papers, %d attention" % (
-        time.time() - t0, len(data["projects"]), len(data["opps"]), len(data["papers"]), len(data["attention"])))
+    data["version"] = 3
+    write_json(vet.QUEUE, queue, indent=1)
+    write_json(os.path.join(OUT, "data.json"), data, separators=(",", ":"))
+    print("built in %.1fs: %d tracks, %d opportunities, %d papers, %d to do, %d held, %d to vet" % (
+        time.time() - t0, len(rd), len(live), len(found), len(shown), len(held), len(queue)))
 
 
 if __name__ == "__main__":
