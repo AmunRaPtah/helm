@@ -151,7 +151,7 @@ private struct StageStrip: View {
         }
         .accessibilityElement()
         .accessibilityLabel("Stage")
-        .accessibilityValue("\(stages[index]), step \(index + 1) of \(stages.count)")
+        .accessibilityValue("\(stages[index])\(guessed ? ", guessed from the files" : ""), step \(index + 1) of \(stages.count)")
     }
 }
 

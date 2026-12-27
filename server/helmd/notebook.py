@@ -75,7 +75,8 @@ def _db():
                     c.execute("PRAGMA journal_mode=WAL")
                     c.executescript(SCHEMA)
                     # a restart cuts off reading; say so instead of showing it forever
-                    c.execute("UPDATE sources SET status='failed', error='Interrupted. Try again.' WHERE status='reading'")
+                    c.execute("UPDATE sources SET status=CASE WHEN chars>0 THEN 'ready' ELSE 'failed' END, "
+                              "error='Interrupted. Try again.' WHERE status='reading'")
                     c.commit()
                     _ready.add(str(path))
         with c:
@@ -231,12 +232,13 @@ def save_book(book_id=None, title=None, color=None, track=None) -> dict:
 def delete_book(book_id: str) -> dict:
     """Notes go to the trash as quick notes. Sections, sources and answers are removed."""
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")  # nothing may be added to the index between reading and deleting
         _get(c, "books", book_id, "notebook")
         for s in c.execute("SELECT id FROM sources WHERE book_id=?", (book_id,)).fetchall():
             _unindex(c, "source", s["id"])
         for n in c.execute("SELECT id FROM notes WHERE book_id=?", (book_id,)).fetchall():
             _unindex(c, "note", n["id"])
-        c.execute("UPDATE notes SET deleted=COALESCE(deleted, ?), book_id=NULL, section_id=NULL WHERE book_id=?",
+        c.execute("UPDATE notes SET deleted=COALESCE(deleted, ?), book_id=NULL, section_id=NULL, rev=rev+1 WHERE book_id=?",
                   (time.time(), book_id))
         c.execute("DELETE FROM books WHERE id=?", (book_id,))
     return {"ok": True}
@@ -313,12 +315,15 @@ def create_note(title="", body="", book=None, section=None, pinned=False, note_i
 
 
 def update_note(note_id: str, changes: dict) -> dict:
-    """Changes only the fields given. With `rev`, refuses to overwrite a newer version."""
+    """Changes only the fields given. With `rev`, refuses to overwrite a newer version. A note in
+    the trash only changes when the same request restores it, so no edit disappears unseen."""
     with _db() as c:
         c.execute("BEGIN IMMEDIATE")
         n = _get(c, "notes", note_id, "note")
         if changes.get("rev") is not None and changes["rev"] != n["rev"]:
             raise Error(409, "this note changed on another device", note=_note(n))
+        if n["deleted"] and not changes.get("restore"):
+            raise Error(409, "this note is in the trash", note=_note(n))
         v = {k: n[k] for k in ("title", "body", "pinned", "deleted")}
         for k in ("title", "body", "pinned"):
             if changes.get(k) is not None:
@@ -344,6 +349,7 @@ def update_note(note_id: str, changes: dict) -> dict:
 
 def delete_note(note_id: str, forever: bool = False) -> dict:
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
         n = _get(c, "notes", note_id, "note")
         _unindex(c, "note", note_id)
         if forever:
@@ -360,17 +366,19 @@ def search(q: str, book_id: str = "") -> dict:
     if not words:
         return {"q": q, "hits": []}
     match = " AND ".join('"%s"*' % w for w in words)
-    hits, seen = [], set()
+    hits, best = [], {}
     with _db() as c:
-        rows = c.execute(
-            "SELECT k.*, fts.title AS name, snippet(fts, 1, '', '', '…', 18) AS snip FROM fts JOIN chunks k ON k.id=fts.rowid "
-            "WHERE fts MATCH ? AND (?='' OR k.book_id=?) ORDER BY bm25(fts, 4.0, 1.0) LIMIT 200", (match, book_id, book_id))
-        for r in rows:
-            key = (r["owner"], r["owner_id"])
-            if key not in seen and len(hits) < 40:
-                seen.add(key)
-                hits.append({"kind": r["owner"], "id": r["owner_id"], "book": r["book_id"], "name": r["name"],
-                             "snippet": re.sub(r"\s+", " ", r["snip"]).strip(), "page": r["page"]})
+        # the best passage of each note or source, so one long source cannot crowd out the rest
+        for r in c.execute("SELECT k.id, k.owner, k.owner_id FROM fts JOIN chunks k ON k.id=fts.rowid "
+                           "WHERE fts MATCH ? AND (?='' OR k.book_id=?) ORDER BY bm25(fts, 4.0, 1.0)", (match, book_id, book_id)):
+            best.setdefault((r["owner"], r["owner_id"]), r["id"])
+            if len(best) == 40:
+                break
+        for i in best.values():
+            r = c.execute("SELECT k.*, fts.title AS name, snippet(fts, 1, '', '', '…', 18) AS snip FROM fts "
+                          "JOIN chunks k ON k.id=fts.rowid WHERE fts MATCH ? AND fts.rowid=?", (match, i)).fetchone()
+            hits.append({"kind": r["owner"], "id": r["owner_id"], "book": r["book_id"], "name": r["name"],
+                         "snippet": re.sub(r"\s+", " ", r["snip"]).strip(), "page": r["page"]})
     return {"q": q, "hits": hits}
 
 
@@ -401,20 +409,28 @@ def add_source(book_id: str, url="", title="", text="", data: bytes = None, file
         _read(sid, lambda: ("", [(None, text)]))
     else:
         job = (lambda: notebook_text.from_url(url)) if url else (lambda: notebook_text.from_file(kind, data))
-        threading.Thread(target=_read, args=(sid, job, not title), daemon=True).start()
+        _start(sid, job, not title)
     with _db() as c:
         return _source(_get(c, "sources", sid, "source"))
 
 
 def retry_source(source_id: str) -> dict:
+    """Reads a link again. Its earlier text stays in use until the new text is there."""
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
         s = _get(c, "sources", source_id, "source")
         if not s["url"]:
             raise Error(400, "add the file again; the original was not kept")
         c.execute("UPDATE sources SET status='reading', error='' WHERE id=?", (source_id,))
-    threading.Thread(target=_read, args=(source_id, lambda: notebook_text.from_url(s["url"]), s["title"] == s["url"]),
-                     daemon=True).start()
+    _start(source_id, lambda: notebook_text.from_url(s["url"]), s["title"] == s["url"])
     return {"ok": True}
+
+
+def _start(sid: str, job, rename: bool):
+    try:
+        threading.Thread(target=_read, args=(sid, job, rename), daemon=True).start()
+    except RuntimeError:  # the box is out of threads
+        _save(sid, "", [], "The box is too busy to read this. Try again.")
 
 
 def _read(sid: str, job, rename: bool = False):
@@ -428,12 +444,26 @@ def _read(sid: str, job, rename: bool = False):
         title, pieces, error = "", [], str(e)
     except Exception as e:  # a source must never stay on "reading"
         title, pieces, error = "", [], "Could not read this (%s)" % type(e).__name__
+    for wait in (1, 5, 0):
+        try:
+            return _save(sid, title, pieces, error, rename)
+        except Exception as e:  # a busy database passes; anything else will fail again below
+            why = type(e).__name__
+            time.sleep(wait if isinstance(e, sqlite3.OperationalError) else 0)
+    _save(sid, "", [], "Could not save the text (%s). Try again." % why)
+
+
+def _save(sid: str, title: str, pieces: list, error: str, rename: bool = False):
+    """The end of every read: ready with the new text, ready with the earlier text, or failed."""
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")  # a source deleted meanwhile must not come back into the index
         s = c.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
         if not s:
             return  # removed while it was being read
         if error:
-            c.execute("UPDATE sources SET status='failed', error=? WHERE id=?", (error, sid))
+            if s["chars"]:
+                error = "Could not read it again: %s. The earlier text is kept." % error.rstrip(".")
+            c.execute("UPDATE sources SET status=?, error=? WHERE id=?", ("ready" if s["chars"] else "failed", error, sid))
             return
         name = _title(title, s["title"]) if rename else s["title"]
         c.execute("UPDATE sources SET status='ready', error='', title=?, chars=?, summary=NULL WHERE id=?",
@@ -450,6 +480,7 @@ def source(source_id: str) -> dict:
 
 def delete_source(source_id: str) -> dict:
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
         s = _get(c, "sources", source_id, "source")
         _unindex(c, "source", source_id)
         c.execute("DELETE FROM sources WHERE id=?", (source_id,))

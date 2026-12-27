@@ -181,6 +181,7 @@ struct MissionJobsView: View {
                             .foregroundStyle(HelmColor.textPrimary)
                         if b.ladderOverdue > 0 {
                             Label("\(b.ladderOverdue) overdue", systemImage: "exclamationmark.circle")
+                                .labelStyle(TightLabelStyle())
                                 .font(HelmFont.caption)
                                 .foregroundStyle(HelmColor.danger)
                         }

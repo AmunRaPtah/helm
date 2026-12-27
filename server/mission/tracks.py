@@ -10,10 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import workstate
 from common import (CONF, DAY, MONTHS, NOISE_EXT, NOW, PROJ, ROOT, SKIP, TODAY, clean, clip, days_to, read_json, sh,
-                    weeks)
+                    sources, weeks)
 
 CATEGORIES = ["Research", "Publications", "Ventures"]
-ZYCO = ROOT + "/zyco"
 ROBOT = re.compile(r"chore: automated|wip: snapshot", re.I)  # backups on a timer are not progress
 MOVING, QUIET = 7, 21  # days since the last piece of evidence
 
@@ -28,11 +27,11 @@ def config():
     return c
 
 
-def portfolio(path=ZYCO + "/PORTFOLIO.md"):
+def portfolio(folder):
     """{division: row} from the venture portfolio table."""
     out = {}
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(folder + "/PORTFOLIO.md", encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
     except OSError:
         return out
@@ -125,7 +124,8 @@ def _due(text):
 
 
 def build(papers, stages, cfg, ws):
-    port = portfolio()
+    ventures = os.path.join(ROOT, sources()["ventures"])
+    port = portfolio(ventures)
     ruled = set(cfg.get("rule_out", []))
     defs, claimed_div, claimed_paper = [], set(), set()
     for t in cfg["tracks"]:
@@ -149,7 +149,7 @@ def build(papers, stages, cfg, ws):
 
     def gather(t):
         paths = [os.path.join(ROOT, p) for p in t.get("paths", []) + t.get("papers", [])]
-        paths += [ZYCO + "/divisions/" + d for d in t.get("divisions", [])]
+        paths += [ventures + "/divisions/" + d for d in t.get("divisions", [])]
         paths = [p for p in paths if os.path.exists(p)]
         log, files = [], []
         for p in paths:

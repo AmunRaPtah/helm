@@ -213,6 +213,8 @@ final class ScreenTour: XCTestCase {
         // All the way down and at rest: a tap on a coasting list only stops it.
         for _ in 0..<4 { again.swipeUp() }
         Thread.sleep(forTimeInterval: 1)
+        let bar = again.navigationBars.firstMatch.frame.height
+        XCTAssertLessThan(bar, 70, "the large title stays on top of the rows")
         toggle.tap()
         let opened = expectation(for: NSPredicate(format: "value == 'Expanded'"), evaluatedWith: toggle)
         wait(for: [opened], timeout: 3)
@@ -356,7 +358,13 @@ final class ScreenTour: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH 'Pending'")).firstMatch
         XCTAssertTrue(waiting.waitForExistence(timeout: 4), "the message is not marked as waiting")
         shoot("81-pending", after: 1)
-        XCTAssertTrue(waiting.isHittable, "the waiting message is off screen")
+        // The thread used to go blank a moment after the jump down.
+        for second in 1...3 {
+            let shown = waiting.exists && waiting.isHittable
+            XCTAssertTrue(shown, "the waiting message is off screen after \(second)s: "
+                          + "\(waiting.exists ? waiting.frame : .zero), field \(field.frame)")
+            Thread.sleep(forTimeInterval: 1)
+        }
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 60), "the message never goes out by itself")
         shoot("82-back-online", after: 0)
         XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "the notice stays after reconnecting")
@@ -440,6 +448,8 @@ final class ScreenTour: XCTestCase {
             XCTAssertTrue(cite.waitForExistence(timeout: 5), "the answer cites nothing")
             for _ in 0..<3 where !cite.isHittable { app.swipeUp() }
             cite.tap()
+            let passage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'takes about four hours'")).firstMatch
+            XCTAssertTrue(passage.waitForExistence(timeout: 5), "the cited passage is not shown")
             self.shoot("a4-citation", after: 2)
             self.back(app)
 
@@ -479,6 +489,8 @@ final class ScreenTour: XCTestCase {
     private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
         let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        // An earlier visit may have left the page scrolled past this row.
+        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeDown() }
         guard row.exists, row.isHittable else { return XCTFail("\(id) is missing or under the bar") }
         row.tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 3))

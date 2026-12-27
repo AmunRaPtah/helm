@@ -38,10 +38,11 @@ struct MissionGraph {
     var suggested: [Suggestion]
 
     init(json j: JSONValue) {
+        var seen = Set<String>()
         let ns = (j["nodes"]?.array ?? []).compactMap { n -> Node? in
-            guard let id = n["id"]?.nonEmptyString else { return nil }
+            guard let id = n["id"]?.nonEmptyString, seen.insert(id).inserted else { return nil }
             return Node(id: id, label: n["label"]?.nonEmptyString ?? id, type: n["type"]?.string ?? "",
-                        theme: n["theme"]?.string ?? "", last: n["last"]?.double, info: n["info"]?.string ?? "",
+                        theme: n["theme"]?.nonEmptyString ?? "Notes", last: n["last"]?.double, info: n["info"]?.string ?? "",
                         status: n["status"]?.string.flatMap(TrackStatus.init(rawValue:)),
                         ref: n["ref"]?.nonEmptyString, path: n["path"]?.nonEmptyString)
         }

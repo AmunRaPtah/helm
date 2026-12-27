@@ -4,13 +4,14 @@ Title: a 3-6 word summary of the first user message, written by a small fast mod
 (Groq, key from the Bitwarden item "API - Groq", fetched once and cached in memory).
 If that fails, a cleaned-up first line is used instead, so a chat always gets a title.
 
-Category: the Mission theme of the chat's project folder (server/mission/tags.json),
+Category: the Mission theme of the chat's project folder (~/.helm/mission/tags.json),
 so chats group the same way projects do. Outside a project folder the model picks
 one of the same themes, or "General".
 
 A title the user set by hand (title_source == "user") is never overwritten.
 """
 import json
+import os
 import re
 import subprocess
 import threading
@@ -19,9 +20,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import sessionio
+from . import config, sessionio
 
-TAGS = Path(__file__).resolve().parent.parent / "mission" / "tags.json"
+TAGS = Path(os.environ.get("HELM_MISSION_CONF") or config.HELM_HOME / "mission") / "tags.json"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODEL = "openai/gpt-oss-20b"
 GENERAL = "General"

@@ -82,6 +82,18 @@ struct NotebookHomeView: View {
 
     /// Notes that could not be sent, or that changed in two places.
     @ViewBuilder private var unsaved: some View {
+        ForEach(notebook.elsewhere.keys.sorted(), id: \.self) { address in
+            let n = notebook.elsewhere[address]?.count ?? 0
+            VStack(alignment: .leading, spacing: HelmSpace.sm) {
+                Text(n == 1 ? "1 unsent note was written for \(address)" : "\(n) unsent notes were written for \(address)")
+                    .font(HelmFont.subhead)
+                    .foregroundStyle(HelmColor.textPrimary)
+                Button("Send here instead") { notebook.bringOver(address, store.api) }
+                    .buttonStyle(HelmSecondaryButtonStyle())
+            }
+            .missionCard()
+            .missionPlainRow()
+        }
         let stuck = notebook.drafts.values
             .filter { notebook.problems[$0.id] != nil || notebook.conflicts[$0.id] != nil }
             .sorted { $0.edited > $1.edited }
@@ -325,7 +337,7 @@ struct MissionNotebookSection: View {
                     nav.push(.note(.new()))
                 } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.body.weight(.medium))
                         .foregroundStyle(HelmColor.lime)
                         .frame(width: 56)
                         .frame(minHeight: 44, maxHeight: .infinity)

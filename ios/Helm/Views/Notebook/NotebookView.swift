@@ -62,9 +62,10 @@ struct NotebookView: View {
         }
         .sheet(isPresented: $editing) { NotebookSheet(book: detail?.book) }
         .sheet(isPresented: $pasting) { NotebookPasteSheet(bookId: bookId) }
-        .alert(isRenaming ? "Rename section" : "New section", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+        .alert(isRenaming ? "Rename section" : "New section", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+               presenting: naming) { what in
             TextField("Name", text: $name)
-            Button(isRenaming ? "Rename" : "Create", action: saveSection)
+            Button(isRenaming ? "Rename" : "Create") { saveSection(what) }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Add a link", isPresented: $linking) {
@@ -195,9 +196,9 @@ struct NotebookView: View {
         }
     }
 
-    private func saveSection() {
+    private func saveSection(_ naming: Naming) {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let naming else { return }
+        guard !title.isEmpty else { return }
         let api = store.api
         Task {
             await notebook.perform(api, book: bookId) {
@@ -309,6 +310,7 @@ private struct SourceRow: View {
                     Text("Reading\u{2026}").foregroundStyle(HelmColor.textSecondary)
                 case .failed:
                     Label(source.error.isEmpty ? "Couldn't read this" : source.error, systemImage: "exclamationmark.triangle")
+                        .labelStyle(TightLabelStyle())
                         .foregroundStyle(HelmColor.warning)
                         .lineLimit(3)
                 case .ready:
@@ -415,7 +417,8 @@ private struct NotebookAskBar: View {
                 text = ""
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.body.weight(.bold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .foregroundStyle(HelmColor.onLime)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(HelmColor.lime))
@@ -447,7 +450,11 @@ private struct NotebookAnswerRows: View {
             .missionCard()
             .missionPlainRow()
         }
-        if let e = notebook.askErrors[id] { HelmErrorCard(message: e).missionPlainRow() }
+        if let e = notebook.askErrors[id] {
+            HelmErrorCard(message: "No answer to \u{201C}\(e.question)\u{201D}. \(e.message)", retry: { ask(e.question) },
+                          dismiss: { notebook.dismissAskError(id) })
+                .missionPlainRow()
+        }
         ForEach(detail.answers) { a in
             NotebookAnswerCard(answer: a, bookId: id)
                 .missionPlainRow()
@@ -490,6 +497,7 @@ private struct NotebookAnswerCard: View {
             }
             if !answer.grounded {
                 Label("Not found in this notebook", systemImage: "questionmark.circle")
+                    .labelStyle(TightLabelStyle())
                     .font(HelmFont.subhead)
                     .foregroundStyle(HelmColor.warning)
             }
@@ -543,10 +551,15 @@ private struct NotebookAnswerCard: View {
     private func saveAsNote() {
         let sources = answer.citations.map { c in "\(c.n). \(c.name)" + (c.page.map { ", page \($0)" } ?? "") }
         let body = answer.answer + (sources.isEmpty ? "" : "\n\n## Sources\n" + sources.joined(separator: "\n"))
-        let draft = NoteDraft(id: NoteDraft.newId(), title: answer.question, body: body, book: bookId)
+        let draft = NoteDraft(id: NoteDraft.id(forAnswer: answer.id), title: answer.question, body: body, book: bookId)
         let api = store.api
         Task {
-            if await NotebookStore.shared.perform(api, book: bookId, { _ = try await api.createNote(draft) }) {
+            if await NotebookStore.shared.perform(api, book: bookId, {
+                // Saved before and since deleted: bring that note back.
+                if try await api.createNote(draft).deleted != nil {
+                    _ = try await api.updateNote(draft.id, ["restore": .bool(true)])
+                }
+            }) {
                 HelmToast.success("Saved to Notes")
             }
         }
@@ -577,9 +590,9 @@ struct NotebookSourceView: View {
                     if let error { HelmErrorCard(message: error, retry: { await load(proxy) }) }
                     if let s = source {
                         header(s)
-                        ForEach(parts) { p in passage(p).id(p.seq) }
+                        ForEach(parts) { p in passage(p).id(anchor(p.seq)) }
                     } else if error == nil {
-                        ForEach(0..<6, id: \.self) { _ in SkeletonRow() }
+                        VStack { ForEach(0..<6, id: \.self) { _ in SkeletonRow() } }
                     }
                 }
                 .padding(.horizontal, HelmSpace.lg)
@@ -599,11 +612,15 @@ struct NotebookSourceView: View {
         }
     }
 
+    /// A bare number would clash with the loading rows, whose ids are numbers too.
+    private func anchor(_ seq: Int) -> String { "passage-\(seq)" }
+
     private func header(_ s: NotebookSource) -> some View {
         VStack(alignment: .leading, spacing: HelmSpace.sm) {
             Text(s.title).font(HelmFont.headline).foregroundStyle(HelmColor.textPrimary)
             HelmTag(text: s.kindLabel, systemImage: s.icon)
-            if s.status == .failed { HelmErrorCard(message: s.error) }
+            // A source that couldn't be read again stays ready with its earlier text, and says so here.
+            if s.status != .reading, !s.error.isEmpty { HelmErrorCard(message: s.error) }
             if s.status == .ready {
                 NotebookSummaryCard(summary: s.summary) { api in
                     try await api.summarise(source: sourceId)
@@ -646,7 +663,7 @@ struct NotebookSourceView: View {
             // Lazy rows are measured as they appear, so aim twice.
             for wait in [80, 250] {
                 try await Task.sleep(for: .milliseconds(wait))
-                proxy.scrollTo(seq, anchor: .center)
+                proxy.scrollTo(anchor(seq), anchor: .center)
             }
         } catch is CancellationError {
         } catch { self.error = APIClient.describe(error) }

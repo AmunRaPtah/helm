@@ -63,7 +63,12 @@ struct MissionGraphView: View {
 
     private func loaded(_ g: MissionGraph) -> some View {
         Group {
-            if mode == .list || !trimmed.isEmpty {
+            if g.nodes.isEmpty {
+                HelmEmptyState(title: "Nothing to map yet",
+                               message: "Projects, papers and applications appear here once the box has tracked some.",
+                               systemImage: "point.3.connected.trianglepath.dotted")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if mode == .list || !trimmed.isEmpty {
                 GraphList(graph: g, hidden: hidden, query: trimmed) { pick($0, g) }
             } else if positions.isEmpty {
                 ProgressView().tint(HelmColor.textSecondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,12 +131,16 @@ struct MissionGraphView: View {
 
     private func controls(_ g: MissionGraph) -> some View {
         VStack(spacing: HelmSpace.sm) {
+            if let e = mission.graphError {
+                HelmErrorCard(message: "Showing the last copy. \(e)", retry: { await mission.loadGraph(store.api) })
+                    .padding(.horizontal, HelmSpace.lg)
+            }
             HelmSegmented(options: [.init(value: Mode.map, label: "Map"), .init(value: Mode.list, label: "List")],
                           selection: $mode)
                 .padding(.horizontal, HelmSpace.lg)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: HelmSpace.sm) {
-                    ForEach(GraphStyle.themes.filter { t in g.nodes.contains { $0.theme == t } }, id: \.self) { t in
+                    ForEach(GraphStyle.themes(in: g), id: \.self) { t in
                         ThemeChip(theme: t, type: t == "Applications" ? "application" : t == "Notes" ? "note" : "track",
                                   isOn: !hidden.contains(t)) {
                             if hidden.remove(t) == nil { hidden.insert(t) }
@@ -330,7 +339,7 @@ private struct GraphList: View {
             if rows.isEmpty {
                 MissionEmptyRow(title: "Nothing here", message: "No items match.", systemImage: "point.3.connected.trianglepath.dotted")
             }
-            ForEach(GraphStyle.themes, id: \.self) { t in
+            ForEach(GraphStyle.themes(in: graph), id: \.self) { t in
                 let group = rows.filter { $0.theme == t }
                     .sorted { (degree[$0.id] ?? 0, $1.label) > (degree[$1.id] ?? 0, $0.label) }
                 if !group.isEmpty {

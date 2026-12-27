@@ -5,6 +5,12 @@ import SwiftUI
 enum GraphStyle {
     static let themes = ["Research", "Publications", "Ventures", "Applications", "Notes"]
 
+    /// The themes in this graph: the known ones in their usual order, then any new ones.
+    static func themes(in g: MissionGraph) -> [String] {
+        let present = Set(g.nodes.map(\.theme))
+        return themes.filter(present.contains) + present.subtracting(themes).sorted()
+    }
+
     static func color(_ theme: String) -> Color {
         switch theme {
         case "Research": return Color(hex: 0x3987E5)

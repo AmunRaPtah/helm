@@ -10,6 +10,7 @@ struct NoteView: View {
     @State private var editor = NoteEditorController()
     @State private var editing: Bool
     @State private var error: String?
+    @State private var pending: HelmConfirm?
     let target: NoteTarget
 
     init(target: NoteTarget) {
@@ -23,6 +24,10 @@ struct NoteView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let theirs = notebook.conflicts[id] { ConflictCard(theirs: theirs).padding(HelmSpace.lg) }
+            else if let p = notebook.problems[id], p.refused {
+                HelmErrorCard(message: "Not saved to the box: \(p.message)", retry: { await notebook.retry(id, store.api) })
+                    .padding(HelmSpace.lg)
+            }
             if let t = text {
                 if editing { edit(t) } else { read(t) }
             } else if let error {
@@ -57,6 +62,7 @@ struct NoteView: View {
             notebook.open(target)
             if !target.isNew || text?.rev != nil { await refresh() }
         }
+        .helmConfirm($pending)
         .onDisappear { notebook.close(id, store.api) }
     }
 
@@ -106,7 +112,7 @@ struct NoteView: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: HelmSpace.md) {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20))
+                    .font(.title3)
                     .foregroundStyle(done ? HelmColor.lime : HelmColor.textSecondary)
                 StyledInlineText(source: s)
                     .font(HelmFont.body)
@@ -139,6 +145,14 @@ struct NoteView: View {
             .padding(.horizontal, HelmSpace.lg)
             .padding(.top, HelmSpace.sm)
             .accessibilityIdentifier("note-title")
+            if t.title.unicodeScalars.count > NoteDraft.maxTitle {
+                Text("The box keeps the first \(NoteDraft.maxTitle) characters of a title. Move the rest into the note.")
+                    .font(HelmFont.caption)
+                    .foregroundStyle(HelmColor.warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, HelmSpace.lg)
+                    .padding(.top, HelmSpace.xs)
+            }
             NoteTextView(text: t.body, controller: editor, autofocus: target.isNew) { body in
                 if body != text?.body { notebook.edit(id, body: body, store.api) }
             }
@@ -158,6 +172,7 @@ struct NoteView: View {
         .padding(.horizontal, HelmSpace.sm)
         .background(HelmColor.surface)
         .overlay(alignment: .top) { Rectangle().fill(HelmColor.line).frame(height: 1) }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // six buttons share one row
     }
 
     private func tool(_ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -166,7 +181,7 @@ struct NoteView: View {
             action()
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(HelmColor.textPrimary)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .contentShape(Rectangle())
@@ -177,6 +192,10 @@ struct NoteView: View {
 
     // MARK: Options
 
+    private func leave() {
+        if nav.path.last == .note(target) { nav.path.removeLast() }
+    }
+
     private func menu(_ t: NoteDraft) -> some View {
         Menu {
             Button { Task { await notebook.pin(id, !t.pinned, store.api) } } label: {
@@ -186,10 +205,7 @@ struct NoteView: View {
             ShareLink(item: t.title.isEmpty ? t.body : "\(t.title)\n\n\(t.body)")
             Button(role: .destructive) {
                 Task {
-                    if await notebook.delete(id, store.api) {
-                        if nav.path.last == .note(target) { nav.path.removeLast() }
-                        HelmToast.success("Moved to the trash")
-                    }
+                    if let ask = await notebook.deleteOrAsk(id, store.api, then: leave) { pending = ask }
                 }
             } label: { Label("Delete", systemImage: "trash") }
         } label: { Image(systemName: "ellipsis.circle") }
@@ -208,24 +224,30 @@ private struct ConflictCard: View {
                   systemImage: "exclamationmark.triangle")
                 .font(HelmFont.subhead.weight(.semibold))
                 .foregroundStyle(HelmColor.warning)
-            if theirs.deleted == nil {
-                Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
-                    .font(HelmFont.caption)
-                    .foregroundStyle(HelmColor.textSecondary)
-                    .lineLimit(4)
-            }
-            HStack(spacing: HelmSpace.lg) {
-                Button("Keep mine") { Task { await NotebookStore.shared.keepMine(theirs.id, store.api) } }
-                if theirs.deleted == nil {
-                    Button("Use the other") { NotebookStore.shared.useOther(theirs.id) }
-                    Button("Keep both") { NotebookStore.shared.keepBoth(theirs.id, store.api) }
-                }
+            Text(theirs.body.isEmpty ? "The other version is empty." : theirs.body)
+                .font(HelmFont.caption)
+                .foregroundStyle(HelmColor.textSecondary)
+                .lineLimit(4)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: HelmSpace.lg) { choices }
+                VStack(alignment: .leading, spacing: 0) { choices }
             }
             .font(HelmFont.subhead)
             .foregroundStyle(HelmColor.lime)
-            .frame(minHeight: 44)
         }
         .missionCard()
+    }
+
+    @ViewBuilder private var choices: some View {
+        Button { Task { await NotebookStore.shared.keepMine(theirs.id, store.api) } } label: { choice("Keep mine") }
+        if theirs.deleted == nil {
+            Button { NotebookStore.shared.useOther(theirs.id) } label: { choice("Use the other") }
+        }
+        Button { Task { await NotebookStore.shared.keepBoth(theirs.id, store.api) } } label: { choice("Keep both") }
+    }
+
+    private func choice(_ label: String) -> some View {
+        Text(label).lineLimit(1).fixedSize().frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -244,6 +266,7 @@ final class NoteEditorController {
 
     private func run(_ make: (String, NSRange) -> NoteFormat.Change) {
         guard let view else { return }
+        if view.markedTextRange != nil { view.unmarkText() }   // finish the word being composed
         apply(make(view.text, view.selectedRange))
     }
 
@@ -279,6 +302,7 @@ private struct NoteTextView: UIViewRepresentable {
         v.alwaysBounceVertical = true
         v.keyboardDismissMode = .interactive
         v.accessibilityIdentifier = "note-body"
+        v.accessibilityLabel = "Note text"
         v.text = text
         v.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         controller.view = v

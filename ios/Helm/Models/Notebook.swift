@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // The Notebook (PROTOCOL.md "Notebook"): notes, sources and answers with citations.
@@ -66,6 +67,25 @@ struct NoteDraft: Identifiable, Hashable, Codable {
     /// The version this text was based on; nil until the box has the note.
     var rev: Int?
     var edited = Date()
+    /// Marks of the texts sent since the box last confirmed one. When its copy matches a
+    /// mark, that save got through and only the reply was lost.
+    var sent: [String] = []
+
+    /// The box cuts titles after this many characters.
+    static let maxTitle = 200
+
+    static func mark(_ title: String, _ body: String) -> String {
+        let tidy = String(String.UnicodeScalarView(title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .unicodeScalars.prefix(maxTitle))).trimmingCharacters(in: .whitespaces)
+        return SHA256.hash(data: Data("\(tidy)\n\(body)".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var mark: String { Self.mark(title, body) }
+
+    /// The note id for a saved answer: always the same, so saving twice makes one note.
+    static func id(forAnswer id: String) -> String {
+        String(mark("answer", id).prefix(12))
+    }
 
     var isBlank: Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

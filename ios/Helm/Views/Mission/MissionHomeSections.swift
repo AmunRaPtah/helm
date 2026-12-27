@@ -73,6 +73,7 @@ struct MissionTilesSection: View {
         } label: {
             VStack(alignment: .leading, spacing: HelmSpace.sm) {
                 Label(title, systemImage: icon)
+                    .labelStyle(TightLabelStyle())
                     .font(HelmFont.subhead)
                     .foregroundStyle(HelmColor.textSecondary)
                 HStack(alignment: .firstTextBaseline, spacing: HelmSpace.xs) {

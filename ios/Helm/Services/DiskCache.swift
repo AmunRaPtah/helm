@@ -59,8 +59,16 @@ enum DiskCache {
     static func loadNotes() -> [NoteFull] { load([NoteFull].self, from: url("notes.json")) ?? [] }
     static func saveNotes(_ n: [NoteFull]) { save(n, to: url("notes.json")) }
     /// Notes written here that the box does not have yet.
-    static func loadNoteDrafts() -> [String: NoteDraft] { load([String: NoteDraft].self, from: url("note-drafts.json")) ?? [:] }
-    static func saveNoteDrafts(_ d: [String: NoteDraft]) { save(d, to: url("note-drafts.json"), on: outboxQueue) }
+    /// By server address, then note id.
+    static func loadNoteDrafts() -> [String: [String: NoteDraft]] {
+        guard let u = url("note-drafts.json"), FileManager.default.fileExists(atPath: u.path) else { return [:] }
+        if let d = load([String: [String: NoteDraft]].self, from: u) { return d }
+        // Unreadable: set it aside, so the next save doesn't write over someone's text.
+        try? FileManager.default.moveItem(at: u, to: u.deletingLastPathComponent()
+            .appendingPathComponent("note-drafts-unread-\(Int(Date().timeIntervalSince1970)).json"))
+        return [:]
+    }
+    static func saveNoteDrafts(_ d: [String: [String: NoteDraft]]) { save(d, to: url("note-drafts.json"), on: outboxQueue) }
 
     static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
     static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
@@ -145,7 +153,7 @@ enum DiskCache {
         queue.async { try? FileManager.default.removeItem(at: u) }
     }
 
-    /// Everything that can be fetched again. Unsent messages stay.
+    /// Everything that can be fetched again. Unsent messages and notes stay.
     static func clearAll() {
         guard let r = root else { return }
         queue.async {
@@ -154,6 +162,8 @@ enum DiskCache {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-graph.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("notebook.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("notes.json"))
             try? FileManager.default.createDirectory(at: r.appendingPathComponent("events"), withIntermediateDirectories: true)
         }
     }

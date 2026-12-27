@@ -10,6 +10,24 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
+## iOS 1.11.0 (2026-12-27)
+- New: **Mission is rebuilt around your work.** Projects are research and development only, sorted into Research, Publications and Ventures. Each shows whether it is moving, drifting or waiting on you, and the evidence for that.
+- New: **Notebook.** Notebooks with sections, quick notes, checklists, pinning, search and a 30-day trash. Notes save by themselves, work offline, and ask before replacing text changed on another device.
+- New: **ask your notebook.** Add PDFs, Word files, web pages or pasted text, then ask a question. Each answer links to the passages it used. Summaries cover a source or a whole notebook.
+- New: **Applications** shows the whole pipeline: campaign progress, deadlines, weekly pace and results.
+- New: **Jobs** brings together job applications, the career ladder, skills to learn and freelancing.
+- New: **Graph** links projects, papers, applications and notes. Draw your own links, turn down suggested ones, or read the same thing as a list.
+- Change: **to-dos are researched before they appear.** Each says why it matters and what to do next. The rest wait under Held back with the reason.
+- Change: disk space and other box details are gone from Mission; they live in Box.
+
+## Windows 2.6.0 (2026-12-27)
+- New: the same Mission and Notebook as iOS 1.11.0.
+
+## Server (helmd) 2026-12-27, Mission and Notebook
+- New: Mission data version 3 with tracks, evidence, pipeline, careers and a graph. What counts as a project is set in `~/.helm/mission/tracks.json`.
+- New: `helm-mission-vet.timer` researches to-do candidates every 6 hours. Only a cleaned title, organiser and link leave the box.
+- New: `/notebook` routes, stored in one SQLite file with full-text search. See `PROTOCOL.md`.
+
 ## iOS 1.10.0 (2026-12-27)
 - New: **redesigned app.** Standard tab bar and navigation, a calmer chat thread with one activity card per turn, a rebuilt composer, and new Chats, Mission, Box, Files and Drop pages.
 - New: **the new-chat page starts with your message.** Pick an agent, a model and a folder, then send. Permission and profile settings are gone from the app.
@@ -20,6 +38,7 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - Fix: **slash commands other than /clear work.** Their output appears in the chat.
 - New: pin, archive, duplicate and permanently delete chats. Messages that were not confirmed survive closing the app and are never sent twice.
 - Fix: the turn timer no longer counts from the previous turn after a reconnect.
+- Fix: the thread no longer goes blank after sending with the keyboard open, and the Chats title no longer stays on top of the rows.
 
 ## Windows 2.5.0 (2026-12-27)
 - New: the same new-chat page, four agents, model switching, commands menu and usage display as iOS 1.10.0.
@@ -29,6 +48,8 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - New: `catalog.py` serves each agent's models, commands and usage. New `GET /usage`, and `PATCH /sessions/{id}` takes `model`.
 - New: Claude chats switch model without a restart, and Stop no longer ends the agent process.
 - Fix: slash command output reaches the apps, and `/clear` updates the saved conversation so a resumed chat starts clean.
+- Fix: a chat with queued messages no longer shows as idle between them, and stopping a khermes chat while its GPU starts no longer blocks the messages after it.
+- Fix: Stop also works in the moment before a message, a picture or a `!command` has reached the agent.
 - Fix: a khermes GPU that does not start leaves the chat usable and says why. An idle khermes chat releases its GPU after 12 minutes.
 
 ## Server (helmd) 2026-12-17
