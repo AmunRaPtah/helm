@@ -182,7 +182,14 @@ class Runner:
                 self.cv.wait(1.0)
                 if (self.meta["harness"] == "khermes" and not self.busy and not self.pending
                         and self.child_alive() and time.time() - self.last_activity > KHERMES_IDLE):
-                    self.stop_child()
+                    # Stopping can take a while: hold off turns, not the inbox.
+                    self.busy = True
+                    self.cv.release()
+                    try:
+                        self.stop_child()
+                    finally:
+                        self.cv.acquire()
+                        self.busy = False
             if self.should_exit.is_set():
                 return None
             item = self.pending.pop(0)
@@ -215,6 +222,8 @@ class Runner:
         self.child_pgid = os.getpgid(self.child.pid)
         self.restart_child = False
         self.ready, self.launch_log = False, []
+        if self.meta["harness"] == "khermes":
+            self.emit({"type": "status", "state": "running", "detail": "Starting the free GPU"})
         t = threading.Thread(target=self.reader_long_lived, args=(self.child,), daemon=True)
         t.start()
         if self.family:
@@ -228,8 +237,11 @@ class Runner:
 
     def write_child(self, line):
         with self.stdin_lock:
-            self.child.stdin.write(line)
-            self.child.stdin.flush()
+            child = self.child   # another thread may stop it meanwhile
+            if child is None:
+                raise OSError("the agent was stopped")
+            child.stdin.write(line)
+            child.stdin.flush()
 
     def control(self, request_id, request):
         self.write_child(catalog.control(request_id, request))
@@ -237,11 +249,16 @@ class Runner:
     def stop_child(self, now=False):
         """Stop the harness but keep the chat: the next message starts it again
         with --resume. Closing stdin lets it (and its launcher) exit cleanly."""
-        child, self.retiring = self.child, self.child
+        child = self.child
+        if child is None:
+            return
+        self.retiring = child
         try:
+            if now:   # a turn may be stuck writing to it: do not wait for the lock
+                raise OSError
             with self.stdin_lock:
                 child.stdin.close()
-            child.wait(timeout=0.1 if now else 20)
+            child.wait(timeout=20)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             try:
                 os.killpg(os.getpgid(child.pid), signal.SIGTERM)
@@ -261,7 +278,12 @@ class Runner:
             self.emit({"type": "error", "text": f"{wanted} is not a model this chat can use"})
             return
         self.meta = sessionio.read_meta(self.sid)
-        before = self.meta.get("active_model") or self.meta.get("model")
+        before = self.meta.get("active_model") or self.meta.get("model") or catalog.default_model(h)
+        waiting = list(self.model_requests.values())
+        if model == (waiting[-1][0] if waiting else self.meta.get("active_model")):
+            if not waiting:
+                self.model_changed(model)
+            return
         if h in catalog.CLAUDE_HARNESSES and self.child_alive():
             rid = f"model-{new_id()}"
             self.model_requests[rid] = (model, before)
@@ -353,7 +375,16 @@ class Runner:
             self.retiring = None
             return
         if self.launch_log and not self.ready:
-            self.emit({"type": "error", "text": "The free GPU did not start: " + " ".join(self.launch_log)[:600]})
+            # Kaggle's queue can outlast the launcher. The chat stays usable.
+            late = re.search(r"not up after (\d+) min", self.launch_log[-1])
+            why = (f"still in Kaggle's queue after {late.group(1)} min" if late
+                   else " ".join(self.launch_log)[:600].rstrip("."))
+            self.emit({"type": "error", "text": f"The free GPU did not start: {why}. "
+                       "Send a message to try again."})
+            self.interrupted = True
+            self.child, self.child_pgid = None, None
+            self.turn_done()
+            return
         self.set_state("exited")
         self.emit({"type": "status", "state": "exited", "detail": f"process exited code {rc}"})
         self.should_exit.set()
@@ -502,6 +533,7 @@ class Runner:
             if self.meta["harness"] == "khermes" and not self.ready:
                 # Nothing is listening until the GPU is up: drop the launch.
                 # The GPU kernel stops by itself when nobody uses it.
+                self.interrupted = True
                 self.stop_child(now=True)
                 self.emit({"type": "system", "text": "Stopped"})
                 self.turn_done()
@@ -539,6 +571,7 @@ class Runner:
                            "queue_id": item["queue_id"], "client_id": item.get("client_id")})
                 self.set_state("running")
                 self.emit({"type": "status", "state": "running", "detail": None})
+                self.interrupted = False
                 try:
                     model_cmd = MODEL_CMD.match(text) if catalog.model_info(self.meta["harness"]) else None
                     if model_cmd:
@@ -555,7 +588,8 @@ class Runner:
                 except (OSError, ValueError) as e:
                     # One bad turn (unreadable attachment, harness pipe closed,
                     # binary missing) must not take the whole chat down.
-                    self.emit({"type": "error", "text": f"turn failed: {e}"})
+                    if not self.interrupted:
+                        self.emit({"type": "error", "text": f"turn failed: {e}"})
                     self.turn_done()
         except Exception as e:
             self.emit({"type": "error", "text": f"runner crashed: {e}"})
