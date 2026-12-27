@@ -138,15 +138,21 @@ class Runner:
                         continue
                     # Everything is handled here, out-of-band: the main
                     # loop may be blocked inside a long-running turn.
-                    op = obj.get("op")
-                    if op == "interrupt":
-                        self.interrupt()
-                    elif op == "message":
-                        self.enqueue(obj)
-                    elif op == "dequeue":
-                        self.dequeue(obj.get("queue_id"))
-                    elif op == "set_model":
-                        self.set_model(obj.get("model"))
+                    try:
+                        self.handle_op(obj)
+                    except Exception as e:  # losing this thread would mute the chat
+                        self.emit({"type": "error", "text": f"{obj.get('op')} failed: {e}"})
+
+    def handle_op(self, obj):
+        op = obj.get("op")
+        if op == "interrupt":
+            self.interrupt()
+        elif op == "message":
+            self.enqueue(obj)
+        elif op == "dequeue":
+            self.dequeue(obj.get("queue_id"))
+        elif op == "set_model":
+            self.set_model(obj.get("model"))
 
     # ---------------- queue ----------------
 
@@ -206,14 +212,17 @@ class Runner:
                 return
             was_busy, self.busy = self.busy, False
             self.last_activity = time.time()
+            # Still holding cv: the next turn's "running" must come after this.
+            if was_busy and not self.should_exit.is_set():
+                self.set_state("idle")
+                self.emit({"type": "status", "state": "idle", "detail": None})
             self.cv.notify_all()
-        if was_busy and not self.should_exit.is_set():
-            self.set_state("idle")
-            self.emit({"type": "status", "state": "idle", "detail": None})
 
     # ---------------- long-lived harnesses (claude/ds/cc/agy) ----------------
 
     def start_long_lived(self):
+        # Cleared before the model is read, so a switch made meanwhile sticks.
+        self.restart_child = False
         if self.meta["harness"] == "agy":
             cmd, env = adapters.agy_cmd(self.meta)
         else:
@@ -225,7 +234,6 @@ class Runner:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, preexec_fn=os.setsid)
         self.child_pgid = os.getpgid(self.child.pid)
-        self.restart_child = False
         self.ready = False
         if self.meta["harness"] == "khermes":
             self.emit({"type": "status", "state": "running", "detail": "Starting the free GPU"})
@@ -243,7 +251,7 @@ class Runner:
     def write_child(self, line):
         with self.stdin_lock:
             child = self.child   # another thread may stop it meanwhile
-            if child is None:
+            if child is None or child.stdin is None:   # stopped, or a `!cmd`
                 raise OSError("the agent was stopped")
             child.stdin.write(line)
             child.stdin.flush()
@@ -258,6 +266,8 @@ class Runner:
         if child is None:
             return
         self.retiring.add(child)
+        # Let go of it first: the next turn must not write to a dying child.
+        self.child, self.child_pgid = None, None
         try:
             if now:   # a turn may be stuck writing to it: do not wait for the lock
                 raise OSError
@@ -270,8 +280,6 @@ class Runner:
                 child.wait(timeout=10)
             except (OSError, subprocess.TimeoutExpired):
                 child.kill()
-        if self.child is child:   # the next turn may have started another
-            self.child, self.child_pgid = None, None
 
     # ---------------- model ----------------
 
@@ -303,6 +311,7 @@ class Runner:
             return
         self.restart_child = True
         self.model_changed(model, announce=True)
+        self.restart_child = True   # a start in between may have read the old model
 
     def model_changed(self, model, announce=False, chosen=True):
         fields = {"active_model": model}
@@ -378,7 +387,7 @@ class Runner:
                 self.emit(ev)
                 if ev["type"] == "assistant":
                     self.turn_text = True
-                if ev["type"] in ("usage",):
+                if ev["type"] in ("usage",) and child not in self.retiring:
                     self.turn_done()
                 if ev["type"] == "status" and ev.get("state") == "running":
                     self.set_state("running")
@@ -542,7 +551,13 @@ class Runner:
         # Claude Code is interrupted in-band, like its SDK does it: the turn
         # stops but the process, and on the PC the ssh link, stay up.
         # (A `!cmd` has stdin=DEVNULL and falls through to SIGINT.)
-        if self.family and self.child_alive():
+        child = self.child   # act on this one even if it is swapped meanwhile
+        if self.family and child is None:
+            if self.busy:    # between two agents: the turn checks this flag
+                self.interrupted = True
+                self.emit({"type": "system", "text": "Stopped"})
+            return
+        if self.family and child.stdin is not None and child.poll() is None:
             if not self.busy:
                 return
             if self.meta["harness"] == "khermes" and not self.ready:
@@ -561,9 +576,9 @@ class Runner:
                 return
             except (OSError, ValueError):
                 pass
-        if self.child_pgid:
+        if child is not None:
             try:
-                os.killpg(self.child_pgid, signal.SIGINT)
+                os.killpg(child.pid, signal.SIGINT)   # setsid: its pid is the group
                 self.emit({"type": "system", "text": "Stopped"})
             except ProcessLookupError:
                 pass
