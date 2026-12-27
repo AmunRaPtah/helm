@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mission"))
 import build  # noqa: E402
 import career  # noqa: E402
+import common  # noqa: E402
 import graph  # noqa: E402
 import tracks  # noqa: E402
 import vet  # noqa: E402
@@ -35,7 +36,7 @@ class Vetting(unittest.TestCase):
         for bad in ("ada@", "1234567", "login", "/root"):
             self.assertNotIn(bad, s)
         self.assertEqual(vet.safe_url("https://x.org/reset?token=1"), "")
-        self.assertEqual(vet.safe_url("https://x.org/apply?ref=ada", "task"), "https://x.org/apply")
+        self.assertEqual(vet.safe_url("https://x.org/apply?ref=ada", "task"), "https://x.org")
 
     def test_subject_drops_the_users_notes(self):
         self.assertEqual(vet.subject("Finish Example signup (10+ applications waiting)"), "Example signup")
@@ -63,26 +64,49 @@ class Vetting(unittest.TestCase):
         self.assertFalse(vet.eligible(["Réunion", "Euston"], places))
 
     def test_first_gate(self):
-        base = {"title": "Example fellowship", "org": "", "due": None, "kind": "task", "at": 0}
+        base = {"title": "Example fellowship", "org": "", "due": None, "kind": "task", "at": 0, "importance": "medium"}
         data = {"_sent": {vet.norm("Sent already prize"): [{"title": "Sent already prize 2026"}]}}
-        seen = {}
-        self.assertIsNone(vet.first_gate(dict(base), data, {}, seen))
-        self.assertEqual(vet.first_gate(dict(base), data, {}, seen)[0], "duplicate")
-        self.assertEqual(vet.first_gate({**base, "due": day(-2)}, data, {}, {})[0], "stale")
-        self.assertEqual(vet.first_gate({**base, "title": "Sent already prize"}, data, {}, {})[0], "drop")
-        self.assertIsNone(vet.first_gate({**base, "title": "Sent already prize 2027"}, data, {}, {}))
-        self.assertEqual(vet.first_gate(dict(base), data, {"fellowship": "no"}, {}), ("drop", "no"))
-        old = {**base, "kind": "work", "at": NOW - 40 * DAY}
-        self.assertEqual(vet.first_gate(old, data, {}, {})[0], "stale")
+        gate = lambda skip={}, **kw: vet.first_gate({**base, **kw}, data, skip)  # noqa: E731
+        self.assertIsNone(gate())
+        self.assertEqual(gate(due=day(-2))[0], "stale")
+        self.assertEqual(gate(title="Sent already prize")[0], "drop")
+        self.assertIsNone(gate(title="Sent already prize 2027"))
+        self.assertEqual(gate({"fellowship": "no"}), ("drop", "no"))
+        self.assertEqual(gate(kind="work", at=NOW - 40 * DAY)[0], "stale")
 
+    def triage(self, *tasks, skip=None, known=None, private=()):
+        """Held titles by verdict, and the queue, for to-dos given as (title, due, body)."""
+        rows = [{"id": "t%d" % i, "title": t, "due": due, "body": body, "priority": "medium"} for i, (t, due, body) in enumerate(tasks)]
+        data = {"tasks": rows, "opps": [], "career": {"jobs": {"ladder": {"steps": []}}}}
+        shown, held, queue = vet.triage(data, {}, [], skip or {}, known or {}, list(private))
+        return shown, {(h["verdict"], h["title"]) for h in held}, queue
+
+    def test_a_held_item_does_not_hide_its_open_copy(self):
+        _, held, queue = self.triage(("Example Brain Prize", day(-1), ""), ("Example Brain Prize", day(12), ""))
+        self.assertEqual(([c["due"] for c in queue], held),
+                         ([day(12)], {("stale", "Example Brain Prize"), ("checking", "Example Brain Prize")}))
+        # a copy whose title cannot be sent gives way to one that can, and passes on its earlier date
+        _, held, queue = self.triage(("Example Brain Prize (by AdaExample", day(8), "https://x.org/a"),
+                                     ("Example Brain Prize", day(12), "https://x.org/a"), private=["Ada Example"])
+        self.assertEqual([(c["title"], c["due"]) for c in queue], [("Example Brain Prize", day(8))])
+
+    def test_programmes_of_one_funder_are_not_duplicates(self):
+        _, held, queue = self.triage(("Example Research Council: doctoral grants", day(12), ""),
+                                     ("Example Research Council: travel awards", day(20), ""),
+                                     ("Finish Example Research Council: travel awards", day(30), ""))
+        self.assertEqual(sorted(c["due"] for c in queue), [day(12), day(20)])
+        self.assertEqual([t for v, t in held if v == "duplicate"], ["Finish Example Research Council: travel awards"])
 
     def test_other_edition_or_organiser_is_no_duplicate(self):
-        base = {"title": "Example Science Fellowship 2026", "org": "Org One", "due": None, "kind": "task", "at": 0}
-        seen = {}
-        self.assertIsNone(vet.first_gate(dict(base), {"_sent": {}}, {}, seen))
-        self.assertIsNone(vet.first_gate({**base, "title": "Example Science Fellowship 2027"}, {"_sent": {}}, {}, seen))
-        self.assertIsNone(vet.first_gate({**base, "org": "Another Body"}, {"_sent": {}}, {}, seen))
-        self.assertEqual(vet.first_gate({**base, "org": ""}, {"_sent": {}}, {}, seen)[0], "duplicate")
+        base = {"title": "Example Science Fellowship 2026", "org": "Org One", "due": None, "kind": "task", "url": ""}
+        self.assertFalse(vet.same(base, {**base, "title": "Example Science Fellowship 2027"}))
+        self.assertFalse(vet.same(base, {**base, "org": "Another Body"}))
+        self.assertTrue(vet.same(base, {**base, "org": ""}))
+
+    def test_only_the_site_of_a_link_in_a_task_is_sent(self):
+        _, _, queue = self.triage(("Example Brain Prize", day(12), "Continue at https://x.org/form/ada-7781/edit?key=1"))
+        self.assertEqual(queue[0]["url"], "https://x.org")
+        self.assertEqual(vet.safe_url("https://ada:pw@x.org/call", "task"), "")
 
     def test_urls_are_judged_decoded_and_without_query(self):
         self.assertEqual(vet.safe_url("https://x.org/call?ref=ada#me"), "https://x.org/call")
@@ -131,6 +155,7 @@ class Researcher(unittest.TestCase):
             p = mock.patch.multiple(m, **kw)
             p.start()
             self.addCleanup(p.stop)
+        self.put("private_terms.json", [])
         self.put("vet_queue.json", [{"id": "i%d" % n, "title": "Example prize %d" % n, "org": "", "url": "", "due": None,
                                      "sig": "s"} for n in range(12)])
 
@@ -166,6 +191,14 @@ class Researcher(unittest.TestCase):
         self.run_main(ask)
         self.assertNotIn("Example", ask.call_args.args[0].split("Items (JSON):")[1])
 
+    def test_nothing_is_sent_without_private_terms(self):
+        os.remove(self.d + "/private_terms.json")
+        queue, ask = self.get("vet_queue.json"), mock.Mock()
+        code, out = self.run_main(ask)
+        ask.assert_not_called()
+        self.assertEqual((code, self.get("vet_queue.json")), (1, queue))
+        self.assertIn("private_terms.json is missing", out)
+
     def test_a_failed_batch_does_not_cost_the_others(self):
         def ask(prompt):
             if '"i0"' in prompt:
@@ -191,6 +224,7 @@ class Build(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.d, src = tmp.name, {"funnel": [], "items": [], "error": None, "goal": 5}
+        self.put("private_terms.json", [])
         self.task = {"id": "ny-1", "title": "Example prize", "body": "", "due": day(12), "priority": "medium"}
         fakes = {"OUT": self.d, "load_tags": dict, "grantfinder": lambda: src, "jobfinder": lambda: src, "campaign": lambda: src,
                  "dossiers": list, "papers": lambda t: [], "parse_checklist": list,
@@ -202,6 +236,10 @@ class Build(unittest.TestCase):
             p = mock.patch.multiple(m, **kw)
             p.start()
             self.addCleanup(p.stop)
+
+    def put(self, name, v):
+        with open(os.path.join(self.d, name), "w") as f:
+            json.dump(v, f)
 
     def run_main(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -222,6 +260,7 @@ class Build(unittest.TestCase):
 
     def test_damaged_curation_keeps_the_last_list_and_sends_nothing(self):
         before, _ = self.run_main()
+        os.remove(self.d + "/private_terms.json")
         for name in ("tracks", "vetting", "private_terms"):
             path = "%s/%s.json" % (self.d, name)
             with open(path, "w") as f:
@@ -232,6 +271,53 @@ class Build(unittest.TestCase):
             with open(path) as f:
                 self.assertEqual(f.read(), "{broken")
             os.remove(path)
+
+    def test_missing_private_terms_warn_and_keep_the_queue(self):
+        os.remove(self.d + "/private_terms.json")
+        d, queue = self.run_main()
+        self.assertIn("is missing, so nothing is sent", d["errors"]["private_terms"])
+        self.assertEqual((len(queue), [h["verdict"] for h in d["held"]]), (1, ["checking"]))
+
+    def test_a_failed_source_keeps_its_last_rows(self):
+        def row(src, i, title):
+            return {"src": src, "id": i, "title": title, "org": "", "kind": "Grant", "stage": "todo", "deadline": day(60),
+                    "note": "", "score": 0, "url": "", "when": "", "area": "grants", "amount": "", "step": ""}
+        grants = {"funnel": [["found", 9]], "items": [row("grants", "g1", "Example Soil Grant")], "error": None}
+        with mock.patch.multiple(build, grantfinder=lambda: grants, parse_checklist=lambda: [row("checklist", "c1", "Sample River Award")]):
+            before, _ = self.run_main()
+        boom = mock.Mock(side_effect=KeyError("x"))
+        broken = {"funnel": [], "items": [], "error": "database is locked"}
+        for grantfinder in (boom, lambda: broken):
+            with mock.patch.multiple(build, grantfinder=grantfinder, parse_checklist=boom):
+                d, _ = self.run_main()
+            self.assertEqual(set(d["errors"]), {"grantfinder", "checklist"})
+            self.assertEqual({o["id"] for o in d["opps"]}, {"g1", "c1"})
+            self.assertEqual(d["funnels"], before["funnels"])
+
+    def test_unreadable_work_state_keeps_the_last_tracks_and_notes(self):
+        track = {"id": "t", "name": "Example track", "category": "Research", "paths": [], "lists": ["l"]}
+        note = {"text": "Send the sample", "due": day(5)}
+        with mock.patch.object(tracks, "build", lambda *a: ([track], [])), \
+                mock.patch.object(build.workstate, "load", lambda: {"l": {}}), \
+                mock.patch.object(vet.workstate, "needs", lambda e: [(note["text"], TODAY + dt.timedelta(days=5), NOW)]):
+            before, _ = self.run_main()
+        self.assertEqual([a["kind"] for a in before["attention"]], ["work"])
+        with mock.patch.object(build.workstate, "load", mock.Mock(side_effect=OSError("gone"))):
+            d, _ = self.run_main()
+        self.assertIn("work_state", d["errors"])
+        self.assertEqual((d["projects"], d["attention"]), (before["projects"], before["attention"]))
+
+    def test_tags_come_from_the_box(self):
+        mock.patch.stopall()
+        with mock.patch.object(build, "CONF", self.d):
+            self.assertEqual(build.load_tags(), {})
+            self.put("tags.json", {"papers": {"a": {}}})
+            self.assertEqual(build.load_tags(), {"papers": {"a": {}}})
+        self.assertFalse(os.path.exists(os.path.join(common.HERE, "tags.json")), "the real one must not be in this repo")
+
+    def test_a_damaged_tags_file_is_reported(self):
+        with mock.patch.object(build, "load_tags", mock.Mock(side_effect=ValueError("tags.json is damaged"))):
+            self.assertEqual(self.run_main()[0]["errors"], {"tags": "tags.json is damaged"})
 
     def test_odd_campaign_lines_are_skipped(self):
         os.mkdir(self.d + "/w")
@@ -267,6 +353,21 @@ class Career(unittest.TestCase):
         got = career.merge([self.opp(stage="needs", deadline=day(-3)), self.opp(deadline=day(9))])
         self.assertEqual([(o["stage"], o["deadline"]) for o in got], [("todo", day(9))])
 
+    def test_an_open_winner_keeps_its_own_missing_date(self):
+        got = career.merge([self.opp(deadline=None), self.opp(stage="submitted", title="Example Science Prize", deadline=day(-3)),
+                            self.opp(title="Another Prize"), self.opp(title="Another Prize", stage="needs", deadline=day(-3))])
+        another = [o for o in got if o["title"] == "Another Prize"]
+        self.assertEqual([(o["stage"], o["deadline"]) for o in another], [("todo", None)])
+        self.assertFalse(any(build.expired(o) for o in got))
+
+    def test_freelance_platforms_come_from_the_box(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(common, "CONF", d), mock.patch.object(career, "_read", lambda f: ""):
+            jobs = [{**self.opp(org="Example Gigs GmbH", stage="submitted"), "amount": ""}]
+            self.assertEqual(career.freelancing(jobs), [])
+            with open(d + "/sources.json", "w") as f:
+                json.dump({"platforms": {"example gigs": "Example Gigs"}}, f)
+            self.assertEqual([(p["name"], p["submitted"]) for p in career.freelancing(jobs)], [("Example Gigs", 1)])
+
     def test_dashboard_counts_open_from_live_rows(self):
         opps = career.merge([self.opp(stage="submitted"), self.opp(title="Another Example Award", stage="needs", deadline=day(-3))])
         live = [o for o in opps if not build.expired(o)]
@@ -277,7 +378,8 @@ class Career(unittest.TestCase):
 
 class Tracks(unittest.TestCase):
     def test_every_track_has_its_own_path(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(tracks, portfolio=dict, unclassified=lambda *a: []):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(common, "CONF", d), \
+                mock.patch.multiple(tracks, portfolio=lambda folder: {}, unclassified=lambda *a: []):
             cfg = {"tracks": [{"id": i, "category": "Research", "paths": p} for i, p in
                               (("a", [d]), ("b", [d]), ("c", []), ("e", []))], "rule_out": [], "skip": {}, "places": []}
             rows, _ = tracks.build([], [], cfg, {})

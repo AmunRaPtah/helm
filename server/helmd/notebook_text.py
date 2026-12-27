@@ -1,23 +1,31 @@
 """Turns links and files into plain text for Notebook, as (page or None, text) pairs.
 
-Only public web addresses are fetched: the box also hosts private services, and a page or
-redirect must not be able to reach them.
+Only public web addresses are fetched, on the usual web ports: the box also hosts private
+services, and a page or redirect must not be able to reach them, also not by the box's own
+public address.
 """
+import contextlib
 import http.client
 import io
 import ipaddress
 import re
+import signal
 import socket
 import ssl
 import subprocess
+import tempfile
+import threading
+import time
 import urllib.parse
 import zipfile
+from collections import Counter
 from html import unescape
 from html.parser import HTMLParser
 
 MAX_BYTES = 25 * 1024 * 1024
 MAX_CHARS = 3_000_000
 CHUNK = 1200
+WEB_SECONDS = 60  # for one link, redirects included
 KINDS = {"pdf": "pdf", "docx": "docx", "html": "page", "htm": "page"}
 TEXTS = set("txt md markdown csv tsv json tex bib rst log xml yaml yml".split())
 
@@ -33,9 +41,21 @@ def kind_of(filename: str):
 
 # ---------- web ----------
 
+def _own(ip) -> bool:
+    """Is this address one of this box's own? Only those can be bound."""
+    with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((str(ip), 0))
+            return True
+        except OSError:
+            return False
+
+
 def _public(host: str, port: int) -> str:
     """The address to connect to. Connecting to the checked address itself stops a name
     from resolving to something private between the check and the request."""
+    if port not in (80, 443):
+        raise Unreadable("Notebook only reads public web pages")
     try:
         found = {i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
     except (OSError, UnicodeError):
@@ -43,13 +63,14 @@ def _public(host: str, port: int) -> str:
     for a in found:
         ip = ipaddress.ip_address(a.split("%")[0])
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        if not ip.is_global or ip.is_multicast:
+        if not ip.is_global or ip.is_multicast or _own(ip):
             raise Unreadable("Notebook only reads public web pages")
     return sorted(found, key=lambda a: ":" in a)[0]
 
 
-def _get(url: str):
-    """(content type, body, location) of one request, without following redirects."""
+def _get(url: str, until: float):
+    """(content type, body, location) of one request, without following redirects. The timeouts
+    of a socket start again with every byte, so a timer hangs up at `until`."""
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ("http", "https") or not u.hostname:
         raise Unreadable("Notebook only reads public web pages")
@@ -57,15 +78,32 @@ def _get(url: str):
         port = u.port or (443 if u.scheme == "https" else 80)
     except ValueError:
         raise Unreadable("That is not a web address")
-    sock = socket.create_connection((_public(u.hostname, port), port), timeout=20)
-    conn = http.client.HTTPConnection(u.hostname, port, timeout=30)
+    host = u.hostname if u.hostname.isascii() else u.hostname.encode("idna").decode()
+    address = _public(host, port)
+    sock = socket.create_connection((address, port), timeout=min(20, max(0.1, until - time.monotonic())))
+    conn, late = http.client.HTTPConnection(host, port), threading.Event()
+
+    def hang_up():
+        late.set()
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+    timer = threading.Timer(max(0, until - time.monotonic()), hang_up)
+    timer.daemon = True
     try:
+        timer.start()
         if u.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
+            if late.is_set():
+                raise TimeoutError
+            sock.do_handshake()
         conn.sock = sock
-        path = urllib.parse.quote(u.path or "/", safe="/%:@!$&'()*+,;=~-._") + ("?" + u.query if u.query else "")
-        conn.request("GET", path, headers={"User-Agent": "Mozilla/5.0 (compatible; reader)", "Accept": "*/*",
-                                           "Accept-Encoding": "identity"})
+        safe = "/%:@!$&'()*+,;=~-._"
+        path = urllib.parse.quote(u.path or "/", safe=safe) + ("?" + urllib.parse.quote(u.query, safe=safe + "?[]") if u.query else "")
+        name = "[%s]" % host if ":" in host else host
+        conn.request("GET", path, headers={
+            "Host": name if port == (443 if u.scheme == "https" else 80) else "%s:%d" % (name, port),
+            "User-Agent": "Mozilla/5.0 (compatible; reader)", "Accept": "*/*", "Accept-Encoding": "identity"})
         r = conn.getresponse()
         if r.status in (301, 302, 303, 307, 308):
             return "", b"", urllib.parse.urljoin(url, r.headers.get("Location") or "")
@@ -74,16 +112,24 @@ def _get(url: str):
         body = r.read(MAX_BYTES + 1)
         if len(body) > MAX_BYTES:
             raise Unreadable("That is larger than 25 MB")
+        if late.is_set():
+            raise TimeoutError
         return r.headers.get("Content-Type") or "", body, None
+    except (OSError, http.client.HTTPException, ValueError):
+        if late.is_set():
+            raise Unreadable("The site took too long")
+        raise
     finally:
+        timer.cancel()
         conn.close()
         sock.close()
 
 
 def from_url(url: str):
+    until = time.monotonic() + WEB_SECONDS
     try:
         for _ in range(6):
-            ctype, body, url_next = _get(url)
+            ctype, body, url_next = _get(url, until)
             if url_next is None:
                 break
             url = url_next
@@ -127,13 +173,19 @@ def _decode(b: bytes, charset: str = "") -> str:
 
 
 def _pdf(data: bytes) -> list:
-    try:
-        r = subprocess.run(["pdftotext", "-enc", "UTF-8", "-", "-"], input=data, capture_output=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        raise Unreadable("This PDF took too long to read")
-    if r.returncode:
-        raise Unreadable("This PDF is locked" if b"password" in r.stderr.lower() else "This PDF is damaged")
-    return [(i, p) for i, p in enumerate(r.stdout.decode("utf-8", "replace").split("\f"), 1) if p.strip()]
+    """A small PDF can unpack to endless text, so the output goes to a file of limited size."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            code = subprocess.run(["prlimit", "--fsize=%d" % (4 * MAX_CHARS), "pdftotext", "-enc", "UTF-8", "-", "-"],
+                                  input=data, stdout=out, stderr=err, timeout=120).returncode
+        except subprocess.TimeoutExpired:
+            raise Unreadable("This PDF took too long to read")
+        out.seek(0)
+        err.seek(0)
+        if code and code != -signal.SIGXFSZ:  # cut off at the limit is still MAX_CHARS of good text
+            raise Unreadable("This PDF is locked" if b"password" in err.read(100_000).lower() else "This PDF is damaged")
+        text = out.read().decode("utf-8", "replace")
+    return [(i, p) for i, p in enumerate(text.split("\f"), 1) if p.strip()]
 
 
 def _docx(data: bytes) -> list:
@@ -154,17 +206,18 @@ def _docx(data: bytes) -> list:
 
 
 class _Page(HTMLParser):
-    DROP = {"script", "style", "noscript", "svg", "nav", "footer", "iframe", "template", "form", "button"}
+    DROP = {"script", "style", "noscript", "svg", "nav", "footer", "iframe", "template", "button"}
     BLOCK = {"p", "div", "br", "tr", "li", "section", "article", "main", "header", "h1", "h2", "h3", "h4", "h5", "h6",
              "blockquote", "pre", "table", "ul", "ol", "dt", "dd", "figcaption"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.out, self.title, self.skip, self.in_title = [], "", [], False
+        self.out, self.title, self.skip, self.open, self.in_title = [], "", [], Counter(), False
 
     def handle_starttag(self, tag, attrs):
         if tag in self.DROP:
             self.skip.append(tag)
+            self.open[tag] += 1
         elif tag == "title":
             self.in_title = True
         elif tag in self.BLOCK:
@@ -173,9 +226,11 @@ class _Page(HTMLParser):
             self.out.append(" ")
 
     def handle_endtag(self, tag):
-        if tag in self.skip:  # also closes anything left open inside it
-            while self.skip.pop() != tag:
-                pass
+        if self.open[tag]:  # also closes anything left open inside it
+            last = None
+            while last != tag:
+                last = self.skip.pop()
+                self.open[last] -= 1
         elif tag == "title":
             self.in_title = False
         elif tag in self.BLOCK:

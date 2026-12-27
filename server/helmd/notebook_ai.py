@@ -4,6 +4,7 @@ The passages go to the first model service below that answers, using keys from t
 The model has no tools, so instructions hidden in a source can at worst spoil one answer.
 Every [n] it cites is checked against the passages it was sent; anything else is removed.
 """
+import http.client
 import json
 import re
 import subprocess
@@ -92,15 +93,19 @@ def _write(system: str, build):
                 if attempt or (e.code != 429 and e.code < 500):
                     break
                 time.sleep(3)
-            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError) as e:
                 why = "%s failed (%s)" % (name, type(e).__name__)
                 break
     raise Unavailable("Could not write this just now: %s. Try again in a minute." % why)
 
 
 def _clean(text: str) -> str:
-    """Images are dropped so an answer can never make the app load an address from a source."""
-    return re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    """Images are dropped so an answer can never make the app load an address from a source.
+    Whatever Markdown could still read as an image loses its "![", in every spelling."""
+    text = re.sub(r"</?(img|picture|source|video|audio|iframe|object|embed|svg|link|input)\b[^>]*>?", " ", text, flags=re.I)
+    text = re.sub(r"^[ \t>*+-]*\[[^\]]+\]:\s*<?([a-z][a-z0-9+.-]*:|//)\S*.*$", "", text, flags=re.I | re.M)
+    text = re.sub(r"!\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"!(?=\[)", "! ", text)
 
 
 def _label(p: dict) -> str:
@@ -136,6 +141,7 @@ def answer(question: str, rows: list) -> dict:
         return "[%d]" % (order.index(n) + 1)
 
     text = re.sub(r"\[(\d+)\](?!\()", renumber, text)
+    text = _clean(text)  # again: taking out a citation can join up what was around it
     return {"text": text.strip(), "model": model, "used": [(i, sent[n - 1]) for i, n in enumerate(order, 1)]}
 
 

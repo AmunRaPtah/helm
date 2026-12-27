@@ -14,8 +14,8 @@ the sign-in of the Codex account it runs on. So a hostile page can twist a verdi
 the other items in its batch, which is why only cleaned subjects are sent. Its answer is
 only ever stored as text.
 
-Anything damaged (tracks.json, vetting.json, private_terms.json, the queue) stops vetting,
-and a subject that cannot be cleaned is never sent.
+Anything damaged (tracks.json, vetting.json, private_terms.json, the queue) stops vetting, and so
+does a missing private_terms.json. A subject that cannot be cleaned is never sent.
 """
 import fcntl
 import glob
@@ -38,6 +38,8 @@ VETTING = os.path.join(CONF, "vetting.json")
 PRIVATE = os.path.join(CONF, "private_terms.json")  # a list of names and words that must never leave the box
 QUEUE = os.path.join(OUT, "vet_queue.json")
 CX = os.environ.get("HELM_CX", "/root/.local/bin/cx")
+NO_TERMS = ("private_terms.json is missing, so nothing is sent for research. List the names that must never leave "
+            "the box, or [] if there are none.")
 BATCH, PER_RUN, WORKERS = 6, int(os.environ.get("HELM_VET_MAX", "36")), 3
 HORIZON = 21      # days ahead a dated opportunity starts to matter
 RECHECK = 14      # days a verdict stays good
@@ -66,6 +68,9 @@ def verdicts():
 
 
 def private_terms():
+    """The words that must never leave, or None when nobody has written them down yet."""
+    if not os.path.exists(PRIVATE):
+        return None
     terms = read_json(PRIVATE, [])
     if not all(isinstance(w, str) and squash(w) for w in terms):
         raise ValueError("private_terms.json is damaged: expected a list of words")
@@ -127,15 +132,18 @@ def head(title):
 
 
 def safe_url(u, kind="", private=()):
-    """A public page address, or "". Queries and fragments can carry a personal reference."""
+    """A public page address, or "". Queries and fragments can carry a personal reference, and so
+    can any part of a link the user wrote down in a to-do: of those only the site is sent."""
     u = seen = re.split(r"[?#]", str(u or "").strip())[0]
+    if kind == "task":
+        u = seen = "/".join(u.split("/")[:3])
     for _ in range(5):  # judge what the address says once decoded
         seen, last = unquote(seen), seen
         if seen == last:
             break
     else:
         return ""
-    if re.search(r"/(dashboard|profile|account" + ("|job-application|platform|agent|draft" if kind == "task" else "") + r")s?\b", seen, re.I):
+    if re.search(r"/(dashboard|profile|account)s?\b", seen, re.I):
         u = seen = "/".join(u.split("/")[:3])
     try:
         public = "@" not in urlsplit(u).netloc
@@ -182,7 +190,7 @@ def candidates(data, ws, tracks):
     return out
 
 
-def first_gate(c, data, skip, seen):
+def first_gate(c, data, skip):
     """A reason to hold the item that needs no research, or None."""
     left = days_to(c["due"])
     if left is not None and left < 0:
@@ -191,18 +199,35 @@ def first_gate(c, data, skip, seen):
     for term, why in skip.items():
         if re.search(r"(?<!\w)" + re.escape(term.lower()) + r"(?!\w)", text):
             return "drop", why
-    n, h = norm(c["title"]), head(c["title"])
-    if len(n) >= 10:
-        keys = {n, h} - {""} if c["kind"] != "work" else {n}
-        if any(not clash(c, p) for k in keys for p in seen.get(k, [])):
-            return "duplicate", "Same as another item on the list"
-        if c["kind"] != "work" and any(not clash(c, p) for p in data["_sent"].get(n, [])):
-            return "drop", "Already submitted"
-        for k in keys:
-            seen.setdefault(k, []).append(c)
+    n = norm(c["title"])
+    if len(n) >= 10 and c["kind"] != "work" and any(not clash(c, p) for p in data["_sent"].get(n, [])):
+        return "drop", "Already submitted"
     if c["kind"] == "work" and c["at"] < NOW - WORK_FRESH * DAY:
         return "stale", "Noted %d days ago and not mentioned since" % int((NOW - c["at"]) // DAY)
+    if own_chore(c) and not c["due"] and c["importance"] != "high":
+        return "hold", "A follow-up with no date"
     return None
+
+
+def own_chore(c):
+    """Correspondence and account chores: no web page can judge them, and they stay on the box."""
+    return c["kind"] == "task" and bool(OWN.search(c["title"]))
+
+
+def same(a, b):
+    """Two write-ups of one call. The first words alone are not enough: a funder's programmes share them."""
+    if clash(a, b):
+        return False
+    x, y = norm(a["title"]), norm(b["title"])
+    if len(x) >= 10 and x == y:
+        return True
+    if "work" in (a["kind"], b["kind"]):
+        return False
+    x, y = norm(subject(a["title"])), norm(subject(b["title"]))
+    if len(x) >= 10 and x == y:
+        return True
+    return bool(head(a["title"])) and head(a["title"]) == head(b["title"]) and any(
+        a[f] and a[f] == b[f] for f in ("url", "due"))
 
 
 def triage(data, ws, tracks, skip, known, terms):
@@ -211,32 +236,47 @@ def triage(data, ws, tracks, skip, known, terms):
     for o in data["opps"]:
         if o["stage"] == "submitted":
             data["_sent"].setdefault(norm(o["title"]), []).append(o)
-    shown, held, queue, seen = [], [], [], {}
+    shown, held, queue, kept = [], [], [], []
     pool = candidates(data, ws, tracks)
     # the best-described copy of a duplicate is met first
     pool.sort(key=lambda c: (c["kind"] != "task", c["due"] or "9999", -len(c["body"])))
     private = private_words(terms, tracks)
-    for c in pool:
+
+    def as_row(c):
         row = {k: c.get(k) for k in ("id", "kind", "title", "org", "due", "ref", "stage", "body", "url", "track")}
-        row["body"] = clip(c["body"], 700)
-        gate = first_gate(c, data, skip, seen)
+        return {**row, "body": clip(c["body"], 700)}
+
+    def researched(c):
+        return c["kind"] not in ("work", "ladder") and not own_chore(c)
+
+    open_ = []
+    for c in pool:  # only an item that is still open may stand in for its duplicates
+        gate = first_gate(c, data, skip)
         if gate:
-            held.append({**row, "verdict": gate[0], "reason": gate[1], "priority": "low"})
+            held.append({**as_row(c), "verdict": gate[0], "reason": gate[1], "priority": "low"})
+        else:
+            open_.append(c)
+    open_.sort(key=lambda c: researched(c) and subject(c["title"], private) is None)  # one that cannot be sent goes last
+    for c in open_:
+        twin = next((k for k in kept if same(k, c)), None)
+        if twin is None:
+            kept.append(c)
             continue
+        held.append({**as_row(c), "verdict": "duplicate", "reason": "Same as another item on the list", "priority": "low"})
+        twin["due"] = min(filter(None, (twin["due"], c["due"])), default=None)
+        twin["url"] = twin["url"] or c["url"]
+    for c in kept:
+        row = as_row(c)
         if c["kind"] in ("work", "ladder"):  # written by a session or the plan with the facts at hand
             row.update(why="From your plan" if c["kind"] == "ladder" else "Recorded while working on it",
                        action=clip(c["body"], 260) if c["kind"] == "work" else "", effort=None, vetted_at=c.get("at") or None,
                        sources=[], priority=priority(c["due"], "medium"))
             shown.append(row)
             continue
-        if c["kind"] == "task" and OWN.search(c["title"]):
-            # correspondence and account chores: no web page can judge them, and they stay on the box
-            if c["due"] or c["importance"] == "high":
-                row.update(why="Something you already started", action="", effort=None, vetted_at=None, sources=[],
-                           priority=priority(c["due"], "medium"))
-                shown.append(row)
-            else:
-                held.append({**row, "verdict": "hold", "reason": "A follow-up with no date", "priority": "low"})
+        if own_chore(c):
+            row.update(why="Something you already started", action="", effort=None, vetted_at=None, sources=[],
+                       priority=priority(c["due"], "medium"))
+            shown.append(row)
             continue
         v = known.get(c["id"])
         left = days_to(c["due"])
@@ -420,7 +460,10 @@ def main():
         return 0
     try:
         cfg, queue = config(), read_json(QUEUE, [])
-        private = private_words(private_terms(), cfg["tracks"])
+        terms = private_terms()
+        if terms is None:
+            raise ValueError(NO_TERMS)
+        private = private_words(terms, cfg["tracks"])
         verdicts()
         # checked again here: the terms may have changed since the build wrote the queue
         queue = [{**c, "title": subject(c["title"], private), "org": subject(c["org"], private),

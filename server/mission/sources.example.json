@@ -1,0 +1,5 @@
+{
+ "_help": "Copy to ~/.helm/mission/sources.json. ventures: the folder, relative to /root, that holds PORTFOLIO.md and divisions/. platforms: freelance platforms to total up, as words to look for in an organisation's name and the label to show.",
+ "ventures": "ventures",
+ "platforms": {"example gigs": "Example Gigs", "shell work": "Shell Work"}
+}

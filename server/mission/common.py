@@ -123,6 +123,15 @@ def _years(text):
     return out
 
 
+def sources():
+    """What is particular to this box (sources.json, see sources.example.json), or ValueError when damaged."""
+    s = {"ventures": "ventures", "platforms": {}, **read_json(os.path.join(CONF, "sources.json"), {})}
+    if not (isinstance(s["ventures"], str) and isinstance(s["platforms"], dict)
+            and all(isinstance(v, str) for v in s["platforms"].values())):
+        raise ValueError("sources.json is damaged: a field has the wrong type")
+    return s
+
+
 def clash(a, b):
     """Two records with one title are still two calls: another organiser or another edition.
     Many sources leave the organiser or the year out, and that is no clash."""

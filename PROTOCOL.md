@@ -286,22 +286,26 @@ Files on the box, all in `~/.helm/mission/`:
 - `tracks.json`: what counts as an R&D track and what is ruled out. See
   `server/mission/tracks.example.json`. Folders in neither list come back as `unfiled`.
 - `vetting.json`: research verdicts, written by `vet.py` (`helm-mission-vet.timer`).
-- `private_terms.json` (optional): a JSON list of names and words that must never leave the box, such as
+- `private_terms.json` (needed before anything is sent; write `[]` if there is nothing to hide): a JSON list of names and words that must never leave the box, such as
   `["Ada Example"]`. Names are removed from research subjects only if they are listed here.
+- `tags.json`: project themes and how folders map to them. See `server/mission/tags.example.json`.
+- `sources.json`: the ventures folder and the freelance platforms to total up. See `server/mission/sources.example.json`.
 - `state.json`, `links.json`: the user's dismissals, snoozes, kept rows and own graph links.
 
 **Vetting.** An item reaches `attention` only after two gates. The build drops anything
 expired, already sent, duplicated, ruled out or stale. The rest is researched on the web and
 stored with a verdict, the reason, the next step and the pages read. Until then it sits in
 `held` as `checking`; an item due within 3 days is shown early and says it is unchecked. Only
-the subject, a public URL (no query or fragment) and the date leave the box. An item whose subject
-cannot be cleaned is never sent; it is held with that reason.
+the subject, a public URL (no query or fragment) and the date leave the box; for a link inside a task, only
+the scheme and host. An item whose subject cannot be cleaned is never sent; it is held with that reason.
+Only open items are compared for duplicates, and the copy that stays takes the earliest date.
 
 **Damaged files.** A missing file counts as empty. A damaged one is reported in `errors` and never overwritten.
 With `tracks.json` or `vetting.json` damaged, `attention` and `held` stay as last built; with either of those or
-`private_terms.json` damaged, nothing is sent for research. `errors` maps a source to a message: `grantfinder`,
+`private_terms.json` damaged, nothing is sent for research. With `private_terms.json` missing,
+items stay queued, nothing is sent and `errors.private_terms` says so. A source that fails keeps its last rows. `errors` maps a source to a message: `grantfinder`,
 `jobfinder`, `campaign`, `opportunities`, `checklist`, `tasks`, `papers`, `dossiers`, `work_state`, `tracks`, `vetting`,
-`private_terms`, `merge`, `career_opps`, `career_jobs`, `attention`, `graph`, `state`, `links`. The other sources still load.
+`private_terms`, `tags`, `merge`, `career_opps`, `career_jobs`, `attention`, `graph`, `state`, `links`. The other sources still load.
 
 - `GET /mission/summary`: small payload for the Mission home and the tab badge.
   ```json
@@ -390,15 +394,19 @@ with no book is a quick note. Deleted notes stay in the trash for 30 days.
   `answer` points at the citation with that `n`. Citations that match no passage are removed on the server, and
   `grounded` is false when none is left.
 - **Conflicts**: send the `rev` you loaded with a PATCH. If the note changed since, the answer is 409 with the current `note`.
+  Deleting a book raises the `rev` of its notes. Any change to a note in the trash gets the same 409, unless it carries `restore`.
+- **Reading again**: if a retry fails, the source stays `ready` with its earlier text, and `error` says why.
 - **Privacy**: asking or summarising sends the matching passages to the first model service in
   `notebook_ai.SERVICES` that answers. Nothing is sent otherwise. 503 means no service could answer.
-- **Links** are fetched only from public addresses, 25 MB at most.
+- **Links** are fetched only from public addresses that are not the box's own, on ports 80 and 443, 25 MB and 60 seconds at most.
+- **Limits**: cut without an error: titles at 200 characters, questions at 2,000, source text at 3,000,000. Refused with 413:
+  a note over 500,000 characters, a file over 25 MB. Search returns up to 40 hits, one per note or source.
 
 ## Chat list and history loading (2026-12-10)
 
 Session object additions:
 - `category`: grouping label. It is the Mission theme of the chat's project folder
-  (`server/mission/tags.json`), e.g. "Research & science". Outside a project folder, the
+  (`~/.helm/mission/tags.json`), e.g. "Research & science". Outside a project folder, the
   auto-titler picks one of the same themes or "General". `PATCH /sessions/{id}`
   `{"category": "..."}` overrides it.
 - `title_source`: `auto` (written by the model), `fallback` (cleaned first line; the model

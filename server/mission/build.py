@@ -16,7 +16,7 @@ import career
 import tracks
 import vet
 import workstate
-from common import (CAMPAIGN, CAREER, HERE, MONTHS, NOW, OPEN_STAGES, OUT, PROJ, ROOT, SKIP, TODAY, clip, dt, iso,
+from common import (CAMPAIGN, CAREER, CONF, MONTHS, NOW, OPEN_STAGES, OUT, PROJ, ROOT, SKIP, TODAY, clip, dt, iso,
                     read_json, ro, write_json)
 
 GF_DB = PROJ + "/grantfinder/pipeline.db"
@@ -27,12 +27,8 @@ VERSION = 3
 
 
 def load_tags():
-    try:
-        with open(os.path.join(HERE, "tags.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        print("tags.json unreadable:", e)
-        return {}
+    """Paper titles and stages, and the themes chats are grouped by. See tags.example.json."""
+    return read_json(os.path.join(CONF, "tags.json"), {})
 
 
 # ---------------------------------------------------------------- opportunities
@@ -460,7 +456,7 @@ def previous():
 
 def main():
     t0 = time.time()
-    tags, old, errors = load_tags(), previous(), {}
+    old, errors = previous(), {}
 
     def guard(name, fn, default):
         """One broken source is reported and must not blank the page."""
@@ -470,21 +466,37 @@ def main():
             errors[name] = (str(e) or type(e).__name__)[:200]
             return default
 
-    empty = {"funnel": [], "items": [], "error": None, "goal": 500}
+    tags = guard("tags", load_tags, {})
     with ThreadPoolExecutor(max_workers=4) as ex:
         jobs = {"grantfinder": ex.submit(grantfinder), "jobfinder": ex.submit(jobfinder), "campaign": ex.submit(campaign),
                 "opportunities": ex.submit(career.opportunity_campaign)}
         f_do = ex.submit(dossiers)
-        got = {k: guard(k, f.result, empty) for k, f in jobs.items()}
+        got = {k: guard(k, f.result, {"items": [], "error": None, "failed": True}) for k, f in jobs.items()}
         folders = guard("dossiers", f_do.result, old.get("dossiers", []))
     errors.update({k: v["error"] for k, v in got.items() if v["error"]})
+
+    def last(src, fresh=()):
+        """This source's rows from the last build, for when it cannot be read now."""
+        ids = {o["id"] for o in fresh}
+        return [dict(o) for o in old.get("opps", []) if o.get("src") == src and o["id"] not in ids]
+
+    for (k, v), src, page in zip(got.items(), ("grants", "jobs", "campaign", "opps500"), ("grants", "jobs", "campaign", "opps")):
+        if v["error"] or v.get("failed"):
+            v["items"] = v["items"] + last(src, v["items"])
+            v["funnel"] = old.get("funnels", {}).get(page) or v.get("funnel") or []
+            v["goal"] = old.get("goals", {}).get(page) or v.get("goal") or 500
     gf, jf, c5, op = got.values()
     found = guard("papers", lambda: papers(tags), old.get("papers", []))
-    ws = guard("work_state", workstate.load, {})
+    ws = guard("work_state", workstate.load, None)
     cfg = guard("tracks", tracks.config, None)
     known = guard("vetting", vet.verdicts, None)
     terms = guard("private_terms", vet.private_terms, None)
-    built = guard("tracks", lambda: tracks.build(found, STAGES, cfg, ws), None) if cfg else None
+    notes = []  # to-dos noted by sessions, as last built, when the work state cannot be read
+    if ws is None and old.get("projects") and cfg:
+        built = old["projects"], old.get("unfiled", [])
+        notes = [a for a in old.get("attention", []) if a["kind"] == "work" and not expired(a)]
+    else:
+        built = guard("tracks", lambda: tracks.build(found, STAGES, cfg, ws or {}), None) if cfg else None
     rd, unfiled = built or (old.get("projects", []), old.get("unfiled", []))
     for p in found:
         rel = os.path.relpath(p["path"], ROOT)
@@ -492,7 +504,9 @@ def main():
         p["rel"] = rel
     # Past-deadline opportunities that were never submitted and to-dos whose day has gone
     # leave Mission entirely; only the counts remain.
-    checklist = guard("checklist", parse_checklist, [])
+    checklist = guard("checklist", parse_checklist, None)
+    if checklist is None:
+        checklist = last("checklist")
     opps = guard("merge", lambda: career.merge(checklist + op["items"] + gf["items"] + jf["items"] + c5["items"]),
                  old.get("opps", []))
     tasks = guard("tasks", needs_you_tasks, old.get("tasks", []))
@@ -510,12 +524,16 @@ def main():
                                  was.get("jobs") or {"ladder": {"steps": []}})},
     }
     # Without the curation or the verdicts nothing can be judged: the last list stands and nothing
-    # is sent out. Without the private terms the list is still good, but nothing may leave.
+    # is sent out. Without the private terms the list is still good, but nothing may leave: vet.py
+    # refuses to run, and what needs research stays queued until the file is there.
     shown, held, queue = old.get("attention", []), old.get("held", []), []
     if built and known is not None:
-        shown, held, queue = guard("attention", lambda: vet.triage(data, ws, rd, cfg["skip"], known, terms or []),
+        shown, held, queue = guard("attention", lambda: vet.triage(data, ws or {}, rd, cfg["skip"], known, terms or []),
                                    (shown, held, queue))
-    if terms is None:
+        shown = shown + [a for a in notes if a not in shown]
+    if terms is None and "private_terms" not in errors:
+        errors["private_terms"] = vet.NO_TERMS
+    elif terms is None:
         queue = []
     data["attention"], data["held"] = shown, held
     data["vetting"] = {"queued": len(queue), "held": len(held)}

@@ -1,0 +1,10 @@
+{
+ "_help": "Copy to ~/.helm/mission/tags.json. themes: which group a project folder sits in; chats started in that folder get the same category. papers: keyed by path under /root, sets title, project and stage. Valid stages: Idea, Analysis, Draft, Preprint, Submission package, Under review, Published.",
+ "themes": {
+  "Research & science": ["tide-pools"],
+  "Apps & tools": ["demo-app"]
+ },
+ "papers": {
+  "projects/publications/tides": {"title": "Tide pools through the seasons", "project": "tide-pools", "stage": "Draft"}
+ }
+}

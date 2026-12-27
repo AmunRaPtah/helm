@@ -4,7 +4,8 @@ import re
 import sqlite3
 from collections import Counter
 
-from common import CAREER, CAMPAIGN, MONTHS, OPEN_STAGES, PROJ, TODAY, clash, clean, clip, days_to, dt, iso, norm, ro, stamp, weeks
+from common import (CAREER, CAMPAIGN, MONTHS, OPEN_STAGES, PROJ, TODAY, clash, clean, clip, days_to, dt, iso, norm, ro, sources,
+                    stamp, weeks)
 
 OPP_DB = CAREER + "/campaign-500/w/campaign.db"
 PLAN = PROJ + "/career-ladder/plan"
@@ -100,24 +101,23 @@ def merge(items):
         o.setdefault("step", "")
         o["area"] = "job" if o["src"] in ("jobs", "campaign") else "opportunity"
         o["group"] = "Jobs" if o["area"] == "job" else group_of(o["kind"], o["title"])
-        o["outcome"] = outcome_of(o.pop("raw", "") or o.get("note", ""), o["stage"])
+        raw = o.pop("raw", "") or o.get("note", "")
+        if "outcome" not in o:  # a row reused from the last build has lost its raw text but knows its outcome
+            o["outcome"] = outcome_of(raw, o["stage"])
         k = (o["area"], norm(o["org"] + " " + o["title"] if o["area"] == "job" else o["title"]))
         prev = next((p for p in seen.get(k, []) if not clash(p, o)), None) if len(k[1]) >= 8 else None
         if prev is None:
             seen.setdefault(k, []).append(o)
             out.append(o)
             continue
-        if rank(o) > rank(prev):
-            o, prev = dict(o), prev
-            for f, v in list(prev.items()):
-                if not o.get(f):
-                    o[f] = v
-            prev.clear()
-            prev.update(o)
-        else:
-            for f, v in o.items():
-                if not prev.get(f):
-                    prev[f] = v
+        best, other = (dict(o), dict(prev)) if rank(o) > rank(prev) else (dict(prev), dict(o))
+        # a passed date belongs to the other copy: on this open one it would make it expire
+        past = best["stage"] in OPEN_STAGES and (days_to(other.get("deadline")) or 0) < 0
+        for f, v in other.items():
+            if not best.get(f) and not (past and f in ("deadline", "deadline_note")):
+                best[f] = v
+        prev.clear()
+        prev.update(best)
     return out
 
 
@@ -243,27 +243,21 @@ def upskilling(steps):
     return out
 
 
-PLATFORMS = {"turing": "Turing", "mercor": "Mercor", "micro1": "micro1", "meridial": "Meridial (Invisible)",
-             "invisible": "Meridial (Invisible)", "rise data": "Rise Data Labs", "welo": "Welo Data",
-             "opentrain": "OpenTrain", "mindrift": "Mindrift", "alignerr": "Alignerr", "rustlabs": "RustLabs",
-             "dataannotation": "DataAnnotation", "prolific": "Prolific", "snorkel": "Snorkel", "rws": "RWS TrainAI"}
-
-
-def platform_of(name):
+def platform_of(name, platforms):
     n = (name or "").lower()
-    return next((label for k, label in PLATFORMS.items() if re.search(r"\b" + re.escape(k), n)), None)
+    return next((label for k, label in platforms.items() if re.search(r"\b" + re.escape(k.lower()), n)), None)
 
 
 def freelancing(items):
     m = re.search(r"^## [^\n]*Income bridge.*?(?=^## |\Z)", _read("PLAN.md"), re.M | re.S)
-    notes = {}
+    notes, platforms = {}, sources()["platforms"]
     for line in (m.group(0).splitlines() if m else []):
         r = re.match(r"^\d+\.\s+\*\*(.+?):?\*\*:?\s*(.*)$", line)
-        if r and platform_of(r.group(1)):
-            notes[platform_of(r.group(1))] = clip(re.sub(r"\s*\([^()]*(§|\.jsonl|audit|\.csv)[^()]*\)", "", r.group(2)), 260)
+        if r and platform_of(r.group(1), platforms):
+            notes[platform_of(r.group(1), platforms)] = clip(re.sub(r"\s*\([^()]*(§|\.jsonl|audit|\.csv)[^()]*\)", "", r.group(2)), 260)
     out = {n: {"name": n, "submitted": 0, "waiting": 0, "note": t, "pay": "", "last": ""} for n, t in notes.items()}
     for o in items:
-        n = platform_of(o["org"])
+        n = platform_of(o["org"], platforms)
         if not n:
             continue
         e = out.setdefault(n, {"name": n, "submitted": 0, "waiting": 0, "note": "", "pay": "", "last": ""})
