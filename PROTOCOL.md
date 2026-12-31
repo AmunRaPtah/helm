@@ -53,8 +53,8 @@ human-readable transcript to the pane so `tmux attach -t hx-<id>` works.
   "model_info": [{ "id": "claude-opus-5-6", "name": "Opus 5.6", "note": "Best for hard work" }],
   "default_model_name": "Opus 5.6", "supports_profiles": false, "profiles": [] }
 ```
-New chats can use four harnesses: `claude` (Claude Code), `pc` (Claude Code PC),
-`ds` (DS) and `khermes`. Chats made with a retired one (`cc`, `agy`, `codex`,
+New chats can use five harnesses: `claude` (Claude Code), `pc` (Claude Code PC),
+`ds` (DS), `khermes` and `agy` (Antigravity). Chats made with a retired one (`cc`, `codex`,
 `glm`, `dsv`, `sukuna`, `venice`, `api`) still open and resume.
 `default_cwd` is only on `pc`.
 
@@ -66,7 +66,7 @@ resolved. An unknown model is a 400.
 
 Session objects also carry `active_model` (what the chat runs on now) and
 `model_label` (its name, "Opus 5.6"). Changing the model keeps the
-conversation: Claude Code switches live, DS restarts before the next message.
+conversation: Claude Code switches live, DS and Antigravity restart before the next message.
 The result arrives as a `model` event.
 
 ## Event stream
@@ -265,8 +265,7 @@ Message text is interpreted by its first character:
   `bypass` maps to `bypassPermissions`. Each user message = one NDJSON line
   `{"type":"user","message":{"role":"user","content":[{"type":"text","text":...}]}}`.
   `session_id` from the `system/init` event becomes `native_session_id`.
-- **agy**: same NDJSON pattern with `-p --input-format stream-json
-  --output-format stream-json`; `bypass` -> `--dangerously-skip-permissions`;
+- **agy**: `--input-format stream-json --output-format stream-json` without `-p`; `bypass` -> `--dangerously-skip-permissions`;
   resume via `--conversation ID`.
 - **codex**: one process per turn. First turn `codex exec --json ...`, later
   turns `codex exec resume <thread_id> --json ...`, with `CODEX_HOME` from

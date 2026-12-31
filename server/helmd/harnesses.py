@@ -2,8 +2,8 @@ import os
 
 from . import catalog
 
-# The harnesses a new chat can use. Adapters for retired ones (cc, agy, codex,
-# glm, dsv, sukuna, venice, api) stay in adapters.py so old chats still open.
+# The harnesses a new chat can use. Adapters for retired ones (cc, codex, glm,
+# dsv, sukuna, venice, api) stay in adapters.py so old chats still open.
 # Paths are absolute because helmd's systemd PATH differs from a login shell's.
 _BASE = [
     {"id": "claude", "name": "Claude Code", "command": "claude", "path": "/usr/local/bin/claude"},
@@ -11,6 +11,7 @@ _BASE = [
     {"id": "ds", "name": "DS", "command": "ds", "path": "/root/.local/bin/ds"},
     {"id": "khermes", "name": "khermes", "command": "khermes", "path": "/root/.local/bin/khermes",
      "note": "Starts a free GPU, so the first reply takes a few minutes"},
+    {"id": "agy", "name": "Antigravity", "command": "agy", "path": "/root/.local/bin/agy"},
 ]
 HARNESS_IDS = {h["id"] for h in _BASE}
 

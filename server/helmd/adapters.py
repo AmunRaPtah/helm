@@ -16,21 +16,19 @@ Verified against real CLI output on this box (2026-10-18):
   {"event":"init","conversation_id":"...","init":{"cwd":...,"tools":[...],
   "permission_mode":"always-proceed"}}. Input lines must be
   {"event":"user","message":{"role":"user","content":[{"type":"text","text":...}]}}
-  (claude-shaped "message", NOT nested under a "user" key - confirmed by
-  reproducing both "missing event field" and "missing message field" errors
-  until this exact shape was accepted). step_update records look like
-  {"event":"step_update","step_update":{"conversation_id":...,"step_index":
-  0,"state":"DONE","step_type":"user_input"/"error_message"/...}}; the box's
-  agy account is quota-exhausted (429 RESOURCE_EXHAUSTED) so a successful
-  turn's assistant-bearing step_update shape (where real text lives) was
-  never observed - the parsing below is best-effort for that one case and
-  falls back to a visible `system` debug event rather than silently
-  dropping content.
+  (claude-shaped "message", NOT nested under a "user" key). Steps, checked with
+  real turns on 2026-12-31 (agy 1.6.6), are {"event":"step_update","step_update":
+  {"step_index":N,"state":"ACTIVE"|"DONE","step_type":...}}: "agent_response"
+  streams "text_delta" (the DONE record carries the last piece and the step's
+  "usage"), "tool" has "tool_info" {"name","parameters","output"}. The final
+  "result" repeats the reply; its usage adds up the whole conversation. SIGINT
+  ends the process, so a stopped chat resumes with --conversation.
 """
 import base64
 import json
 import mimetypes
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -304,14 +302,20 @@ def known_commands(meta):
 
 # --------------------------------------------------------------------- agy
 
+AGY_BIN = "/root/.local/bin/agy"
+AGY_MODES = {"acceptEdits": "accept-edits", "plan": "plan"}
+
+
 def agy_cmd(meta):
     # NOTE: -p/--print must NOT be passed at all when --input-format
     # stream-json is set: agy errors with "a prompt given on the command
     # line would be ignored" / "flag needs an argument: -p" either way.
     # Print mode is implied by --input-format stream-json alone.
-    cmd = [meta["harness"], "--input-format", "stream-json", "--output-format", "stream-json"]
+    cmd = [AGY_BIN, "--input-format", "stream-json", "--output-format", "stream-json"]
     if meta["permission"] == "bypass":
         cmd.append("--dangerously-skip-permissions")
+    elif meta["permission"] in AGY_MODES:
+        cmd += ["--mode", AGY_MODES[meta["permission"]]]
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
     if meta.get("native_session_id"):
@@ -329,50 +333,79 @@ def agy_input_line(text, attachments):
                         "message": {"role": "user", "content": [{"type": "text", "text": text}]}}) + "\n"
 
 
-def agy_parse(obj, turn_n=0):
-    events = []
-    native_id = None
-    ev = obj.get("event")
-    if ev == "init":
-        # conversation_id is top-level on the init record, not nested
-        # inside "init" (confirmed 2026-10-18).
-        native_id = obj.get("conversation_id")
-        init = obj.get("init", {})
-        events.append({"type": "system", "text": f"session started (model={init.get('model') or 'default'})"})
-    elif ev == "step_update":
-        su = obj.get("step_update", {})
-        step_type = su.get("step_type")
-        text = su.get("text") or su.get("message") or su.get("content")
-        if step_type in ("assistant_message", "text", "text_response") and text:
-            events.append({"type": "assistant", "msg_id": str(su.get("step_index", "?")), "text": text})
-        elif step_type in ("tool_call",) and text:
-            events.append({"type": "tool_call", "call_id": str(su.get("step_index", "?")),
-                            "name": su.get("name", "tool"), "input": text})
-        elif step_type in ("tool_result",) and text:
-            events.append({"type": "tool_result", "call_id": str(su.get("step_index", "?")),
-                            "output": text[:TOOL_OUTPUT_MAX], "is_error": False})
-        elif step_type == "error_message":
-            # confirmed shape (quota-exhaustion run): the human-readable
-            # error actually comes on a separate top-level "error:" stderr
-            # line and the final "result" record, not inside step_update
-            # itself (no text field observed here) - surface what we have.
-            events.append({"type": "system", "text": f"[error_message step] {json.dumps(su)}"[:1000]})
-        elif step_type not in ("user_input",) and text:
-            # unrecognized but has content: surface rather than drop
-            events.append({"type": "system", "text": f"[{step_type}] {text}"[:1000]})
-    elif ev == "result":
-        res = obj.get("result", {})
-        usage = res.get("usage", {}) or {}
-        events.append({"type": "usage", "input_tokens": usage.get("input_tokens", 0),
-                        "output_tokens": usage.get("output_tokens", 0), "cost_usd": None})
+class AgyParser:
+    """Turns one agy process's records into events. Keeps the text streamed so
+    far and the current turn's token counts."""
+
+    def __init__(self):
+        self.conv = ""
+        self.text = {}        # msg_id -> text so far
+        self.called = set()   # tool steps already announced
+        self.new_turn()
+
+    def new_turn(self):
+        self.tokens = [0, 0]
+        self.replied = False
+
+    def __call__(self, obj):
+        ev = obj.get("event")
+        if ev == "init":
+            self.conv = obj.get("conversation_id") or ""
+            return [], self.conv or None
+        if ev == "step_update":
+            return self.step(obj.get("step_update") or {}), None
+        if ev == "result":
+            return self.result(obj.get("result") or {}), None
+        return [], None
+
+    def step(self, su):
+        # Step numbers carry on when a conversation resumes, so with its id
+        # they never repeat within a chat.
+        sid = f"{self.conv[:8]}-{su.get('step_index', '?')}"
+        kind, done = su.get("step_type"), su.get("state") != "ACTIVE"
+        usage = su.get("usage") or {}
+        self.tokens[0] += usage.get("input_tokens", 0)
+        self.tokens[1] += usage.get("output_tokens", 0)
+        events = []
+        if kind == "agent_response":
+            delta = su.get("text_delta") or ""
+            full = self.text[sid] = self.text.get(sid, "") + delta
+            if done:
+                del self.text[sid]
+                if full.strip():
+                    self.replied = True
+                    events.append({"type": "assistant", "msg_id": sid, "text": full.rstrip()})
+            elif delta:
+                events.append({"type": "assistant_delta", "msg_id": sid, "text": delta})
+        elif kind == "tool":
+            info = su.get("tool_info") or {}
+            if sid not in self.called:
+                self.called.add(sid)
+                params = info.get("parameters") or {}
+                events.append({"type": "tool_call", "call_id": sid,
+                               "name": info.get("name") or su.get("tool_name") or "tool",
+                               "input": params if isinstance(params, str)
+                               else json.dumps(params, indent=2, ensure_ascii=False)})
+            if done:
+                out = info.get("output") or info.get("error") or su.get("error") or ""
+                out = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+                failed = su.get("state") != "DONE" or re.match(r"Command exited with code (?!0\b)", out)
+                events.append({"type": "tool_result", "call_id": sid, "output": out[:TOOL_OUTPUT_MAX],
+                               "is_error": bool(failed)})
+        return events
+
+    def result(self, res):
+        events = []
         if res.get("status") == "ERROR":
-            events.append({"type": "error", "text": res.get("error") or "agy turn errored"})
-        elif res.get("response"):
-            # Every agy turn reports "result" as the step id, so tag it with
-            # the turn number or each reply overwrites the previous bubble
-            # instead of appending (Transcript.apply keys by msg_id).
-            events.append({"type": "assistant", "msg_id": f"result-{turn_n}", "text": res["response"]})
-    return events, native_id
+            events.append({"type": "error", "text": (res.get("error") or "Antigravity could not finish")[:2000]})
+        elif not self.replied and (res.get("response") or "").strip():
+            events.append({"type": "assistant", "msg_id": f"{self.conv[:8]}-result-{res.get('num_turns', 0)}",
+                           "text": res["response"].rstrip()})
+        # Last, because it ends the turn.
+        events.append({"type": "usage", "input_tokens": self.tokens[0],
+                       "output_tokens": self.tokens[1], "cost_usd": None})
+        self.new_turn()
+        return events
 
 
 # ------------------------------------------------------------------- codex

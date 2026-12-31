@@ -87,8 +87,6 @@ class Runner:
         self.busy = False          # a turn (or shell command) is in flight
         self.turn_text = False     # current turn produced assistant text
         self.turn_error = False
-        self.turn_n = 0            # bumped per turn, so agy's constant "result"
-                                    # msg_id doesn't collide across turns
         self.child = None
         self.child_pgid = None
         self.should_exit = threading.Event()
@@ -369,7 +367,7 @@ class Runner:
     def reader_long_lived(self, child, turn):
         launch_log, ready = [], False   # what a launcher printed before the harness spoke
         is_agy = self.meta["harness"] == "agy"
-        parse = adapters.agy_parse if is_agy else adapters.claude_parse
+        parse = adapters.AgyParser() if is_agy else adapters.claude_parse
         for line in child.stdout:
             line = line.strip()
             if not line:
@@ -378,6 +376,8 @@ class Runner:
                 obj = json.loads(line)
             except json.JSONDecodeError:
                 if line.startswith("[claude-code:"):  # CLI diagnostics
+                    pass
+                elif is_agy and child in self.retiring:   # "error: interrupted" after a Stop
                     pass
                 elif self.meta["harness"] == "khermes" and not ready:
                     launch_log = (launch_log + [line])[-3:]
@@ -391,7 +391,7 @@ class Runner:
             if self.child is child:
                 self.ready = True
             try:
-                events, native_id = parse(obj, self.turn_n) if is_agy else parse(obj)
+                events, native_id = parse(obj)
             except Exception as e:  # never crash the runner on a parse surprise
                 self.emit({"type": "system", "text": f"[parse-error] {e}: {line[:300]}"})
                 continue
@@ -405,9 +405,12 @@ class Runner:
                 # An in-band interrupt ends the turn as error_during_execution;
                 # "Stopped" already said so.
                 if ev["type"] == "error":
-                    if obj.get("type") == "result" and (self.interrupted or self.turn_error):
+                    if "result" in (obj.get("type"), obj.get("event")) and (
+                            self.interrupted or self.turn_error or child in self.retiring):
                         continue
                     self.turn_error = True
+                    if is_agy:   # it is about to quit: a queued message needs a new one
+                        self.restart_child = True
                 # After compacting, the CLI repeats earlier command replies.
                 if ev.pop("_local", False) and self.compacting:
                     continue
@@ -441,6 +444,13 @@ class Runner:
             return
         if self.child is not child:
             return   # replaced, or a `!cmd` is running: the next message restarts it
+        if is_agy and self.turn_error:
+            # agy quits after a failed turn, which its result already ended.
+            # The next message resumes the chat.
+            with self.cv:
+                if self.child is child:
+                    self.child, self.child_pgid = None, None
+            return
         self.set_state("exited")
         self.emit({"type": "status", "state": "exited", "detail": f"process exited code {rc}"})
         self.should_exit.set()
@@ -495,7 +505,6 @@ class Runner:
             if self.interrupted and self.meta["harness"] == "khermes" and not self.ready:
                 self.stop_child(now=True)
         self.turn_text = self.turn_error = False
-        self.turn_n += 1
         self.write_child(line, message=True)
 
     def pc_attachments(self, attachments):
@@ -666,6 +675,21 @@ class Runner:
                 return
             except (OSError, ValueError):
                 pass
+        if self.meta["harness"] == "agy":
+            # agy quits when interrupted; the next message resumes the chat.
+            if not self.busy or child is None:
+                return
+            self.emit(stopped)
+            self.retiring.add(child)
+            self.signal_group(child)   # SIGINT lets it save the conversation
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.stop_child(now=True)
+            else:
+                self.child, self.child_pgid = None, None
+            self.turn_done(turn)
+            return
         if child is not None and self.signal_group(child):
             self.emit(stopped)
 

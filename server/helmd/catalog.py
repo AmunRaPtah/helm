@@ -6,7 +6,8 @@ Models and commands come from the CLI itself: Claude Code answers an
 on every start and helmd asks in the background when the saved answer is old, so
 nothing here ever blocks a request. Usage comes from the `rate_limit_event`
 records Claude sends during real turns, Kaggle's weekly GPU quota (khermes) and
-the DeepSeek balance (ds).
+the DeepSeek balance (ds). Antigravity (agy) lists its models and allowance with
+`agy models` and `agy usage`, which cost no turn.
 """
 import json
 import os
@@ -31,6 +32,8 @@ MODEL_NOTES = {"fable": "Most capable", "opus": "Best for hard work",
                "sonnet": "Fast and strong", "haiku": "Quickest"}
 CLAUDE_HARNESSES = {"claude", "pc"}
 DS_MODELS = [("deepseek-v4-flash", "Fast"), ("deepseek-v4-pro", "Stronger, slower")]
+AGY_BIN = "/root/.local/bin/agy"
+AGY_SETTINGS = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 KHERMES_MODEL = "burst-qwen36-35b-kaggle"
 
 _locks = {}
@@ -121,7 +124,14 @@ def model_info(harness):
         return _claude_models(harness)
     if harness == "ds":
         return [{"id": m, "name": label(m), "note": n} for m, n in DS_MODELS]
+    if harness == "agy":
+        return _agy_models()
     return []
+
+
+def _agy_models():
+    return [{"id": m["id"], "name": m["name"], "note": ""}
+            for m in (_read(_path("agy")) or {}).get("models", [])]
 
 
 def resolve(harness, model):
@@ -148,6 +158,10 @@ def default_model(harness):
         return DS_MODELS[0][0]
     if harness == "khermes":
         return KHERMES_MODEL
+    if harness == "agy":   # its settings name the model the way it is shown
+        want, models = (_read(AGY_SETTINGS) or {}).get("model"), _agy_models()
+        return next((m["id"] for m in models if want in (m["id"], m["name"])),
+                    models[0]["id"] if models else None)
     if harness not in CLAUDE_HARNESSES:
         return None
     want = None
@@ -176,7 +190,7 @@ def label(model):
         return next(m["name"] for m in _claude_models("claude") if _split(m["id"])[0] == model.lower())
     if model.startswith("deepseek-"):
         return "DeepSeek " + " ".join(p.capitalize() for p in model.split("-")[1:])
-    return model
+    return next((m["name"] for m in _agy_models() if m["id"] == model), model)
 
 
 # ---------- slash commands ----------
@@ -310,12 +324,21 @@ def control(request_id, request):
     return json.dumps({"type": "control_request", "request_id": request_id, "request": request}) + "\n"
 
 
+def _probe_agy():
+    out = subprocess.run([AGY_BIN, "models"], stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, timeout=60).stdout
+    rows = [l.split("\t") for l in out.splitlines() if "\t" in l]
+    if rows:   # signed out or offline: keep the last list
+        _write(_path("agy"), {"models": [{"id": r[0].strip(), "name": r[1].strip()} for r in rows],
+                              "fetched": time.time()})
+
+
 def refresh_if_old(harness):
-    if harness not in ("claude", "pc", "ds"):
+    if harness not in ("claude", "pc", "ds", "agy"):
         return   # khermes would start a GPU session just to be asked
     cat = _read(_path(harness)) or {}
     if time.time() - cat.get("fetched", 0) > CATALOG_TTL:
-        _background(f"probe-{harness}", lambda: _probe(harness))
+        _background(f"probe-{harness}", _probe_agy if harness == "agy" else lambda: _probe(harness))
 
 
 # ---------- usage ----------
@@ -354,6 +377,29 @@ def _kaggle():
     _write(_usage_path("khermes"), {
         "windows": [{"id": "week", "name": "Weekly", "used": round(used, 4), "resets_at": resets}],
         "note": f"{gpu['left_h']:.1f} of {gpu['allowed_h']:.0f} GPU hours left", "updated": time.time()})
+
+
+def _agy_usage():
+    """Gemini's allowance as the windows; the separate one for its Claude and
+    GPT models as the note."""
+    from datetime import datetime
+    out = subprocess.run([AGY_BIN, "usage"], stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, timeout=60).stdout
+    windows, other = [], []
+    for row in (l.split("\t") for l in out.splitlines()):
+        if len(row) < 4 or not row[2].strip().endswith("%"):
+            continue
+        left = float(row[2].strip()[:-1]) / 100
+        wid, name = ("week", "Weekly") if row[1].startswith("Weekly") else ("session", "5-hour")
+        if row[0].startswith("Gemini"):
+            windows.append({"id": wid, "name": name, "used": round(1 - left, 4),
+                            "resets_at": datetime.fromisoformat(row[3].strip().replace("Z", "+00:00")).timestamp()})
+        else:
+            other.append(f"{left:.0%} {'weekly' if wid == 'week' else '5-hour'}")
+    if windows or other:
+        _write(_usage_path("agy"), {
+            "windows": windows, "note": f"Claude and GPT models: {', '.join(other)} left" if other else None,
+            "updated": time.time()})
 
 
 def _deepseek():
@@ -409,10 +455,10 @@ def usage():
     """{harness: {"windows": [...], "note", "updated"}}; harnesses with nothing
     known yet are left out. A window whose reset time has passed reads as 0."""
     now = time.time()
-    for h, fn, ttl in (("khermes", _kaggle, 900), ("ds", _deepseek, 900)):
+    for h, fn, ttl in (("khermes", _kaggle, 900), ("ds", _deepseek, 900), ("agy", _agy_usage, 900)):
         if now - (_read(_usage_path(h)) or {}).get("updated", 0) > ttl:
             _background(f"usage-{h}", fn)
-    out = {h: u for h in ("claude", "pc", "ds", "khermes") if (u := _read(_usage_path(h)))}
+    out = {h: u for h in ("claude", "pc", "ds", "khermes", "agy") if (u := _read(_usage_path(h)))}
     line = _statusline_usage()
     if line and line["updated"] > (out.get("claude") or {}).get("updated", 0):
         out["claude"] = line
