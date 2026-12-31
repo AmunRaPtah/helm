@@ -271,3 +271,21 @@ test("typing back to the saved text settles as saved", async () => {
   assert.equal(box.log.length, n);
   assert.deepEqual(drafts(), []);
 });
+
+test("a create retried after a lost reply keeps where another device put the note", async () => {
+  const { box, m } = await start();
+  let lost = true;
+  box.after = async () => { if (lost) { lost = false; throw new Error("Network: lost"); } };
+  const d = m.newDoc(); type(m, d, "landed"); await m.flush(d);
+  assert.equal(d.isNew, true);
+  Object.assign(box.notes.get(d.id), { pinned: true, book: "bbbbbbbbbbbb", section: "cccccccccccc" });
+  box.before = offline;
+  await assert.rejects(m.change(d, { pinned: false }), /isn't saved yet/); // nothing to replay later
+  box.before = null;
+  const n = box.log.length;
+  type(m, d, "landed, and more"); await m.flush(d); stop(d);
+  const n1 = box.notes.get(d.id);
+  assert.deepEqual([n1.body, n1.pinned, n1.book, n1.section], ["landed, and more", true, "bbbbbbbbbbbb", "cccccccccccc"]);
+  assert.deepEqual([d.pinned, d.book, d.section, d.state], [true, "bbbbbbbbbbbb", "cccccccccccc", "saved"]);
+  assert.ok(!JSON.stringify(box.log.slice(n + 1)).includes("pinned"), "only text is sent after the create");
+});

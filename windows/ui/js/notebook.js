@@ -7,7 +7,7 @@
 
 import {
   h, icon, enc, toast, loop, on, provideCommands, put, modal, ask, confirmBox, contextMenu,
-  app, withMenu, copyText, runTransfer, uploadBytes, bytes, settings, ago,
+  app, withMenu, copyText, runTransfer, uploadBytes, bytes, settings, since,
 } from "./core.js";
 import {
   arr, obj, num, str, plural, cut, age, fullDate, chip, banner, secHead, card, skeleton, emptyState, btn, iconBtn,
@@ -318,7 +318,7 @@ function bookTile(b) {
     h("button", { class: "nb-book-main", "data-nav": "", onclick: () => openBook(b.id) },
       h("b", {}, str(b.title) || "Untitled notebook"),
       h("span", { class: "small muted" }, `${plural(num(b.notes), "page")} · ${plural(num(b.sources), "source")}`),
-      h("span", { class: "small muted nb-book-foot" }, t ? cut(str(t.name), 30) : `Edited ${num(b.updated) ? `${age(b.updated)} ago` : "never"}`)),
+      h("span", { class: "small muted nb-book-foot" }, t ? cut(str(t.name), 30) : num(b.updated) ? `Edited ${since(b.updated, age(b.updated))}` : "Never edited")),
     iconBtn(`More for ${str(b.title)}`, "more", (e) => contextMenu(e, menu()))), menu);
 }
 const bookMenu = (b) => [
@@ -498,7 +498,7 @@ function summaryBox(kind, id, s, can, done) {
   const covered = num(obj(s).covered);
   return h("section", { class: "bx-card nb-summary", "aria-label": "Summary", "data-key": `sum:${id}` },
     h("div", { class: "bx-sec-head" }, h("h3", {}, "Summary"), h("span", { class: "bx-grow" }), busy ? h("span", { class: "small muted" }, h("span", { class: "spinner nb-spin" }), "Summarising…") : btn(has ? "Summarise again" : "Summarise", "bolt", go1, "small", { disabled: !can })),
-    has ? [markdown(has), h("p", { class: "small muted mn-flat" }, [str(s.model), num(s.created) ? `${ago(s.created)} ago` : ""].filter(Boolean).join(" · "))]
+    has ? [markdown(has), h("p", { class: "small muted mn-flat" }, [str(s.model), num(s.created) ? since(s.created) : ""].filter(Boolean).join(" · "))]
       : h("p", { class: "small muted mn-flat" }, can ? `No summary of this ${kind === "book" ? "notebook" : "source"} yet.` : "Add a page or a source first."),
     has && covered > 0 && covered < 1 ? banner(`This covers about ${Math.max(1, Math.round(covered * 100))}% of the text. The rest was too long to send.`) : null);
 }
@@ -552,7 +552,7 @@ function answerCard(a, bookId) {
     a.grounded === false ? banner("This answer cites nothing in your notebook. Check it before you rely on it.") : null,
     body,
     cites.length ? h("ol", { class: "nb-cites", "aria-label": "Passages cited" }, cites.map((c) => h("li", {}, h("button", { class: "nb-cite-row", title: cut(str(c.quote), 300), onclick: () => openCite(c, bookId) }, h("span", { class: "nb-cite" }, num(c.n)), h("span", { class: "mn-title" }, str(c.name) || "Untitled"), c.page ? h("span", { class: "small muted" }, `page ${num(c.page)}`) : null)))) : null,
-    h("p", { class: "small muted mn-flat" }, [str(a.model), num(a.created) ? `${ago(a.created)} ago` : ""].filter(Boolean).join(" · ")));
+    h("p", { class: "small muted mn-flat" }, [str(a.model), num(a.created) ? since(a.created) : ""].filter(Boolean).join(" · ")));
 }
 async function saveAnswer(a, bookId) {
   const cites = arr(a.citations).map((c) => `${num(c.n)}. ${str(c.name)}${c.page ? `, page ${num(c.page)}` : ""}`);
@@ -648,7 +648,8 @@ function editor(view, d) {
   const read = h("div", { class: "nb-read" }), bar = h("div", { class: "nb-head-row" }), save = h("span", { class: "nb-save", role: "status" }), alertBox = h("div"), cite = h("div"), meta = h("p", { class: "small muted mn-flat" });
   title.value = d.title; ta.value = d.body;
   let sig = "", stateSig = "";
-  const changed = () => { d.title = title.value; d.body = ta.value; edited(d); if (mode === "split") later(); };
+  let swapping = false;
+  const changed = () => { if (swapping) return; d.title = title.value; d.body = ta.value; edited(d); if (mode === "split") later(); };
   let t = null;
   const later = () => { clearTimeout(t); t = setTimeout(drawRead, 150); };
   title.addEventListener("input", changed); ta.addEventListener("input", changed);
@@ -715,12 +716,32 @@ function editor(view, d) {
     const key = `${d.state}|${d.err}|${d.theirs ? d.theirs.rev : ""}|${d.deleted}`;
     if (key === stateSig) return;
     stateSig = key;
-    put(alertBox, d.state === "conflict" ? conflictCard(d, reset) : d.state === "gone" ? goneCard(d, reset)
+    put(alertBox, d.state === "conflict" ? conflictCard(d, reset, hold) : d.state === "gone" ? goneCard(d, reset)
       : d.state === "error" ? banner(`The box refused this text: ${d.err}. It is kept on this PC${refused(d) ? " and will be sent again once you change it" : ""}.`, "bad", refused(d) ? null : btn("Try again", "refresh", () => flush(d)))
       : d.deleted ? banner("This note is in the trash.", "warn", btn("Restore", "refresh", () => run(change(d, { restore: true }).then(() => reload(d.book))))) : null);
     drawRead();
   };
+  /**
+   * Show text that was replaced from outside. Typing always updates d first, so a
+   * difference means exactly that. A word still being composed (IME) is ended
+   * before, or its next keystroke would put the old text back.
+   */
+  const sync = () => {
+    const name = d.title.replace(/\n/g, "");
+    if (title.value === name && ta.value === d.body) return;
+    const at = [title, ta].find((x) => x === document.activeElement), top = ta.scrollTop;
+    swapping = true;
+    if (at) at.blur();
+    if (title.value !== name) title.value = name;
+    if (ta.value !== d.body) ta.value = d.body;
+    if (at) at.focus({ preventScroll: true });
+    ta.scrollTop = top;
+    swapping = false;
+    drawRead();
+  };
+  const hold = (on) => { title.readOnly = ta.readOnly = on; }; // no typing into a text that is about to be replaced
   const draw = () => {
+    sync();
     const s = `${d.id}|${d.pinned}|${d.book}|${d.section}|${bookName(d.book)}`;
     if (s !== sig) {
       sig = s;
@@ -729,11 +750,11 @@ function editor(view, d) {
         iconBtn("Checklist", "todo", checklist, "Ctrl+Shift+9"), iconBtn(d.pinned ? "Unpin" : "Pin", "pin", () => run(pinIt()), "", d.pinned ? "nb-on" : ""), iconBtn("More for this note", "more", more));
       if (had >= 0) { const b = bar.querySelectorAll("button")[had]; if (b) b.focus(); }
     }
-    put(meta, d.updated ? `Edited ${ago(d.updated)} ago` : "", d.created ? `, created ${new Date(d.created * 1000).toLocaleDateString()}` : "");
+    put(meta, d.updated ? `Edited ${since(d.updated)}` : "", d.created ? `, created ${new Date(d.created * 1000).toLocaleDateString()}` : "");
     status();
   };
   /** The text changed under the editor (another version was taken). */
-  const reset = () => { if (title.value !== d.title) title.value = d.title; if (ta.value !== d.body) ta.value = d.body; stateSig = ""; draw(); drawRead(); };
+  const reset = () => { stateSig = ""; draw(); drawRead(); };
   el.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if (e.ctrlKey && !e.shiftKey && k === "s") { e.preventDefault(); flush(d); }
@@ -746,15 +767,18 @@ function editor(view, d) {
   return { el, draw, status, reset, focus: () => { if (view.fresh) { view.fresh = false; ta.focus(); } } };
 }
 /** Both versions side by side. Nothing is overwritten until one is picked. */
-function conflictCard(d, done) {
-  const t = d.theirs, side = (label, title, body, kids) => h("div", { class: "nb-ver" }, h("h4", {}, label), title ? h("b", {}, title) : null, h("pre", {}, body || "(empty)"), kids);
-  const act = (fn) => async (e) => { const all = e.currentTarget.closest(".nb-conflict").querySelectorAll("button"); all.forEach((b) => (b.disabled = true)); try { await fn(); } catch (er) { toast(plainErr(er), "bad"); all.forEach((b) => (b.disabled = false)); } done(); };
+function conflictCard(d, done, hold) {
+  const t = d.theirs, names = t.title.trim() !== d.title.trim();
+  const full = (label, title, body) => modal(label, h("div", { class: "nb-full" }, title ? h("h3", {}, title) : null, h("pre", { tabindex: "0" }, body || "(empty)")), [{ label: "Close", kind: "primary", result: null }], { wide: true });
+  const side = (label, title, body, kids) => h("div", { class: "nb-ver" }, h("h4", {}, label), names ? h("b", {}, title.trim() || "No title") : null, h("pre", { tabindex: "0", "aria-label": label }, body || "(empty)"),
+    h("span", { class: "mn-acts" }, kids, btn("Read in full", "lens", () => full(label, title, body), "ghost small")));
+  const act = (fn) => async (e) => { const all = e.currentTarget.closest(".nb-conflict").querySelectorAll("button"); all.forEach((b) => (b.disabled = true)); hold(true); try { await fn(); } catch (er) { toast(plainErr(er), "bad"); all.forEach((b) => (b.disabled = false)); } hold(false); done(); };
   return h("section", { class: "bx-card nb-conflict", role: "alert", "aria-label": "Two versions of this note" },
     h("b", {}, t.deleted ? "This note was moved to the trash on another device while you were writing" : "This note was changed on another device while you were writing"),
     h("p", { class: "small muted mn-flat" }, "Saving is paused. Your text is kept on this PC until you choose."),
     h("div", { class: "nb-vers" },
       side("Your version", d.title, d.body, btn("Keep mine", "check", act(() => keepMine(d)), "primary small")),
-      side(t.deleted ? "The version in the trash" : `The other version${num(t.updated) ? `, ${ago(t.updated)} ago` : ""}`, t.title, t.body, btn("Keep the other", "check", act(async () => {
+      side(t.deleted ? "The version in the trash" : `The other version${num(t.updated) ? `, ${since(t.updated)}` : ""}`, t.title, t.body, btn("Keep the other", "check", act(async () => {
         const mine = keepTheirs(d);
         undoToast("Kept the other version", () => { d.title = mine.title; d.body = mine.body; edited(d); done(); });
       })))),

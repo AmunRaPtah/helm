@@ -144,6 +144,8 @@ export function ago(ts) {
   if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
   return new Date(ts * 1000).toLocaleDateString();
 }
+/** "5m ago", "just now", or the date alone: ago() inside a sentence. */
+export const since = (ts, short = ago(ts)) => (short === "now" ? "just now" : /^\d+(m|h|d|w|mo|y)$/.test(short) ? `${short} ago` : short);
 // Absolute times for chats (24h, day-first, fixed names so every Windows locale reads the same).
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

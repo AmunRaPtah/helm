@@ -8,7 +8,7 @@
 
 import {
   api, h, icon, enc, toast, fail, loop, app, on, emit, registerView, provideCommands,
-  ago, tilde, contextMenu, withMenu, copyText, put, invoke, settings, openModals,
+  ago, since, tilde, contextMenu, withMenu, copyText, put, invoke, settings, openModals,
 } from "./core.js";
 import { newSession } from "./sidebar.js";
 import { buildNotebook, goBack, goHome, loadNotebook, newNote, notebookCard, refreshNotebook, startNotebook, trackNotebooks } from "./notebook.js";
@@ -430,7 +430,7 @@ function drawFresh() {
   const building = M.refreshing || (s && s.building);
   const gen = s ? M.sumAt - num(s.age) : 0;
   const mins = s ? Math.max(0, Math.round((Date.now() / 1000 - gen) / 60)) : 0;
-  const when = !s ? (M.sumErr ? "Not loaded" : "Loading…") : mins < 1 ? "Updated just now" : mins < 120 ? `Updated ${mins} min ago` : `Updated ${ago(gen)} ago`;
+  const when = !s ? (M.sumErr ? "Not loaded" : "Loading…") : mins < 1 ? "Updated just now" : mins < 120 ? `Updated ${mins} min ago` : `Updated ${since(gen)}`;
   const had = ui.fresh.contains(document.activeElement);
   const again = h("button", { class: "btn small", disabled: !!building, title: "Rebuild Mission now", onclick: refreshMission }, icon("refresh"), "Refresh");
   put(ui.fresh,
@@ -583,7 +583,7 @@ function vetFacts(a) {
     facts([
       ["Due", a.due ? `${a.due} (${dueText(a.due)})` : ""], ["Effort", effortText(a.effort)], ["Requirements", str(a.requirements)],
       ["Open to", arr(a.open_to).join(", ")], ["Stage", STAGE[a.stage] || str(a.stage)],
-      ["Checked", num(a.vetted_at) ? `${age(a.vetted_at)} ago` : ""]]),
+      ["Checked", num(a.vetted_at) ? since(a.vetted_at, age(a.vetted_at)) : ""]]),
     sources.length ? h("div", { class: "mn-sources" }, h("span", { class: "small muted" }, "Sources"), sources.map((u) => webLink(u, sources.filter((x) => hostOf(x) === hostOf(u)).length > 1 ? cut(str(u).replace(/^https?:\/\/(www\.)?/, ""), 48) : undefined))) : null];
 }
 function attnDetail(a) {
@@ -769,7 +769,7 @@ function trackDetail(p) {
         : h("p", { class: "small muted mn-flat" }, "Nothing recorded lately.")),
       h("div", {}, h("h4", {}, "Needs from you"), needs.length ? h("ul", { class: "mn-plain" }, needs.map((n) => h("li", {}, h("span", {}, str(n.text)), dueChip(n.due)))) : h("p", { class: "small muted mn-flat" }, "Nothing."),
         facts([["Tasks", num(p.tasks_total) ? `${nfmt(num(p.tasks_done))} of ${nfmt(p.tasks_total)} done` : ""], ["Commits", p.git ? `${nfmt(num(p.commits30))} in 30 days, ${nfmt(num(p.commits))} in all` : ""],
-          ["Last commit", num(p.commit) ? `${age(p.commit)} ago` : ""], ["Milestone", p.due ? `${p.due} (${dueText(p.due)})` : ""], ["Papers", papers.map((x) => str(x.title)).join("; ")]]))),
+          ["Last commit", num(p.commit) ? since(p.commit, age(p.commit)) : ""], ["Milestone", p.due ? `${p.due} (${dueText(p.due)})` : ""], ["Papers", papers.map((x) => str(x.title)).join("; ")]]))),
     paths.length ? h("div", { class: "mn-paths" }, h("h4", {}, "Folders"), paths.map((x) => h("div", { class: "mn-path" }, h("span", { class: "mono small" }, tilde(x)),
       h("span", { class: "mn-acts" }, btn("New chat here", "plus", () => newChatHere(x)), btn("Open folder", "folder", () => openFolderInFiles(x), "ghost small"))))) : null,
     trackNotebooks(p.id)];
@@ -1330,7 +1330,7 @@ function buildGraph() {
     const folder = folderOf(n);
     return h("section", { class: "mn-side" },
       h("div", { class: "mn-gi-head", "data-key": "sel" }, h("i", { class: `mn-shape s-${shapeOf(n)}`, style: { "--c": themeVar(themeOf(n)) } }), h("h4", { class: "bx-grow" }, label(n.id)), iconBtn("Clear selection", "x", () => select(null), "Esc")),
-      h("div", { class: "mn-chips" }, chip(themeOf(n)), n.status ? statusChip(n.status) : null, num(n.last) ? h("span", { class: "small muted", title: fullDate(n.last) }, `active ${age(n.last)} ago`) : null),
+      h("div", { class: "mn-chips" }, chip(themeOf(n)), n.status ? statusChip(n.status) : null, num(n.last) ? h("span", { class: "small muted", title: fullDate(n.last) }, `active ${since(n.last, age(n.last))}`) : null),
       n.info ? h("p", { class: "mn-body-text" }, str(n.info)) : null,
       h("div", { class: "mn-detail-acts", "data-key": "acts" }, n.type === "track" ? btn("Show track", "target", () => goTrack(n.ref || n.id.replace(/^p:/, ""))) : null, folder ? btn("Open folder", "folder", () => openFolderInFiles(folder), "ghost small") : null, btn("Connect", "link", () => setLink({ a: n.id, b: null, note: "" }), "ghost small")),
       h("h4", {}, nb.length ? `Connected to ${nb.length}` : "No connections yet"),
