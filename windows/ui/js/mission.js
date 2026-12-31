@@ -1,26 +1,31 @@
 // Helm for Windows: Mission, the command centre for R&D tracks, opportunities,
 // jobs and the links between them. helmd serves it from /mission/*: a small
-// summary polled every minute for the nav badge, the full payload (tracks, held
-// rows, opportunities, career, papers) and the connection graph, each fetched
-// when a tab needs it. Box health lives in the Box view, not here.
+// summary polled every minute for the nav badge, today's plan (what to do, what
+// to decide, what agents are doing), the full payload (tracks, held rows,
+// opportunities, career, papers) and the connection graph, each fetched when a
+// tab needs it. Box health lives in the Box view, not here.
 // Every server string goes into the DOM as a text node (h() / textContent);
 // nothing here builds HTML from strings, and only http(s) links are opened.
 
 import {
   api, h, icon, enc, toast, fail, loop, app, on, emit, registerView, provideCommands,
-  ago, since, tilde, contextMenu, withMenu, copyText, put, invoke, settings, openModals,
+  ago, since, tilde, contextMenu, withMenu, copyText, put, invoke, settings, openModals, modal,
 } from "./core.js";
 import { newSession } from "./sidebar.js";
-import { buildNotebook, goBack, goHome, loadNotebook, newNote, notebookCard, refreshNotebook, startNotebook, trackNotebooks } from "./notebook.js";
+import { openChat } from "./chat.js";
+import { store, refreshSessions } from "./sessions.js";
+import { buildNotebook, goBack, goHome, loadNotebook, newNote, notebookCard, openNote, openSourceById, refreshNotebook, startNotebook, trackNotebooks } from "./notebook.js";
+import { chatLive, chatText, countsToday, dayHead, decisionLabel, findRow, groupMoved, hitRoute, loadText, longDate, paceText, rowsOf, whoText } from "./mission-plan.js";
+import { missionSearch } from "./mission-search.js";
 
-const TABS = [["overview", "Overview", "target"], ["rd", "R&D", "folder"], ["opps", "Opportunities", "inbox"], ["jobs", "Jobs", "helpers"], ["notebook", "Notebook", "note"], ["graph", "Graph", "graph"]];
+const TABS = [["overview", "Today", "target"], ["rd", "R&D", "folder"], ["opps", "Opportunities", "inbox"], ["jobs", "Jobs", "helpers"], ["notebook", "Notebook", "note"], ["graph", "Graph", "graph"]];
 const CAREER = "/root/application-career";
 const SUMMARY_MS = 60_000, POLL_MS = 4_000, REFRESH_MAX_MS = 90_000, PAGE = 200;
 const SRC = { opps500: "Applications", checklist: "Checklist", grants: "Grants", jobs: "Job matches", campaign: "Job campaign" };
 const STAGE = { needs: "Waiting on you", todo: "To do", drafted: "Drafted", overdue: "Overdue", submitted: "Submitted", closed: "Closed" };
 const OUTCOME = { won: ["Won", "ok"], progress: ["In progress", "warn"], lost: ["Not selected", ""] };
-const KIND_IC = { opps500: "inbox", checklist: "todo", grants: "inbox", jobs: "helpers", campaign: "send", task: "check", work: "folder", ladder: "arrowup" };
-const KIND_LABEL = { opps500: "Application", checklist: "Checklist", grants: "Grant", jobs: "Job", campaign: "Job campaign", task: "To-do", work: "R&D", ladder: "Career ladder" };
+const KIND_IC = { opps500: "inbox", checklist: "todo", grants: "inbox", jobs: "helpers", campaign: "send", task: "check", work: "question", ladder: "arrowup", milestone: "target" };
+const KIND_LABEL = { opps500: "Application", checklist: "Checklist", grants: "Grant", jobs: "Job", campaign: "Job campaign", task: "To-do", work: "Decision", ladder: "Career ladder", milestone: "Milestone" };
 const PRIO = [["high", "High"], ["medium", "Medium"], ["low", "Low"]];
 // Track status: label, chip style, icon. Never shown by colour alone.
 const STATUS = {
@@ -37,31 +42,38 @@ const VERDICT = [
 
 // ---------- state ----------
 /** A payload fetched on demand. The old copy stays on screen while a new one loads. */
-function resource(path) {
+function resource(path, sig = null) {
   const r = { data: null, err: null, dirty: false, p: null };
   r.load = (force = false) => {
     if (force) r.dirty = true;
     if (r.p) return r.p;
     if (r.data && !r.dirty) return Promise.resolve(r.data);
+    const hadErr = r.err;
+    let same = false;
     r.dirty = false; r.err = null;
-    r.p = api("GET", path, null, 45).then((d) => { r.data = obj(d); }, (e) => { r.err = errText(e); })
+    r.p = api("GET", path, null, 45).then((d) => { const n = obj(d); same = !!sig && !!r.data && !hadErr && sig(n) === sig(r.data); if (!same) r.data = n; }, (e) => { r.err = errText(e); })
       .then(() => {
         r.p = null;
         if (r.err) r.dirty = true;
         else if (r.dirty) return r.load();
-        render();
+        if (!same) render(); // with `sig`, a payload that says the same thing leaves the screen alone
         return r.data;
       });
     return r.p;
   };
   return r;
 }
-const M = { sum: null, sumAt: 0, sumErr: null, seq: 0, full: resource("/mission"), graph: resource("/mission/graph"), refreshing: false };
-const ui = { root: null, tabs: null, body: null, fresh: null, tab: "overview", visible: false, panes: new Map(), stopTick: null };
+const planSig = (p) => JSON.stringify({ ...p, age: 0 });
+const M = { sum: null, sumAt: 0, sumErr: null, seq: 0, cut: 0, plan: resource("/mission/plan", planSig), full: resource("/mission"), graph: resource("/mission/graph"), refreshing: false };
+const ui = { root: null, tabs: null, body: null, fresh: null, find: null, tab: "overview", visible: false, panes: new Map(), stopTick: null };
 const trackF = { q: "", status: "all", sort: "recent" };
 const newOppF = () => ({ stage: "open", src: "all", group: "all", q: "", sort: "deadline", dropped: false, max: PAGE });
 const oppF = { opportunity: newOppF(), job: newOppF() };
 const expanded = new Set(); // keys of the open rows
+// Today: which folds are open, rows on their way out (id -> row), hand-offs in flight, and the answer boxes being typed in.
+const today = { later: false, decisions: false, days: false };
+const leaving = new Map(), starting = new Set(), answers = new Map();
+const DECISIONS_SHOWN = 6, DAYS_SHOWN = 5;
 let pollStop = null;
 
 // ---------- small helpers ----------
@@ -203,7 +215,7 @@ function repaint(el, ...kids) {
 }
 
 /** The shape every list row shares: a main button that expands, action buttons, a menu, letter shortcuts. */
-function listRow({ key, cls = "", style = null, main, acts = [], detail, menu, keys = {}, label = null, needsFull = false }) {
+function listRow({ key, cls = "", style = null, main, acts = [], detail, menu, keys = {}, label = null, needsFull = false, extra = null }) {
   const open = !!detail && expanded.has(key);
   const toggle = () => { if (expanded.has(key)) expanded.delete(key); else { expanded.add(key); if (needsFull) M.full.load(); } render(); };
   const row = h("div", {
@@ -217,6 +229,7 @@ function listRow({ key, cls = "", style = null, main, acts = [], detail, menu, k
   h("button", { class: "mn-row-main", "data-nav": "", "aria-label": label, "aria-expanded": detail ? String(open) : null, onclick: detail ? toggle : main.run },
     main.kids, detail ? h("span", { class: "mn-chev" }, icon(open ? "down" : "chevron")) : null),
   acts.some(Boolean) ? h("div", { class: "mn-acts" }, acts) : null,
+  extra,
   open ? h("div", { class: "mn-detail" }, detail()) : null);
   if (menu) withMenu(row, menu);
   return row;
@@ -283,15 +296,21 @@ function goTracks(f) {
   const p = ui.panes.get("rd");
   if (p) p.sync();
 }
-function goTrack(id) {
+async function goTrack(id) {
   expanded.add(`t:${id}`);
   goTracks({});
+  if (!M.full.data) await M.full.load();
   scrollToKey(`t:${id}`);
 }
-function scrollToKey(key) {
+/** Scroll a row into view and focus it; `flash` marks it for a moment so the eye finds it. */
+function scrollToKey(key, flash = false) {
   const p = ui.panes.get(ui.tab);
   const row = p && p.el.querySelector(`[data-key="${CSS.escape(key)}"]`);
-  if (row) { row.scrollIntoView({ block: "center" }); const b = row.querySelector("[data-nav]"); if (b) b.focus({ preventScroll: true }); }
+  if (!row) return;
+  row.scrollIntoView({ block: "center" });
+  const b = row.querySelector("[data-nav]");
+  if (b) b.focus({ preventScroll: true });
+  if (flash) { row.classList.add("mn-flash"); setTimeout(() => row.classList.remove("mn-flash"), 1600); }
 }
 function goGraph(id) { openMission("graph"); ui.panes.get("graph").select(id); }
 
@@ -303,8 +322,9 @@ async function loadSummary() {
     const s = obj(await api("GET", "/mission/summary", null, 30));
     if (seq !== M.seq) return;
     const old = M.sum, hadErr = M.sumErr;
-    M.sum = s; M.sumAt = Date.now() / 1000; M.sumErr = null;
-    emit("mission-urgent", num(s.urgent));
+    M.sum = s; M.sumAt = Date.now() / 1000; M.sumErr = null; M.cut = 0;
+    emitBadge();
+    M.plan.dirty = !!M.plan.data; // chats move without a rebuild, so the plan is fetched again on every tick
     if (old && old.generated !== s.generated) { M.full.dirty = !!M.full.data; M.graph.dirty = !!M.graph.data; }
     if (ui.visible) loadForTab();
     if (!old || hadErr || summarySig(old) !== summarySig(s)) render(); else drawFresh();
@@ -315,7 +335,14 @@ async function loadSummary() {
     throw e;
   }
 }
+/** The nav badge: what is due today or overdue plus decisions; on an older box, the high rows. */
+function emitBadge() {
+  const s = obj(M.sum), p = obj(s.plan);
+  emit("mission-urgent", Math.max(0, (p.badge == null ? num(s.urgent) : num(p.badge)) - M.cut));
+}
+const usesPlanBadge = () => obj(obj(M.sum).plan).badge != null;
 function loadForTab() {
+  if (ui.tab === "overview") M.plan.load();
   M.full.load();
   if (ui.tab === "graph") M.graph.load();
   if (ui.tab === "notebook") refreshNotebook(); else loadNotebook();
@@ -323,11 +350,12 @@ function loadForTab() {
 /** After a change on the box: refresh the summary, then whatever is on screen. */
 function reload() {
   if (M.full.data) M.full.dirty = true;
-  return loadSummary().catch(() => {});
+  if (M.plan.data) M.plan.dirty = true;
+  return loadSummary().catch(() => {}).then(() => M.plan.p).catch(() => {});
 }
 /** POST or DELETE that treats {ok:false} as a failure. */
-async function change(method, path, body = null) {
-  const r = await api(method, path, body, 20);
+async function change(method, path, body = null, secs = 20) {
+  const r = await api(method, path, body, secs);
   if (r && r.ok === false) throw new Error(r.error || "The box refused that change");
   return r;
 }
@@ -369,10 +397,13 @@ async function rowAct(a, action, days = 0) {
   const before = { att: s && s.attention, hidden: s && s.attention_hidden, urgent: s && s.urgent, held: f && f.held, n: s && s.held };
   const without = (l) => arr(l).filter((x) => x.id !== a.id);
   if (action === "keep") { if (f) f.held = without(f.held); if (s) s.held = Math.max(0, num(s.held) - 1); }
-  else if (s) {
-    s.attention = without(s.attention);
-    if (action === "unkeep") s.held = num(s.held) + 1; else s.attention_hidden = num(s.attention_hidden) + 1;
-    if (a.priority === "high") { s.urgent = Math.max(0, num(s.urgent) - 1); emit("mission-urgent", s.urgent); }
+  else {
+    leave(a);
+    if (s) {
+      s.attention = without(s.attention);
+      if (action === "unkeep") s.held = num(s.held) + 1; else s.attention_hidden = num(s.attention_hidden) + 1;
+      if (a.priority === "high") { s.urgent = Math.max(0, num(s.urgent) - 1); if (!usesPlanBadge()) emitBadge(); }
+    }
   }
   render();
   try {
@@ -381,12 +412,22 @@ async function rowAct(a, action, days = 0) {
     undoToast(`${what}: ${cut(a.title, 48)}`, () => change("POST", actPath(a.id, REVERSE[action])).catch(fail).then(reload));
   } catch (e) {
     fail(e);
-    if (s && s === M.sum) { Object.assign(s, { attention: before.att, attention_hidden: before.hidden, urgent: before.urgent, held: before.n }); emit("mission-urgent", num(s.urgent)); }
+    if (s && s === M.sum) { Object.assign(s, { attention: before.att, attention_hidden: before.hidden, urgent: before.urgent, held: before.n }); emitBadge(); }
     if (f && f === M.full.data) f.held = before.held;
-    render();
+    comeBack(a);
   }
-  return reload();
+  await reload();
+  comeBack(a); // the new plan no longer has the row; if the box refused, it shows again
 }
+/** Take a row off Today at once. True when the nav badge counted it. */
+function leave(a) {
+  if (leaving.has(a.id)) return false;
+  leaving.set(a.id, a);
+  const counted = usesPlanBadge() && countsToday(a, str(obj(M.plan.data).date) || localToday());
+  if (counted) { M.cut += 1; emitBadge(); }
+  return counted;
+}
+function comeBack(a) { if (leaving.delete(a.id)) render(); }
 async function restoreAll() {
   const any = arr(obj(M.sum).attention)[0];
   try { await change("POST", actPath(any ? any.id : "0000000000", "restore-all")); toast("Restored every hidden item"); }
@@ -420,8 +461,12 @@ function render() {
   if (!ui.root) return;
   const p = ui.visible && ui.panes.get(ui.tab);
   if (!p) return;
+  // An answer being typed is redrawn with the rest; put its caret back where it was.
+  const was = document.activeElement, caret = was && was.classList.contains("mn-answer-q") ? [was.dataset.id, was.selectionStart, was.selectionEnd] : null;
   try { p.draw(); }
   catch (e) { console.error(e); put(p.el, banner(`This screen could not be drawn: ${errText(e)}`, "bad")); ui.panes.delete(ui.tab); }
+  const now = document.activeElement;
+  if (caret && now !== was && now && now.classList.contains("mn-answer-q") && now.dataset.id === caret[0]) now.setSelectionRange(caret[1], caret[2]);
 }
 
 function drawFresh() {
@@ -457,14 +502,17 @@ registerView("mission", {
       activate(b.dataset.tab); b.focus();
     });
     ui.fresh = h("div", { class: "mn-fresh" });
+    ui.find = missionSearch({ choose: (hit) => Promise.resolve(chooseHit(hit)).catch(fail), dueChip });
     ui.body = h("div", { class: "bx-body mn-body" });
-    put(el, h("header", { class: "view-head bx-head mn-head" }, h("div", { class: "vh-title" }, icon("target"), h("h2", {}, "Mission")), ui.tabs, ui.fresh), ui.body);
-    // Ctrl+F focuses the current tab's search; Ctrl+R / F5 rebuilds.
+    put(el, h("header", { class: "view-head bx-head mn-head" }, h("div", { class: "vh-title" }, icon("target"), h("h2", {}, "Mission")), ui.tabs,
+      h("div", { class: "mn-head-end" }, ui.find.el, iconBtn("Subscribe in a calendar", "calendar", calendarSheet), ui.fresh)), ui.body);
+    // Ctrl+F focuses the current tab's search (Mission's own where the tab has none),
+    // Ctrl+Shift+F always Mission's; Ctrl+R / F5 rebuilds.
     // On the document, so they also work when nothing in the view has focus.
     document.addEventListener("keydown", (e) => {
       if (!app.unlocked || app.view !== "mission" || openModals.size || e.defaultPrevented) return;
       const k = e.key.toLowerCase();
-      if (e.ctrlKey && !e.shiftKey && k === "f") { const p = ui.panes.get(ui.tab), s = p && [...p.el.querySelectorAll("input[type=search]")].find((x) => x.offsetParent); if (s) { e.preventDefault(); s.focus(); s.select(); } }
+      if (e.ctrlKey && !e.altKey && k === "f") { const p = ui.panes.get(ui.tab), s = !e.shiftKey && p && [...p.el.querySelectorAll("input[type=search]")].find((x) => x.offsetParent); e.preventDefault(); if (s) { s.focus(); s.select(); } else ui.find.focus(); }
       else if ((e.ctrlKey && k === "r") || e.key === "F5") { e.preventDefault(); if (ui.tab === "notebook") refreshNotebook(); refreshMission(); }
       else if (e.altKey && !e.ctrlKey && !e.shiftKey && k === "n") { e.preventDefault(); newNote(); }
       else if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key === "ArrowLeft" && ui.tab === "notebook") { e.preventDefault(); goBack(); }
@@ -483,7 +531,9 @@ registerView("mission", {
 
 provideCommands(() => [
   { group: "Mission", title: "Refresh Mission", keywords: "rebuild update dashboard", icon: "refresh", run: () => refreshMission() },
-  ...TABS.map(([id, label, ic]) => ({ group: "Mission", title: `Mission: ${label}`, icon: ic, run: () => openMission(id) })),
+  { group: "Mission", title: "Search Mission", hint: "Ctrl+Shift+F", keywords: "find look up to-do decision track opportunity job paper note", icon: "search", run: searchMission },
+  { group: "Mission", title: "Mission: subscribe in a calendar", keywords: "ics webcal feed agenda deadlines", icon: "calendar", run: () => { window.helmShowView("mission"); calendarSheet(); } },
+  ...TABS.map(([id, label, ic]) => ({ group: "Mission", title: `Mission: ${label}`, keywords: id === "overview" ? "overview plan focus decisions agenda" : "", icon: ic, run: () => openMission(id) })),
   { group: "Mission", title: "Mission: held items", keywords: "vetting checking ruled out", icon: "clock", run: () => openMission("held") },
   ...(num(obj(M.sum).attention_hidden) ? [{ group: "Mission", title: "Mission: restore hidden items", icon: "refresh", run: restoreAll }] : []),
   ...arr(full().projects).flatMap((p) => [
@@ -502,7 +552,7 @@ const fullErr = () => banner(`Couldn't load Mission data: ${M.full.err}`, "bad",
 const staleNote = () => (M.full.data && M.full.err ? banner(`Showing older data. The last update failed: ${M.full.err}`, "warn", btn("Retry", "refresh", () => M.full.load(true))) : null);
 
 // =====================================================================
-// Overview
+// Today: what to do, what to decide and what agents are doing, from /mission/plan
 // =====================================================================
 function buildOverview() {
   const el = h("div", { class: "bx-pane mn-pane" });
@@ -510,22 +560,67 @@ function buildOverview() {
   return { el, draw: () => drawOverview(el) };
 }
 function drawOverview(el) {
-  const s = M.sum;
-  if (!s) {
-    put(el, M.sumErr
-      ? [banner(`Mission is unavailable: ${M.sumErr}`, "bad", btn("Retry", "refresh", () => loadSummary().catch(() => {}))), notebookCard()]
-      : h("div", { class: "mn-grid" }, h("div", { class: "bx-card" }, skeleton(8)), h("div", { class: "bx-col" }, h("div", { class: "bx-card" }, skeleton(4)), h("div", { class: "bx-card" }, skeleton(3)))));
+  const s = obj(M.sum), p = M.plan.data;
+  const retry = () => btn("Retry", "refresh", () => { M.plan.load(true); if (!M.sum) loadSummary().catch(() => {}); });
+  if (!p) {
+    if (!M.plan.err) { put(el, h("div", { class: "mn-grid mn-today" }, h("div", { class: "bx-card" }, skeleton(8)), h("div", { class: "bx-col" }, h("div", { class: "bx-card" }, skeleton(4)), h("div", { class: "bx-card" }, skeleton(3))))); return; }
+    // No plan (the box is unreachable, or older than this app): fall back to the plain list from the summary.
+    repaint(el, banner(`Couldn't load today's plan: ${tidyErr(M.plan.err)}`, "bad", retry()),
+      M.sum ? h("div", { class: "mn-grid mn-today" }, attentionCard(M.sum), h("div", { class: "bx-col" }, tracksCard(s), notebookCard())) : notebookCard());
     return;
   }
-  const errs = Object.entries(obj(s.errors));
+  const errs = Object.entries({ ...obj(s.errors), ...obj(p.errors) });
+  const building = M.refreshing || p.building || s.building;
+  const open = ["focus", "week", "later", "decisions"].some((k) => rowsOf(p, k, leaving).length);
   repaint(el,
     errs.length ? banner(`Some sources failed in the last build: ${errs.map(([k, v]) => `${k} (${cut(v, 120)})`).join("; ")}`) : null,
+    M.plan.err ? banner(`Showing an older plan. The last update failed: ${tidyErr(M.plan.err)}`, "warn", retry()) : null,
+    p.stale && !building ? banner("This plan comes from an old build, so dates and counts may be off.", "warn", btn("Refresh", "refresh", refreshMission)) : null,
     staleNote(),
-    h("div", { class: "mn-grid" },
-      attentionCard(s),
-      h("div", { class: "bx-col" }, notebookCard(), tracksCard(s), oppsCard(), jobsCard())));
+    h("div", { class: "mn-grid mn-today" },
+      h("div", { class: "bx-col" }, headline(p, open),
+        open ? null : card("Today", "", emptyState("check", "All clear", heldCount(p) ? "Some items are still being checked." : hiddenCount(p) ? "Hidden items come back when their snooze ends." : "")),
+        focusCard(p), decisionsCard(p), agentsCard(p), weekCard(p), laterCard(p), heldFoot(p)),
+      h("div", { class: "bx-col" }, agendaCard(p), movedCard(p), paceCard(p), tracksCard(s), notebookCard())));
+}
+const heldCount = (p) => num(obj(p.counts).held ?? (Array.isArray(obj(M.sum).held) ? M.sum.held.length : obj(M.sum).held));
+const hiddenCount = (p) => num(obj(p.counts).hidden ?? obj(M.sum).attention_hidden) + [...leaving.values()].filter((a) => findRow(p, a.id)).length;
+
+function headline(p, open) {
+  const c = obj(p.counts), mix = [num(c.agent) ? `${nfmt(c.agent)} an agent can take` : "", num(c.yours) ? `${nfmt(c.yours)} only you` : ""].filter(Boolean).join(", ");
+  return h("section", { class: "mn-headline", "aria-label": "Today" },
+    h("span", { class: "mn-headline-date" }, longDate(p.date) || "Today"),
+    h("h3", {}, open ? str(p.headline) || "Nothing needs you today" : "Nothing needs you today"),
+    h("p", { class: "mn-flat" }, [loadText(p.load, arr(p.focus).length), mix].filter(Boolean).map((t, i) => [i ? h("span", { class: "mn-sep", "aria-hidden": "true" }, "·") : null, h("span", {}, t)])));
+}
+const foldHead = (key, title, n, isOpen, flip, meta = "") => h("div", { "data-key": key }, h("button", { class: "mn-group-head mn-fold", "aria-expanded": String(isOpen), "data-nav": "", onclick: () => { flip(); render(); } },
+  icon(isOpen ? "down" : "chevron"), h("b", {}, title), h("span", { class: "mn-count" }, n), meta ? h("span", { class: "small muted mn-group-meta" }, meta) : null));
+const moreBtn = (key, isOpen, n, flip, what = "") => h("div", { "data-key": key, class: "mn-more" }, btn(isOpen ? "Show fewer" : `Show ${n} more${what}`, isOpen ? "arrowup" : "down", () => { flip(); render(); }, "ghost small", { "aria-expanded": String(isOpen) }));
+
+function focusCard(p) {
+  const rows = rowsOf(p, "focus", leaving);
+  return rows.length ? card("Focus", "mn-needs mn-focus", secHead("Focus", plural(rows.length, "item")), h("div", { role: "list" }, rows.map((a) => planRow(a)))) : null;
+}
+function weekCard(p) {
+  const rows = rowsOf(p, "week", leaving);
+  return rows.length ? card("This week", "mn-needs", secHead("This week", plural(rows.length, "item")), h("div", { role: "list" }, rows.map((a) => planRow(a, { compact: true })))) : null;
+}
+function laterCard(p) {
+  const rows = rowsOf(p, "later", leaving);
+  return rows.length ? card("Later", "mn-needs mn-later",
+    foldHead("later", "Later", rows.length, today.later, () => { today.later = !today.later; }, "No date, or more than a week away"),
+    today.later ? h("div", { role: "list" }, rows.map((a) => planRow(a, { compact: true }))) : null) : null;
+}
+function heldFoot(p) {
+  const held = heldCount(p), hidden = hiddenCount(p);
+  return held || hidden ? h("div", { class: "mn-today-foot small muted", "data-key": "held-foot" },
+    held ? h("button", { class: "linkbtn small", onclick: () => activate("held") }, `${plural(held, "item")} held back`) : null,
+    held && hidden ? "·" : null,
+    hidden ? h("span", {}, `${hidden} hidden`) : null,
+    hidden ? h("button", { class: "linkbtn small", onclick: restoreAll }, "Restore all") : null) : null;
 }
 
+/** The list an older box still sends: every row, grouped by priority. Shown only when there is no plan. */
 function attentionCard(s) {
   const att = arr(s.attention);
   const known = (p) => PRIO.some(([k]) => k === p);
@@ -535,7 +630,7 @@ function attentionCard(s) {
     secHead("Needs you", att.length ? plural(att.length, "item") : null),
     att.length ? groups.map(([p, label, list]) => h("div", { class: `mn-prio mn-prio-${p}` },
       h("div", { class: "mn-prio-head" }, h("i", { class: "mn-prio-dot" }), label, h("span", { class: "mn-count" }, list.length)),
-      h("div", { role: "list" }, list.map(attnRow))))
+      h("div", { role: "list" }, list.map((a) => planRow(a, { plain: true })))))
       : emptyState("check", "Nothing needs you right now", held ? "Some items are still being checked." : hidden ? "Hidden items come back when their snooze ends." : ""),
     held || hidden ? h("div", { class: "mn-needs-foot small muted" },
       held ? h("button", { class: "linkbtn small", onclick: () => activate("held") }, `${plural(held, "item")} held back`) : null,
@@ -544,35 +639,51 @@ function attentionCard(s) {
       hidden ? h("button", { class: "linkbtn small", onclick: restoreAll }, "Restore all") : null) : null);
 }
 
+// ---------- rows: to do ----------
 const oppFor = (a) => (a.ref ? arr(full().opps).find((o) => o.id === a.ref) : null);
 const trackName = (id) => { const p = id && arr(full().projects).find((x) => x.id === id); return p ? str(p.name) : ""; };
-function attnRow(a) {
+const chatChip = (c) => h("span", { class: "bx-chip mn-chat-chip" }, h("i", { class: `sdot ${c.dot}` }), c.text);
+/**
+ * A row of the plan. `compact` keeps it to two lines (the why and next step move into the details);
+ * `plain` is the row as an older box knows it, with no hand-off.
+ */
+function planRow(a, { compact = false, plain = false } = {}) {
   const unchecked = !a.vetted_at && ["opps500", "checklist", "grants", "jobs", "campaign"].includes(a.kind);
-  const web = isWeb(a.url), menuBtn = (row) => row.querySelector(".mn-snooze");
-  const meta = [KIND_LABEL[a.kind] || str(a.kind), str(a.org), effortText(a.effort)].filter(Boolean).join(" · ");
+  const web = isWeb(a.url), menuBtn = (row) => row.querySelector(".mn-snooze"), title = str(a.title) || "Untitled";
+  const c = plain ? null : chatText(a.chat), who = plain || c ? null : whoText(a), busy = starting.has(a.id), left = daysLeft(a.due);
+  // A compact row keeps only its date as a chip; who it is for and the rest go in its second line.
+  const meta = [KIND_LABEL[a.kind] || str(a.kind), str(a.org), effortText(a.effort),
+    ...(compact ? [c ? c.text : who ? who.text : "", a.kept ? "kept by you" : "", unchecked ? "not checked" : ""] : [])].filter(Boolean).join(" · ");
+  const hand = plain ? null : c ? () => showChat(a.chat) : () => handOff(a);
+  const handLabel = c ? "Open chat" : "Hand to agent", handIc = c ? "chat" : "send";
+  const wide = !compact || c || a.who === "agent"; // compact rows spell the button out only where an agent can act
   return listRow({
-    key: `n:${a.id}`, cls: "mn-attn", needsFull: true,
+    key: `n:${a.id}`, cls: `mn-attn${compact ? " mn-compact" : ""}${left != null && left <= 0 ? " mn-hot" : ""}`, needsFull: true,
     main: { kids: [
       h("span", { class: "mn-kind" }, icon(KIND_IC[a.kind] || "dot")),
       h("span", { class: "mn-row-text" },
-        h("span", { class: "mn-title mn-wrap" }, str(a.title) || "Untitled"),
-        h("span", { class: "mn-sub" }, meta),
-        a.why ? h("span", { class: "mn-why" }, str(a.why)) : null,
-        a.action ? h("span", { class: "mn-next" }, h("b", {}, "Next: "), str(a.action)) : null),
-      h("span", { class: "mn-attn-chips" }, dueChip(a.due), a.kept ? chip("kept by you") : null, unchecked ? chip("not checked", "warn", "The web check has not run on this item yet") : null)] },
+        h("span", { class: `mn-title${compact ? "" : " mn-wrap"}` }, title),
+        h("span", { class: "mn-sub" }, compact && c ? h("i", { class: `sdot ${c.dot} mn-sub-dot` }) : null, meta),
+        !compact && a.why ? h("span", { class: "mn-why" }, str(a.why)) : null,
+        !compact && a.action ? h("span", { class: "mn-next" }, h("b", {}, "Next: "), str(a.action)) : null),
+      h("span", { class: "mn-attn-chips" }, dueChip(a.due), compact ? null : [c ? chatChip(c) : null, who ? chip(who.text, `${who.tone} mn-who`, who.hint, a.who === "agent" ? "bolt" : null) : null,
+        a.kept ? chip("kept by you") : null, unchecked ? chip("not checked", "warn", "The web check has not run on this item yet") : null])] },
     acts: [
-      web ? iconBtn(`Open ${hostOf(a.url)}`, "open", () => openLink(a.url), "L") : null,
+      !hand ? null : wide ? btn(busy ? "Starting…" : handLabel, busy ? null : handIc, hand, `small mn-hand${a.who === "agent" && !c ? " primary" : ""}`, { disabled: busy, title: `${handLabel} (A)`, "aria-label": `${handLabel}: ${title}` })
+        : h("button", { class: "btn ghost small mn-icon-btn mn-hand", disabled: busy, title: `${handLabel} (A)`, "aria-label": `${handLabel}: ${title}`, onclick: hand }, icon(handIc)),
+      web ? iconBtn(`Open ${hostOf(a.url)}`, "open", () => openLink(a.url), "L") : compact ? h("span", { class: "mn-icon-gap" }) : null,
       iconBtn("Done", "check", () => rowAct(a, "done"), "Delete"),
       iconBtn("Snooze", "snooze", (e) => contextMenu(e, snoozeItems(a)), "S", "mn-snooze"),
       iconBtn("Dismiss, not for me", "x", () => rowAct(a, "dismiss"))],
-    keys: { delete: () => rowAct(a, "done"), s: (row) => contextMenu({ target: menuBtn(row) }, snoozeItems(a)), ...(web ? { l: () => openLink(a.url) } : {}) },
+    keys: { delete: () => rowAct(a, "done"), s: (row) => contextMenu({ target: menuBtn(row) }, snoozeItems(a)), ...(web ? { l: () => openLink(a.url) } : {}), ...(hand ? { a: hand } : {}) },
     menu: () => [
+      hand ? { label: handLabel, icon: handIc, hint: "A", disabled: busy, run: hand } : null,
       web ? { label: "Open link", icon: "open", hint: "L", run: () => openLink(a.url) } : null,
       { label: "Done", icon: "check", hint: "Del", run: () => rowAct(a, "done") }, ...snoozeItems(a),
       { label: "Dismiss, not for me", icon: "x", run: () => rowAct(a, "dismiss") },
       a.kept ? { label: "Move back to held", icon: "clock", run: () => rowAct(a, "unkeep") } : null,
-      "-", { label: "Copy title", icon: "copy", run: () => copyText(str(a.title)) }],
-    detail: () => attnDetail(a),
+      "-", { label: "Copy title", icon: "copy", run: () => copyText(title) }],
+    detail: () => attnDetail(a, compact),
   });
 }
 /** Everything the web check found, with the pages it read. Shared by the attention and held lists. */
@@ -586,9 +697,11 @@ function vetFacts(a) {
       ["Checked", num(a.vetted_at) ? since(a.vetted_at, age(a.vetted_at)) : ""]]),
     sources.length ? h("div", { class: "mn-sources" }, h("span", { class: "small muted" }, "Sources"), sources.map((u) => webLink(u, sources.filter((x) => hostOf(x) === hostOf(u)).length > 1 ? cut(str(u).replace(/^https?:\/\/(www\.)?/, ""), 48) : undefined))) : null];
 }
-function attnDetail(a) {
+function attnDetail(a, compact = false) {
   const o = oppFor(a), folder = o && oppFolder(o), track = trackName(a.track);
   return [
+    compact && a.why ? h("p", { class: "mn-why" }, str(a.why)) : null,
+    compact && a.action ? h("p", { class: "mn-next" }, h("b", {}, "Next: "), str(a.action)) : null,
     ...vetFacts(a),
     h("div", { class: "mn-detail-acts" },
       isWeb(a.url) ? btn("Open link", "open", () => openLink(a.url)) : null,
@@ -599,7 +712,213 @@ function attnDetail(a) {
       a.kept ? btn("Move back to held", "clock", () => rowAct(a, "unkeep"), "ghost small") : null)];
 }
 
-// ---------- R&D, opportunities and jobs in short ----------
+// ---------- hand-offs and chats ----------
+const tidyErr = (e) => { const t = errText(e).replace(/^HTTP \d+:\s*/, "").trim(); return t ? t[0].toUpperCase() + t.slice(1) : "Something went wrong"; };
+/** Open a chat in the Chats view, from its id or the session the box just returned. */
+async function showChat(s) {
+  await refreshSessions();
+  const have = arr(store.sessions).find((x) => x.id === s.id) || (s.harness && s.cwd ? s : null);
+  if (have) openChat(have); else toast("That chat is no longer on the box", "bad");
+}
+/** Start an agent on a row or a track (`key` marks it busy), then open the chat it started or already had. */
+async function startAgent(it, key, path) {
+  if (starting.has(key)) return;
+  starting.add(key); render();
+  let s = null;
+  try {
+    s = obj(obj(await change("POST", path, {}, 90)).session);
+    if (s.id) it.chat = { id: s.id, state: str(s.state) || "starting", title: str(s.title), updated: Date.now() / 1000, harness: str(s.harness) };
+  } catch (e) { toast(tidyErr(e), "bad"); }
+  starting.delete(key); render();
+  reload();
+  if (s && s.id) await showChat(s);
+}
+const handOff = (a) => startAgent(a, a.id, `/mission/attention/${enc(a.id)}/start`);
+/** Put an agent on a track's next step. While that chat runs the box returns it instead of starting another. */
+const continueTrack = (p) => startAgent(p, `t:${p.id}`, `/mission/tracks/${enc(p.id)}/start`);
+const chatToast = (text, s) => toast(h("span", { class: "mn-toast" }, text, s && s.id ? h("button", { class: "linkbtn", onclick: (e) => { e.currentTarget.closest(".toast").remove(); showChat(s); } }, "Open chat") : null), "good", 8000);
+/** Answer a decision: the row leaves at once, an agent records the answer and carries on. */
+async function answer(a, text) {
+  text = str(text).trim();
+  if (!text || leaving.has(a.id)) return;
+  answers.set(a.id, text);
+  leave(a); render();
+  try {
+    const r = obj(await change("POST", `/mission/attention/${enc(a.id)}/answer`, { text }, 90));
+    answers.delete(a.id);
+    chatToast("Answer sent", obj(r.session));
+  } catch (e) { toast(tidyErr(e), "bad"); comeBack(a); }
+  await reload();
+  comeBack(a);
+}
+
+// ---------- rows: decisions and agents ----------
+function decisionsCard(p) {
+  const all = rowsOf(p, "decisions", leaving), flip = () => { today.decisions = !today.decisions; };
+  return all.length ? card("Decisions", "mn-needs mn-decisions",
+    secHead("Decisions", plural(all.length, "question")),
+    h("div", { role: "list" }, (today.decisions ? all : all.slice(0, DECISIONS_SHOWN)).map(decisionRow)),
+    all.length > DECISIONS_SHOWN ? moreBtn("dec-more", today.decisions, all.length - DECISIONS_SHOWN, flip) : null) : null;
+}
+function decisionRow(a) {
+  const ask = str(a.body) || str(a.title) || "Untitled", track = trackName(a.track);
+  const notNow = () => rowAct(a, "snooze", 7);
+  const q = h("input", { type: "text", class: "mn-answer-q", "data-id": a.id, placeholder: "Your answer", maxlength: "2000", autocomplete: "off", "aria-label": `Answer: ${cut(ask, 90)}` });
+  q.value = answers.get(a.id) || "";
+  const send = btn("Send", "send", () => answer(a, q.value), "small", { disabled: !q.value.trim(), "aria-label": `Send answer: ${cut(ask, 60)}` });
+  q.addEventListener("input", () => { if (q.value) answers.set(a.id, q.value); else answers.delete(a.id); send.disabled = !q.value.trim(); });
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); answer(a, q.value); } });
+  const quick = (word) => btn(word, null, () => answer(a, word), "small", { title: `Answer "${word}" and send`, "aria-label": `Answer ${word}: ${cut(ask, 60)}` });
+  return listRow({
+    key: `n:${a.id}`, cls: "mn-attn mn-decision", needsFull: !!a.track,
+    main: { kids: [
+      h("span", { class: "mn-kind" }, icon("question")),
+      h("span", { class: "mn-row-text" },
+        h("span", { class: "mn-title mn-wrap" }, ask),
+        h("span", { class: "mn-sub" }, h("b", {}, decisionLabel(a, track)), num(a.asked) ? ` · asked ${since(a.asked, age(a.asked))}` : ""))] },
+    acts: [iconBtn("Dismiss, not for me", "x", () => rowAct(a, "dismiss"))],
+    extra: h("div", { class: "mn-answer" }, q, send, quick("Yes"), quick("No"), btn("Not now", null, notNow, "ghost small", { title: "Ask again in a week", "aria-label": `Not now: ${cut(ask, 60)}` })),
+    keys: { s: notNow },
+    menu: () => [
+      { label: "Answer yes", icon: "check", run: () => answer(a, "Yes") }, { label: "Answer no", icon: "x", run: () => answer(a, "No") },
+      { label: "Not now, ask again in a week", icon: "snooze", hint: "S", run: notNow }, { label: "Dismiss, not for me", icon: "x", run: () => rowAct(a, "dismiss") },
+      "-", { label: "Copy question", icon: "copy", run: () => copyText(ask) }],
+    detail: a.context || track ? () => [
+      a.context ? h("p", { class: "mn-body-text" }, h("b", {}, "What this is about: "), str(a.context)) : null,
+      track ? h("div", { class: "mn-detail-acts" }, btn(`Show ${cut(track, 30)}`, "target", () => goTrack(a.track), "ghost small")) : null] : null,
+  });
+}
+function agentsCard(p) {
+  const list = arr(p.agents).filter((g) => obj(g.chat).id), live = list.filter((g) => chatLive(g.chat)).length;
+  return list.length ? card("Agents at work", "mn-needs mn-agents",
+    secHead("Agents at work", live ? `${live} working` : null),
+    h("div", { role: "list" }, list.map((g) => {
+      const c = chatText(g.chat), title = str(g.title) || str(g.chat.title) || "Untitled", open = () => showChat(g.chat);
+      const when = c.live ? (num(g.started) ? `started ${since(g.started, age(g.started))}` : "") : num(g.chat.updated) ? `last active ${since(g.chat.updated, age(g.chat.updated))}` : "";
+      return listRow({
+        key: `ag:${g.item}`, cls: "mn-agent", label: `Open chat: ${title}, ${c.text}`,
+        main: { run: open, kids: [h("i", { class: `sdot ${c.dot}` }),
+          rowText(title, [c.text, when].filter(Boolean).join(" · "), g.answer ? h("span", { class: "mn-why" }, h("b", {}, "Your answer: "), str(g.answer)) : null), h("span", { class: "mn-chev" }, icon("chevron"))] },
+        keys: { a: open },
+        menu: () => [{ label: "Open chat", icon: "chat", hint: "A", run: open },
+          str(g.item).startsWith("t:") ? { label: "Show track", icon: "target", run: () => goTrack(str(g.item).slice(2)) } : null,
+          { label: "Copy title", icon: "copy", run: () => copyText(title) }],
+      });
+    }))) : null;
+}
+
+// ---------- side column: agenda, what moved, pace ----------
+/** Bring a row of the plan into view, opening the fold it sits in. */
+async function revealToday(id) {
+  openMission("overview");
+  if (!M.plan.data) await M.plan.load();
+  const at = findRow(M.plan.data, id);
+  if (!at || leaving.has(id)) { toast("That item is no longer on your list"); return; }
+  if (at.list === "later") today.later = true;
+  if (at.list === "decisions" && at.index >= DECISIONS_SHOWN) today.decisions = true;
+  render();
+  scrollToKey(`n:${id}`, true);
+}
+function agendaCard(p) {
+  const days = arr(p.days).map((d) => ({ ...d, items: arr(d.items).filter((x) => !leaving.has(x.id)) })).filter((d) => d.items.length);
+  return card("Agenda", "mn-agenda",
+    secHead("Agenda", null, h("button", { class: "linkbtn small bx-sec-link", title: "Subscribe in a calendar", onclick: calendarSheet }, "Subscribe")),
+    days.length ? (today.days ? days : days.slice(0, DAYS_SHOWN)).map((d) => h("div", { class: `mn-day${num(d.left) <= 0 ? " now" : ""}` },
+      h("h4", {}, dayHead(d.date, d.left)),
+      h("div", { role: "list" }, d.items.map((x) => {
+        const stone = x.kind === "milestone", title = str(x.title) || "Untitled";
+        return listRow({
+          key: `day:${d.date}:${x.id}`, cls: "mn-agenda-row", label: `${title}, ${KIND_LABEL[x.kind] || str(x.kind)}`,
+          main: { run: () => (stone ? goTrack(x.id) : revealToday(x.id)), kids: [h("span", { class: "mn-kind" }, icon(KIND_IC[x.kind] || "dot")),
+            rowText(title, [KIND_LABEL[x.kind] || str(x.kind), !stone && x.who === "agent" ? "an agent can take this" : ""].filter(Boolean).join(" · "))] },
+        });
+      }))))
+      : h("p", { class: "small muted mn-flat" }, "Nothing dated in the next three weeks."),
+    days.length > DAYS_SHOWN ? moreBtn("days-more", today.days, days.length - DAYS_SHOWN, () => { today.days = !today.days; }, days.length - DAYS_SHOWN === 1 ? " day" : " days") : null);
+}
+const MOVED_SHOWN = 5;
+function movedCard(p) {
+  const groups = groupMoved(p.moved);
+  return card("What moved", "mn-moved",
+    secHead("What moved", "last 48 hours"),
+    groups.length ? groups.map((g) => h("div", { class: "mn-moved-group", "data-key": `mv:${g.name}` },
+      h("div", { class: "mn-moved-head" }, g.track ? h("button", { class: "linkbtn small", title: `Show ${g.name}`, onclick: () => goTrack(g.track) }, g.name) : h("b", {}, g.name), h("span", { class: "mn-count" }, g.items.length)),
+      h("ul", { class: "mn-plain" }, g.items.slice(0, MOVED_SHOWN).map((m) => h("li", {}, h("span", { class: "mn-when", title: fullDate(m.at) }, age(m.at)), h("span", {}, m.kind === "submitted" ? "Submitted: " : "", str(m.text))))),
+      g.items.length > MOVED_SHOWN ? h("span", { class: "small muted" }, `and ${g.items.length - MOVED_SHOWN} more`) : null))
+      : h("p", { class: "small muted mn-flat" }, "Nothing recorded in the last two days."));
+}
+function paceCard(p) {
+  const pace = obj(p.pace);
+  const block = (key, name, area) => {
+    const c = obj(pace[key]), t = paceText(c);
+    return Object.keys(c).length ? h("div", { class: "mn-pace", "data-key": `pace:${key}` },
+      h("div", { class: "mn-pace-head" }, h("b", {}, name), h("button", { class: "linkbtn small", "aria-label": `Open ${name}`, onclick: () => activate(area === "job" ? "jobs" : "opps") }, "Open")),
+      goalBar(c.submitted, c.goal, "submitted"),
+      h("p", { class: "mn-flat mn-pace-text" }, h("span", {}, t.week), t.left ? h("span", { class: "muted" }, t.left) : null),
+      num(c.waiting) ? h("button", { class: "linkbtn small mn-pace-wait", onclick: () => goList(area, { stage: "needs" }) }, `${nfmt(c.waiting)} waiting on you`) : null) : null;
+  };
+  const blocks = [block("opps", "Applications", "opportunity"), block("jobs", "Jobs", "job")].filter(Boolean);
+  return blocks.length ? card("Pace", "mn-pacecard", secHead("Pace"), blocks) : null;
+}
+
+// ---------- search and the calendar feed ----------
+/** Go to whatever a search hit stands for. */
+async function chooseHit(hit) {
+  const r = hitRoute(hit);
+  if (r.to === "today") return revealToday(r.id);
+  if (r.to === "track") return goTrack(r.id);
+  if (r.to === "files") return openFolderInFiles(r.path);
+  if (r.to === "note") return openNote(r.id);
+  if (r.to === "source") return openSourceById(r.id, r.book);
+  if (r.to === "held") {
+    openMission("held");
+    if (!M.full.data) await M.full.load();
+    if (r.id) { expanded.add(`h:${r.id}`); render(); scrollToKey(`h:${r.id}`, true); }
+    return null;
+  }
+  if (r.to === "opps" || r.to === "jobs") {
+    const area = r.to === "jobs" ? "job" : "opportunity";
+    if (!M.full.data) { openMission(r.to); await M.full.load(); }
+    const o = r.id ? arr(full().opps).find((x) => x.id === r.id && areaOf(x) === area) : null;
+    if (o) expanded.add(`o:${o.src}:${o.id}`);
+    goList(area, { stage: "all", dropped: !!(o && o.dropped), q: cut(r.title, 41).replace(/…$/, "") });
+    if (o) scrollToKey(`o:${o.src}:${o.id}`, true);
+    return null;
+  }
+  return openMission(r.to);
+}
+export function searchMission() { window.helmShowView("mission"); if (ui.find) ui.find.focus(); }
+/** The calendar feed's address, with Copy and a way to replace it. */
+async function calendarSheet() {
+  let cal;
+  try { cal = obj(await api("GET", "/mission/calendar", null, 20)); } catch (e) { toast(tidyErr(e), "bad"); return; }
+  const addr = h("input", { class: "wide mono mn-cal-addr", readonly: true, spellcheck: "false", value: str(cal.webcal || cal.url), "aria-label": "Calendar address" });
+  addr.addEventListener("focus", () => addr.select());
+  const again = h("div", { class: "mn-cal-again" });
+  const idle = () => put(again, h("span", { class: "small muted bx-grow" }, "If the address got out, make a new one."), btn("New address", "refresh", confirm, "ghost small"));
+  const confirm = () => {
+    put(again, h("span", { class: "small bx-grow" }, "The current address will stop working. Every calendar that uses it will need the new one."),
+      btn("Keep this one", null, () => { idle(); again.querySelector("button").focus(); }, "ghost small"), btn("Make a new address", null, reset, "small danger"));
+    again.querySelector("button").focus();
+  };
+  const reset = async () => {
+    try {
+      const r = obj(await change("POST", "/mission/calendar/reset"));
+      if (!r.webcal && !r.url) throw new Error("The box did not return a new address");
+      addr.value = str(r.webcal || r.url);
+      toast("New address made. The old one no longer works.", "good");
+    } catch (e) { toast(tidyErr(e), "bad"); }
+    idle(); addr.focus();
+  };
+  idle();
+  return modal("Subscribe in a calendar", h("div", { class: "mn-cal" },
+    h("p", { class: "mn-flat" }, "Add this address in your calendar app. Dated items and track milestones show up there and stay up to date."),
+    h("div", { class: "mn-cal-row" }, addr, btn("Copy", "copy", () => copyText(addr.value, "Address copied"), "small")),
+    h("p", { class: "small muted mn-flat" }, "Anyone who has the address can read the calendar, so keep it to yourself."),
+    again), [{ label: "Close", kind: "primary", result: null }]);
+}
+
+// ---------- R&D in short ----------
 function tracksCard(s) {
   const cats = arr(s.tracks);
   const flagged = arr(full().projects).filter((p) => p.status === "waiting" || p.status === "drifting")
@@ -620,26 +939,6 @@ function tracksCard(s) {
       : M.full.err ? fullErr() : skeleton(3),
     flagged.length > SHOWN ? h("button", { class: "linkbtn small mn-flat", onclick: () => goTracks({ status: "drifting" }) }, `${flagged.length - SHOWN} more in R&D`) : null);
 }
-function oppsCard() {
-  const c = career("opps");
-  return card("Opportunities", "",
-    secHead("Opportunities", null, h("button", { class: "linkbtn small bx-sec-link", onclick: () => activate("opps") }, "Open")),
-    goalBar(c.campaign_submitted, c.goal, "campaign applications sent"),
-    h("div", { class: "mn-stats mini" },
-      stat(c.waiting, "waiting on you", () => goList("opportunity", { stage: "needs" })), stat(c.due30, "due in 30 days", () => goList("opportunity", { stage: "due30" })),
-      stat(c.progress, "in progress", () => goList("opportunity", { stage: "progress" })), stat(c.won, "won", () => goList("opportunity", { stage: "won" }))));
-}
-function jobsCard() {
-  const c = career("jobs"), next = obj(c.next);
-  return card("Jobs", "",
-    secHead("Jobs", null, h("button", { class: "linkbtn small bx-sec-link", onclick: () => activate("jobs") }, "Open")),
-    goalBar(c.campaign_submitted, c.goal, "campaign applications sent"),
-    h("div", { class: "mn-stats mini" },
-      stat(c.waiting, "waiting on you", () => goList("job", { stage: "needs" })), stat(c.drafted, "drafted", () => goList("job", { stage: "drafted" })),
-      stat(ladderNums(c).done == null ? null : `${ladderNums(c).done}/${ladderNums(c).total}`, "ladder steps", () => activate("jobs")),
-      stat(ladderNums(c).overdue, "steps overdue", () => activate("jobs"), num(ladderNums(c).overdue) ? "bad" : "")),
-    next.text ? h("p", { class: "mn-flat small" }, h("b", {}, "Next step: "), str(next.text), " ", dueChip(next.due)) : null);
-}
 /** The summary carries ladder_done etc., the full payload a ladder object. */
 const ladderNums = (c) => { const l = obj(c.ladder); return { done: l.done ?? c.ladder_done, total: l.total ?? c.ladder_total ?? "?", overdue: l.overdue ?? c.ladder_overdue }; };
 
@@ -651,7 +950,7 @@ function buildHeld() {
   const list = h("div", { class: "mn-list" });
   const count = h("span", { class: "bx-sec-trail" });
   const el = h("div", { class: "bx-pane mn-pane" },
-    h("div", { class: "bx-toolbar" }, btn("Overview", "", () => activate("overview"), "ghost small", { "aria-label": "Back to Overview" }),
+    h("div", { class: "bx-toolbar" }, btn("Today", "", () => activate("overview"), "ghost small", { "aria-label": "Back to Today" }),
       h("h3", { class: "bx-inline-title" }, "Held back"), searchBox("Search held items", "", (v) => { st.q = v; draw(); }), h("span", { class: "bx-grow" }), count),
     h("p", { class: "small muted mn-flat" }, "These did not pass the checks for your list. Keep one to move it there anyway."), list);
   arrowNav(el);
@@ -702,7 +1001,7 @@ function buildTracks() {
   const el = h("div", { class: "bx-pane mn-pane" },
     h("div", { class: "bx-toolbar" }, search, sortSeg, h("span", { class: "bx-grow" }), count),
     h("div", { class: "bx-toolbar mn-filters" }, statusSeg), list,
-    h("p", { class: "small muted bx-foot" }, "↑ ↓ move · Enter details · C new chat here · O open folder · G show in graph"));
+    h("p", { class: "small muted bx-foot" }, "↑ ↓ move · Enter details · A continue with agent · C new chat here · O open folder · G show in graph"));
   arrowNav(el);
   const recent = (a, b) => num(b.last) - num(a.last);
   const SORT = {
@@ -739,8 +1038,14 @@ function group(name, n, meta, force, body, color = null) {
     } }, icon(shut ? "chevron" : "down"), color ? h("i", { class: "mn-theme-dot" }) : null, h("b", {}, name), h("span", { class: "mn-count" }, n), meta ? h("span", { class: "small muted mn-group-meta" }, meta) : null)),
     shut ? null : body());
 }
+/** A track's agent: the chat when one is working on it, and what the button does. */
+function trackAgent(p) {
+  const c = chatText(p.chat), live = !!c && c.live, busy = starting.has(`t:${p.id}`);
+  return { c, live, busy, label: live ? "Open chat" : "Continue with agent", ic: live ? "chat" : "send", run: live ? () => showChat(p.chat) : () => continueTrack(p) };
+}
 function trackRow(p) {
-  const keys = { g: () => goGraph(`p:${p.id}`), ...(p.path ? { c: () => newChatHere(p.path), o: () => openFolderInFiles(p.path) } : {}) };
+  const ag = trackAgent(p), name = str(p.name) || "Unnamed track";
+  const keys = { a: ag.run, g: () => goGraph(`p:${p.id}`), ...(p.path ? { c: () => newChatHere(p.path), o: () => openFolderInFiles(p.path) } : {}) };
   return listRow({
     key: `t:${p.id}`, cls: "mn-track", keys,
     main: { kids: [
@@ -748,11 +1053,12 @@ function trackRow(p) {
       h("span", { class: "mn-row-text" }, h("span", { class: "mn-title" }, str(p.name) || "Unnamed track", p.field ? h("span", { class: "mn-field" }, str(p.field)) : null),
         h("span", { class: "mn-why" }, str(p.reason) || "No reason given"),
         p.next ? h("span", { class: "mn-next" }, h("b", {}, "Next: "), str(p.next)) : null),
-      h("span", { class: "mn-track-side" }, p.stage ? chip(str(p.stage), "", p.stage_guessed ? "Stage guessed from the folder" : "Stage") : null, dueChip(p.due)),
+      h("span", { class: "mn-track-side" }, p.stage ? chip(str(p.stage), "", p.stage_guessed ? "Stage guessed from the folder" : "Stage") : null, dueChip(p.due), ag.live ? chatChip(ag.c) : null),
       spark(p.weeks),
       h("span", { class: "mn-when", title: p.last ? `Last activity ${fullDate(p.last)}` : "No activity seen" }, age(p.last))] },
-    acts: [p.path ? iconBtn(`New chat in ${str(p.name)}`, "plus", () => newChatHere(p.path), "C") : null, iconBtn(`Show ${str(p.name)} in the graph`, "graph", () => goGraph(`p:${p.id}`), "G")],
-    menu: () => [...pathMenu(p.path), { label: "Show in graph", icon: "graph", hint: "G", run: () => goGraph(`p:${p.id}`) }],
+    acts: [h("button", { class: "btn ghost small mn-icon-btn", disabled: ag.busy, title: `${ag.label} (A)`, "aria-label": `${ag.label}: ${name}`, onclick: ag.run }, icon(ag.ic)),
+      p.path ? iconBtn(`New chat in ${str(p.name)}`, "plus", () => newChatHere(p.path), "C") : null, iconBtn(`Show ${str(p.name)} in the graph`, "graph", () => goGraph(`p:${p.id}`), "G")],
+    menu: () => [{ label: ag.label, icon: ag.ic, hint: "A", disabled: ag.busy, run: ag.run }, ...pathMenu(p.path), { label: "Show in graph", icon: "graph", hint: "G", run: () => goGraph(`p:${p.id}`) }],
     detail: () => trackDetail(p),
   });
 }
@@ -760,8 +1066,14 @@ function trackDetail(p) {
   const recent = arr(p.recent), needs = arr(p.needs), paths = [...new Set([p.path, ...arr(p.paths)].filter(Boolean).map((x) => str(x).replace(/\/\.(?=\/|$)/g, "")))];
   const stages = arr(full().stages), at = Number.isInteger(p.stage_index) ? p.stage_index : -1;
   const papers = arr(full().papers).filter((x) => x.track === p.id);
+  const ag = trackAgent(p), name = str(p.name) || "this track";
   return [
     p.desc ? h("p", { class: "mn-body-text" }, str(p.desc)) : null,
+    h("div", { class: "mn-detail-acts mn-track-agent" },
+      btn(ag.busy ? "Starting…" : ag.label, ag.busy ? null : ag.ic, ag.run, "small primary", { disabled: ag.busy, title: `${ag.label} (A)`, "aria-label": `${ag.label}: ${name}` }),
+      ag.c ? chatChip(ag.c) : null,
+      ag.c && !ag.live ? btn("Open last chat", "chat", () => showChat(p.chat), "ghost small") : null,
+      ag.live ? null : h("span", { class: "small muted" }, p.next ? "An agent picks up the next step in this track's folder." : "An agent picks up where this track stands, in its folder.")),
     at >= 0 && stages.length ? h("ol", { class: "mn-steps", "aria-label": `Stage: ${str(p.stage)}` }, stages.map((s, i) => h("li", { class: i < at ? "past" : i === at ? "now" : "", "aria-current": i === at ? "step" : null }, h("i", {}), str(s)))) : null,
     p.stage_guessed ? h("p", { class: "small muted mn-flat" }, "The stage is a guess from the folder contents.") : null,
     h("div", { class: "mn-cols" },

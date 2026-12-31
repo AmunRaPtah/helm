@@ -68,12 +68,12 @@ function toggleNav() {
 applyNav();
 on("setting", ({ k }) => { if (k === "navCollapsed") applyNav(); });
 on("drop-unread", (n) => { const b = $("drop-badge"); b.textContent = n > 9 ? "9+" : String(n); b.classList.toggle("hidden", !n); });
-// Mission: number of high-priority Needs-you rows (/mission/summary "urgent").
+// Mission: what is due today or overdue plus open decisions (/mission/summary "plan.badge"; "urgent" on an older box).
 on("mission-urgent", (n) => {
   const b = $("mission-badge");
   b.textContent = n > 99 ? "99+" : String(n);
   b.classList.toggle("hidden", !n);
-  b.closest(".rail-btn").title = n ? `Mission: ${n} urgent (Ctrl+7)` : "Mission (Ctrl+7)";
+  b.closest(".rail-btn").title = n ? `Mission: ${n} waiting on you today (Ctrl+7)` : "Mission (Ctrl+7)";
 });
 
 // ---------- status bar (2.2) ----------

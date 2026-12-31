@@ -110,6 +110,7 @@ export const goHome = () => { N.stack = []; go({ name: "home" }, { replace: true
 const show = (view) => { openMission("notebook"); go(view); };
 export const openBook = (id, tab = "notes") => show({ name: "book", id, tab });
 export const openNote = (id, extra = {}) => show({ name: "note", id, ...extra });
+export const openSourceById = (id, book) => show({ name: "source", id, book });
 export function newNote(book = null, section = null) { show({ name: "note", doc: newDoc(book, section), fresh: true }); }
 
 export function buildNotebook() {

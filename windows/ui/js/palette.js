@@ -88,7 +88,8 @@ export const SHORTCUTS = [
   ]],
   ["Mission", [
     ["↑ ↓ Enter", "Move through rows, open or expand"],
-    ["Delete / S", "Needs you: done / snooze"],
+    ["A", "Today and R&D: hand to agent or open its chat"],
+    ["Delete / S", "Today: done / snooze"],
     ["K", "Held back: keep an item"],
     ["C / G", "R&D: new chat here / show in graph"],
     ["O / L", "Open folder / open link"],
@@ -99,6 +100,7 @@ export const SHORTCUTS = [
     ["Ctrl+Shift+9", "Notebook: checklist"],
     ["Alt+Left", "Notebook: back"],
     ["Ctrl+F", "Search the current tab"],
+    ["Ctrl+Shift+F", "Search all of Mission"],
     ["Ctrl+R / F5", "Refresh Mission"],
   ]],
   ["Side panel", [
