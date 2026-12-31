@@ -5,13 +5,13 @@ name: Test IPA
 
 on:
   push:
-    branches: [ios-test-ipa]
+    branches: [ui-redesign, ios-test-ipa]
 
 permissions:
   contents: read
 
 concurrency:
-  group: test-ipa
+  group: test-ipa-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

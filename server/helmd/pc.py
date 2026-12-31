@@ -204,15 +204,15 @@ _probing = threading.Lock()
 
 
 def online(max_age: float = ONLINE_TTL, block: bool = True) -> bool:
-    """Cached reachability probe (one ssh round trip, <=8s). With
-    block=False a stale answer is returned at once and refreshed in the
+    """Cached reachability probe (ssh banner, normally ~2 s, <=26 s). With
+    block=False the last answer is returned at once and refreshed in the
     background, so listing harnesses never waits on a dead tunnel."""
     with _state_lock:
         known = _state["online"]
         fresh = known is not None and time.time() - _state["checked"] < max_age
     if fresh:
         return known
-    if not block and known is not None:
+    if not block:
         if _probing.acquire(blocking=False):
             def bg():
                 try:
@@ -220,7 +220,7 @@ def online(max_age: float = ONLINE_TTL, block: bool = True) -> bool:
                 finally:
                     _probing.release()
             threading.Thread(target=bg, daemon=True).start()
-        return known
+        return known is not False   # not checked yet: assume it is there
     return _probe()
 
 
@@ -242,7 +242,7 @@ def _probe() -> bool:
     host, port = _tunnel_target()
     try:
         with socket.create_connection((host, port), timeout=6) as sk:
-            sk.settimeout(8)
+            sk.settimeout(20)   # a busy link is slow, not offline
             ok = sk.recv(64).startswith(b"SSH-")
         err = None if ok else "no ssh banner"
     except OSError as e:

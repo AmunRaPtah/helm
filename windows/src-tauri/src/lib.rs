@@ -184,7 +184,7 @@ fn open_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn unlock(password: String, state: State<'_, AppState>) -> Result<(), String> {
+async fn unlock(password: String, state: State<'_, AppState>) -> Result<String, String> {
     // Slow down guessing: each failure adds a second before the next try.
     let fails = state.failures.load(Ordering::SeqCst);
     if fails > 0 {
@@ -212,8 +212,9 @@ async fn unlock(password: String, state: State<'_, AppState>) -> Result<(), Stri
         .connect_timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
+    let base = creds.base.clone();
     *state.conn.lock().await = Some(Arc::new(Conn { base: creds.base, token: creds.token, http, tls }));
-    Ok(())
+    Ok(base)
 }
 
 #[tauri::command]

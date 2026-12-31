@@ -359,6 +359,60 @@ items stay queued, nothing is sent and `errors.private_terms` says so. A source 
 - `POST /mission/attention/{id}/{dismiss|snooze|keep|unkeep|restore|restore-all}[?days=N]`: hides a row for good or
   until today+N days (1 to 90), or moves a held row onto the list and back. For `restore-all`, pass any valid id.
 
+### Today, hand-offs, search and calendar (2026-12-31)
+
+Worked out when asked, from `data.json`, `state.json` and the chats on the box (`server/helmd/mission_plan.py`).
+
+Every attention row, in `summary`, `plan` and `/mission`, also carries:
+- `who`: `you` or `agent`. `agent` means nothing in the row's own words stops an agent finishing it.
+- `blocker`: what is in the way when `who` is `you`: `Referee`, `Video`, `Captcha`, `Your words`, `Sign-in`,
+  `Payment`, `Test`, `Document`, `Check`, `Decision`, or `""`. A guess from the row's text; show it as a hint.
+- `chat`: `null`, or `{id, state, title, updated, harness}` for the chat this row was handed to. `state` is the
+  session state (`starting`, `running`, `idle`, ...).
+- Rows of kind `work` are **decisions**: something a session recorded as waiting on the user (work-state fields
+  `needs_user`, `open_owner_decisions`, `owner_decisions`, `pending_decisions`, `open_questions`, one row per ask).
+  They add `list` (the work-state list), `context` (that list's goal) and `asked` (epoch). `body` is the ask itself.
+
+`summary` adds `plan: {due_today, decisions, yours, agents_running, badge}`. Use `plan.badge` (due today or
+overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
+
+- `GET /mission/plan`: the Today page in one call.
+  ```json
+  { "generated": 1800000000, "age": 101, "stale": false, "building": false, "errors": {},
+    "date": "2026-12-31", "headline": "4 due today, 21 decisions waiting, 1 agent working",
+    "focus": [row], "week": [row], "later": [row], "decisions": [row],
+    "agents": [ {"item": "0123456789", "title": "...", "answer": "", "started": 1800000000,
+                 "chat": {"id": "...", "state": "running", "title": "...", "updated": 1800000000.0, "harness": "claude"}} ],
+    "moved": [ {"at": 1800000000, "text": "...", "kind": "commit|task|submitted|...", "track": "id or null", "name": "Track or Applications or Jobs"} ],
+    "days": [ {"date": "2027-01-03", "left": 3, "items": [ {"id": "...", "title": "...", "kind": "opps500|...|milestone",
+                "who": "you", "priority": "high", "track": null} ]} ],
+    "pace": {"opps": {"submitted": 68, "goal": 500, "this_week": 48, "last_week": 2, "avg4": 13.0, "weeks_left": 34, "waiting": 153},
+             "jobs": {"...": "same keys"}},
+    "load": {"minutes": 140, "unknown": 1},
+    "counts": {"yours": 42, "agent": 6, "held": 36, "hidden": 0} }
+  ```
+  `focus` is at most 6 rows: what is due today or tomorrow, topped up to 3 with the most pressing of the rest.
+  `week` is the rest due within 7 days, `later` everything else; the three never overlap and none holds a
+  decision. Rows are sorted by date. `agents` lists rows handed to an agent whose chat is running or was active
+  in the last 7 days, running first; `answer` is set when the chat carries a decision. `moved` is the last 48
+  hours, newest first. `days` is the next 21 days, only days with something on them; a `milestone` item's `id`
+  is a track id. `load` adds up `effort` over `focus`; `unknown` counts rows with no estimate. `weeks_left` is
+  null when there is no pace or the goal is met.
+- `POST /mission/attention/{id}/start` `{harness?: "claude", model?}`: hand the row to an agent. Starts a chat in
+  the row's folder (its application folder, else its track, else the applications or job-search folder) whose
+  first message states the row's facts and asks the agent to take it as far as it can. Returns
+  `{ok, existing, session}` with the session object; open that chat. A row that already has a chat returns it
+  with `existing: true` and starts nothing. 404 when the row has gone, 409 while a start for it is in flight.
+- `POST /mission/attention/{id}/answer` `{text, harness?, model?}`: answer a decision. Starts a chat that records
+  the answer in the work state and carries on, and takes the row off the list. Returns as `start`. 400 on an
+  empty answer.
+- `GET /mission/search?q=&limit=40`: `{q, hits: [{type: todo|decision|track|opp|paper|dossier|held|note|source,
+  title, id?, sub?, due?, url?, path?, folder?, track?, area?, book?}]}`. Every word must match. Best first.
+- `GET /mission/calendar`: `{url, webcal}`, the address of a calendar feed of dated rows and track milestones.
+  The address carries its own key and needs no token, so a calendar app can subscribe to it.
+  `POST /mission/calendar/reset` replaces the key and returns the new address. `GET /mission/calendar.ics?key=`
+  is the feed (403 on a wrong key).
+
 Client actions that tie Mission into the rest of Helm:
 - Project → **New chat here**: `POST /sessions` with `cwd` = project `path`.
 - Project, paper or dossier → **Open folder**: the box Files view at `path`.

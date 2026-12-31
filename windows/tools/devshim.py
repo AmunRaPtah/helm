@@ -95,6 +95,7 @@ class Shim:
     # Tauri command equivalents
     async def c_unlock(self, password=""):
         self.unlocked = True
+        return self.base
 
     async def c_lock(self):
         self.unlocked = False

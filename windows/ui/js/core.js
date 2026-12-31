@@ -46,6 +46,8 @@ export function h(tag, attrs = {}, ...kids) {
 
 // ---------- icons (24x24 stroke paths) ----------
 const P = {
+  pin: "M9 3h6l-1 7 4 4H6l4-4-1-7zM12 14v7",
+  book: "M5 19.5V4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5a1.5 1.5 0 0 0 0 3H19v-3M9 7h6",
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
   music: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -142,6 +144,8 @@ export function ago(ts) {
   if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
   return new Date(ts * 1000).toLocaleDateString();
 }
+/** "5m ago", "just now", or the date alone: ago() inside a sentence. */
+export const since = (ts, short = ago(ts)) => (short === "now" ? "just now" : /^\d+(m|h|d|w|mo|y)$/.test(short) ? `${short} ago` : short);
 // Absolute times for chats (24h, day-first, fixed names so every Windows locale reads the same).
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -200,7 +204,7 @@ export const tilde = (p) => (p || "").replace(/^\/root(?=\/|$)/, "~");
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ---------- app state + bus ----------
-export const app = { unlocked: false, view: "chats" };
+export const app = { unlocked: false, view: "chats", server: "" }; // server: the address of the box, from unlock
 const bus = new EventTarget();
 export const on = (name, fn) => bus.addEventListener(name, (e) => fn(e.detail));
 export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));
@@ -217,11 +221,11 @@ export const settings = {
 export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---------- toasts and modals ----------
-export function toast(text, kind = "") {
+export function toast(text, kind = "", ms = 3200) {
   const t = h("div", { class: `toast ${kind}` }, text);
   $("toasts").append(t);
-  setTimeout(() => t.classList.add("out"), 3200);
-  setTimeout(() => t.remove(), 3700);
+  setTimeout(() => t.classList.add("out"), ms);
+  setTimeout(() => t.remove(), ms + 500);
 }
 export const fail = (e) => toast(String(e && e.message ? e.message : e), "bad");
 

@@ -133,14 +133,14 @@ class Runner:
             except OSError:
                 time.sleep(0.2)
                 continue
-            with os.fdopen(fd, "r") as f:
+            with os.fdopen(fd, "r", errors="replace") as f:
                 for line in f:
                     line = line.strip()
                     if not line:
                         continue
                     try:
                         obj = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(obj, dict):
                         continue
@@ -171,7 +171,7 @@ class Runner:
         sessionio.update_meta(self.sid, queue=self.pending)
 
     def enqueue(self, obj):
-        item = {"queue_id": new_id(), "text": obj.get("text", ""),
+        item = {"queue_id": new_id(), "text": str(obj.get("text") or ""),
                 "attachments": obj.get("attachments") or [],
                 "client_id": obj.get("client_id")}
         with self.cv:
@@ -210,6 +210,7 @@ class Runner:
             if self.should_exit.is_set():
                 return None
             item = self.pending.pop(0)
+            item["text"] = str(item.get("text") or "")
             self.busy = True
             self.turn_id += 1
             self.interrupted = self.sent = False
@@ -269,7 +270,10 @@ class Runner:
 
     def write_child(self, line, message=False):
         """`message`: the user's turn, which a Stop that came first cancels."""
-        with self.stdin_lock:
+        # Only the turn itself may wait for a harness that has stopped reading.
+        if not self.stdin_lock.acquire(timeout=-1 if message else 5):
+            raise OSError("the agent is not reading")
+        try:
             if message and self.interrupted:
                 raise OSError("stopped")
             child = self.child   # another thread may stop it meanwhile
@@ -279,6 +283,8 @@ class Runner:
                 self.sent = True
             child.stdin.write(line)
             child.stdin.flush()
+        finally:
+            self.stdin_lock.release()
 
     def control(self, request_id, request):
         self.write_child(catalog.control(request_id, request))
@@ -516,7 +522,9 @@ class Runner:
         self.child = subprocess.Popen(
             cmd, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, bufsize=1, preexec_fn=os.setsid)
-        self.child_pgid = os.getpgid(self.child.pid)
+        self.child_pgid = self.child.pid
+        if self.interrupted:   # Stop came before there was anything to stop
+            self.signal_group(self.child)
         for line in self.child.stdout:
             line = line.strip()
             if not line:
@@ -561,7 +569,7 @@ class Runner:
                 errors="replace", preexec_fn=os.setsid)
             self.child_pgid = self.child.pid
             if self.interrupted:   # Stop came before there was anything to stop
-                self.signal_group(self.child)
+                self.stop_shell(self.child)
             try:
                 out, _ = self.child.communicate(timeout=SHELL_TIMEOUT)
                 rc = self.child.returncode
@@ -587,50 +595,79 @@ class Runner:
             return False
         return True
 
+    def stop_shell(self, child):
+        """Stop a `!cmd`. bash can miss a signal while it starts, and a
+        background job ignores Ctrl-C, so insist until its output is closed."""
+        def insist():
+            for wait, sig in ((0, signal.SIGINT), (0.5, signal.SIGINT),
+                              (3, signal.SIGTERM), (3, signal.SIGKILL)):
+                time.sleep(wait)
+                if self.child is not child:   # run_shell has finished
+                    return
+                try:
+                    os.killpg(child.pid, sig)
+                except OSError:
+                    return
+        threading.Thread(target=insist, daemon=True).start()
+
     def interrupt(self):
         # The flag goes up before self.child is read, and the turn does the
         # opposite, so one of the two always sees the other.
         turn = self.turn_id
-        if self.shell and self.busy:
+        stopped = {"type": "system", "text": "Stopped"}
+        if self.busy and self.shell:
             self.interrupted = True
             child = self.child
-            self.emit({"type": "system", "text": "Stopped"})
+            self.emit(stopped)
             if child is not None and child.stdin is None:   # else the parked harness
-                self.signal_group(child)
+                self.stop_shell(child)
             return
-        child = self.child   # act on this one even if it is swapped meanwhile
-        # Claude Code is interrupted in-band, like its SDK does it: the turn
-        # stops but the process, and on the PC the ssh link, stay up.
-        if self.family:
-            if not self.busy:
-                return
+        if self.busy and self.meta["harness"] in adapters.LONG_LIVED:
+            child = self.child
             if (self.meta["harness"] == "khermes" and not self.ready
                     and child is not None and child.poll() is None):
                 # Nothing is listening until the GPU is up: drop the launch.
                 # The GPU kernel stops by itself when nobody uses it.
                 self.interrupted = True
-                self.emit({"type": "system", "text": "Stopped"})
+                self.emit(stopped)
                 self.stop_child(now=True)
                 self.turn_done(turn)
                 return
-            with self.stdin_lock:
+            if not self.stdin_lock.acquire(timeout=3):
+                # The harness (or the link to the PC) stopped reading halfway
+                # through the message: only ending it frees the turn.
                 self.interrupted = True
-                sent = self.sent
-            if not sent:   # the turn checks the flag before it sends
-                self.emit({"type": "system", "text": "Stopped"})
-                return
-            if child is None:
-                self.emit({"type": "system", "text": "Stopped"})
-                self.turn_done(turn)
+                self.emit(stopped)
+                self.stop_child(now=True)
                 return
             try:
+                self.interrupted = True
+                sent, child = self.sent, self.child
+            finally:
+                self.stdin_lock.release()
+            if not sent:   # the turn checks the flag before it sends
+                self.emit(stopped)
+                return
+            if child is None:
+                self.emit(stopped)
+                self.turn_done(turn)
+                return
+        elif self.family:
+            return
+        else:
+            self.interrupted = self.busy
+            child = self.child
+        # Claude Code is interrupted in-band, like its SDK does it: the turn
+        # stops but the process, and on the PC the ssh link, stay up.
+        if self.family:
+            try:
                 self.control(new_id(), {"subtype": "interrupt"})
-                self.emit({"type": "system", "text": "Stopped"})
+                self.emit(stopped)
                 return
             except (OSError, ValueError):
                 pass
         if child is not None and self.signal_group(child):
-            self.emit({"type": "system", "text": "Stopped"})
+            self.emit(stopped)
 
     # ---------------- main loop ----------------
 

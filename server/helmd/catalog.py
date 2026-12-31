@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from pathlib import Path
 
 from . import config
 
@@ -87,7 +88,23 @@ def _split(model):
     return (m.group(1), tuple(int(x) for x in m.group(2).split("-"))) if m else None
 
 
+_models_cache = {}  # harness -> (catalog file stamp, models)
+
+
 def _claude_models(harness):
+    """Asked for once per chat in the list, so parsed once per catalog change."""
+    try:
+        st = _path(harness).stat()
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        stamp = None
+    hit = _models_cache.get(harness)
+    if hit is None or hit[0] != stamp:
+        hit = _models_cache[harness] = (stamp, _build_claude_models(harness))
+    return [dict(m) for m in hit[1]]
+
+
+def _build_claude_models(harness):
     cat = _read(_path(harness)) or {}
     best = {}
     for mid in KNOWN_LATEST + [m.get("resolved") or "" for m in cat.get("models", [])]:
@@ -360,6 +377,34 @@ def _deepseek():
                                "updated": time.time()})
 
 
+# Written by the Claude Code status line on this box, so terminal sessions keep
+# the numbers current between Helm chats.
+STATUSLINE_CACHE = Path("/var/lib/claude-quota/rate-limits.json")
+WEEK = 7 * 86400
+
+
+def _statusline_usage():
+    """The status line's numbers in our shape, or None."""
+    cache = _read(STATUSLINE_CACHE) or {}
+    limits = cache.get("rate_limits") or {}
+    windows = []
+    for key, wid, name in (("seven_day", "week", "Weekly"), ("five_hour", "session", "5-hour")):
+        w = limits.get(key) or {}
+        if isinstance(w.get("used_percentage"), (int, float)):
+            windows.append({"id": wid, "name": name, "used": round(w["used_percentage"] / 100, 4),
+                            "resets_at": w.get("resets_at")})
+    return {"windows": windows, "note": None, "updated": cache.get("ts", 0)} if windows else None
+
+
+def _same_account(a, b):
+    """Weekly resets a whole number of weeks apart = the same Claude account."""
+    ra, rb = _week_reset(a), _week_reset(b)
+    if not ra or not rb:
+        return ra == rb
+    off = (ra - rb) % WEEK
+    return min(off, WEEK - off) < 60
+
+
 def usage():
     """{harness: {"windows": [...], "note", "updated"}}; harnesses with nothing
     known yet are left out. A window whose reset time has passed reads as 0."""
@@ -368,9 +413,12 @@ def usage():
         if now - (_read(_usage_path(h)) or {}).get("updated", 0) > ttl:
             _background(f"usage-{h}", fn)
     out = {h: u for h in ("claude", "pc", "ds", "khermes") if (u := _read(_usage_path(h)))}
-    # Same weekly reset time = the same Claude account: the newest number wins.
+    line = _statusline_usage()
+    if line and line["updated"] > (out.get("claude") or {}).get("updated", 0):
+        out["claude"] = line
+    # On the same account the newest number wins.
     a, b = out.get("claude"), out.get("pc")
-    if a and b and _week_reset(a) == _week_reset(b):
+    if a and b and _same_account(a, b):
         out["claude"] = out["pc"] = max(a, b, key=lambda u: u["updated"])
     for u in out.values():
         u["windows"] = [dict(w) for w in u["windows"]]

@@ -679,7 +679,7 @@ body.dragging .drag-hint { display: grid; }
 }
 
 /* chat header: give the title room when the side panel narrows the chat */
-@container (max-width: 760px) { .model-chip { max-width: 140px; } .usage-meter { max-width: 120px; } }
+@container (max-width: 760px) { .model-chip { max-width: 140px; } .usage-meter { max-width: 170px; } }
 @container (max-width: 560px) {
   .chat-head .hx-badge, .chat-head .pc-badge, .model-chip svg, .usage-meter svg { display: none; }
   .ch-left { min-width: 72px; }
