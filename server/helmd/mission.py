@@ -52,6 +52,7 @@ def _read(path) -> dict:
         raise ValueError("%s is not an object" % path.name)
     ok = all(isinstance(s.get(k, {}), dict) for k in ("dismissed", "snoozed", "kept", "chats")) \
         and all(isinstance(v, str) for v in s.get("snoozed", {}).values()) \
+        and all(isinstance(v, dict) for v in s.get("chats", {}).values()) \
         and all(isinstance(s.get(k, []), list) for k in ("links", "rejected")) \
         and all(isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "a", "b")) for x in s.get("links", [])) \
         and all(isinstance(x, str) for x in s.get("rejected", []))

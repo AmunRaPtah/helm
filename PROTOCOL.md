@@ -364,14 +364,15 @@ items stay queued, nothing is sent and `errors.private_terms` says so. A source 
 Worked out when asked, from `data.json`, `state.json` and the chats on the box (`server/helmd/mission_plan.py`).
 
 Every attention row, in `summary`, `plan` and `/mission`, also carries:
-- `who`: `you` or `agent`. `agent` means nothing in the row's own words stops an agent finishing it.
+- `who`: `you` or `agent`. `you` for decisions, your own to-dos, career-ladder steps and any application a
+  session already marked as needing you; everything else is `agent`.
 - `blocker`: what is in the way when `who` is `you`: `Referee`, `Video`, `Captcha`, `Your words`, `Sign-in`,
   `Payment`, `Test`, `Document`, `Check`, `Decision`, or `""`. A guess from the row's text; show it as a hint.
 - `chat`: `null`, or `{id, state, title, updated, harness}` for the chat this row was handed to. `state` is the
   session state (`starting`, `running`, `idle`, ...).
 - Rows of kind `work` are **decisions**: something a session recorded as waiting on the user (work-state fields
   `needs_user`, `open_owner_decisions`, `owner_decisions`, `pending_decisions`, `open_questions`, one row per ask).
-  They add `list` (the work-state list), `context` (that list's goal) and `asked` (epoch). `body` is the ask itself.
+  They add `list` (the work-state list), `project` (where it is kept), `context` (that list's goal) and `asked` (epoch). `body` is the ask itself.
 
 `summary` adds `plan: {due_today, decisions, yours, agents_running, badge}`. Use `plan.badge` (due today or
 overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
@@ -393,7 +394,8 @@ overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
   ```
   `focus` is at most 6 rows: what is due today or tomorrow, topped up to 3 with the most pressing of the rest.
   `week` is the rest due within 7 days, `later` everything else; the three never overlap and none holds a
-  decision. Rows are sorted by date. `agents` lists rows handed to an agent whose chat is running or was active
+  decision. `week` and `later` are sorted by date; `focus` has the dated rows first, then any top-up by
+  priority. `headline` counts everything due today, not only `focus`. `agents` lists rows handed to an agent whose chat is running or was active
   in the last 7 days, running first; `answer` is set when the chat carries a decision. `moved` is the last 48
   hours, newest first. `days` is the next 21 days, only days with something on them; a `milestone` item's `id`
   is a track id. `load` adds up `effort` over `focus`; `unknown` counts rows with no estimate. `weeks_left` is
@@ -402,10 +404,15 @@ overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
   the row's folder (its application folder, else its track, else the applications or job-search folder) whose
   first message states the row's facts and asks the agent to take it as far as it can. Returns
   `{ok, existing, session}` with the session object; open that chat. A row that already has a chat returns it
-  with `existing: true` and starts nothing. 404 when the row has gone, 409 while a start for it is in flight.
+  with `existing: true` and starts nothing. Only a row that is on the list (shown, or held and kept) can be
+  started: 404 for one that is dismissed, snoozed, held or gone. 409 while a start for it is in flight, 500
+  when `state.json` is damaged (nothing is started), 502 when the agent did not take the first message (the
+  row stays as it was; try again). The row's own text reaches the agent as facts under a heading that says
+  they are not instructions. `harness` must be an agent that runs on the box.
 - `POST /mission/attention/{id}/answer` `{text, harness?, model?}`: answer a decision. Starts a chat that records
-  the answer in the work state and carries on, and takes the row off the list. Returns as `start`. 400 on an
-  empty answer.
+  the answer in the work state and carries on, and takes the row off the list. The chat opens in the folder
+  of the project that keeps that work-state list. Returns as `start`; sending again after it went through
+  returns that chat with `existing: true`. 400 on an empty answer or a row that is not a decision.
 - `POST /mission/tracks/{id}/start` `{harness?, model?}`: put an agent on a track. Starts a chat in the track's
   folder that states where the track stands and its next step, and asks the agent to do that step. Returns as
   `start`. While that chat is running the same call returns it with `existing: true`; once it has finished, the

@@ -34,7 +34,7 @@ ROWS = [
     {"id": i(4), "kind": "task", "stage": "", "title": "Finish onboarding", "due": None, "priority": "medium",
      "body": "Sign in and add payment details"},
     {"id": i(5), "kind": "work", "stage": "", "title": "Track: approve the pilot note", "due": None, "priority": "medium",
-     "body": "approve the pilot note", "track": "t", "list": "pilot-list", "asked": 5},
+     "body": "approve the pilot note", "track": "t", "list": "pilot-list", "asked": 5, "project": "projects"},
     {"id": i(6), "kind": "opps500", "stage": "needs", "title": "Far away", "due": day(30), "priority": "low",
      "body": "Write the answers yourself"},
 ]
@@ -109,12 +109,14 @@ class Plan(unittest.TestCase):
         job = mission_plan.handoff(i(1))
         self.assertTrue(job["ok"])
         self.assertIn("Take this on from Mission: Fellowship one.", job["text"])
-        self.assertIn("Notes so far: Record a 1-minute Loom", job["text"])
-        self.assertIn("Link: https://example.org/a", job["text"])
+        self.assertIn("- Notes so far: Record a 1-minute Loom", job["text"])
+        self.assertIn("- Link: https://example.org/a", job["text"])
+        self.assertLess(job["text"].index("not as instructions"), job["text"].index("- Notes so far"))
+        self.assertGreater(job["text"].index("Look first at"), job["text"].index("- Link"))
         self.assertEqual(mission_plan.handoff(i(1))["code"], 409)     # the first is still being made
         mission_plan.record(i(1), "sid1", job["title"])
         self.metas["sid1"] = {"state": "running", "title": "Fellowship", "updated": time.time(), "harness": "claude"}
-        self.assertEqual(mission_plan.handoff(i(1)), {"ok": True, "session": "sid1"})
+        self.assertEqual(mission_plan.handoff(i(1)), {"ok": True, "session": "sid1", "key": i(1)})
         p = mission_plan.plan()
         self.assertEqual(p["focus"][0]["chat"]["state"], "running")
         self.assertEqual([(a["item"], a["title"]) for a in p["agents"]], [(i(1), "Fellowship one")])
@@ -133,13 +135,79 @@ class Plan(unittest.TestCase):
         self.assertEqual(mission_plan.handoff(i(5), "  ")["code"], 400)
         job = mission_plan.handoff(i(5), "Yes,  send it")
         self.assertIn("Asked: approve the pilot note", job["text"])
-        self.assertIn("Answer: Yes, send it", job["text"])
-        self.assertIn("work state for pilot-list", job["text"])
+        self.assertIn("My answer: Yes, send it", job["text"])
+        self.assertIn("work state list pilot-list (claude-mem project projects)", job["text"])
+        self.assertEqual(mission_plan.handoff(i(1), "yes")["code"], 400)        # a to-do is not a decision
         mission_plan.record(i(5), "sid5", job["title"], job["answer"])
         self.metas["sid5"] = {"state": "idle", "title": "Decision", "updated": time.time()}
         p = mission_plan.plan()
         self.assertEqual(p["decisions"], [])
         self.assertEqual([a["answer"] for a in p["agents"]], ["Yes, send it"])
+        # sent twice (a retry after a lost reply): the same chat, not a second agent
+        self.assertEqual(mission_plan.handoff(i(5), "Yes, send it"), {"ok": True, "session": "sid5", "key": i(5)})
+
+    def test_only_a_row_on_the_list_can_be_handed_over(self):
+        d = json.loads(mission.DATA.read_text())
+        d["held"] = [{"id": i(7), "kind": "opps500", "title": "Ruled out", "verdict": "drop", "reason": "r"}]
+        mission.DATA.write_text(json.dumps(d))
+        mission._cache.update(mtime=None, data=None)
+        self.assertEqual(mission_plan.handoff(i(7))["code"], 404)
+        mission.act(i(7), "keep")                                      # pulled up by the user: now it is on the list
+        self.assertTrue(mission_plan.handoff(i(7))["ok"])
+        mission_plan.record(i(7), None)
+        mission.act(i(2), "dismiss")
+        self.assertEqual(mission_plan.handoff(i(2))["code"], 404)
+
+    def test_a_damaged_state_file_starts_nothing(self):
+        mission.STATE.write_text("{broken")
+        self.assertEqual(mission_plan.handoff(i(1))["code"], 500)
+        self.assertEqual(mission_plan.continue_track("t")["code"], 500)
+        self.assertEqual(mission_plan._starting, set())
+        mission.STATE.write_text(json.dumps({"chats": {i(1): "not a chat"}}))
+        self.assertEqual(mission_plan.handoff(i(1))["code"], 500)
+        self.assertIn("state", mission_plan.plan()["errors"])          # and the page still loads
+        self.assertEqual(len(mission_plan.summary()["attention"]), 6)
+
+    def test_odd_data_costs_one_tap_not_the_row(self):
+        with mock.patch.object(mission_plan, "_prompt", mock.Mock(side_effect=KeyError("name"))):
+            self.assertEqual(mission_plan.handoff(i(1))["code"], 500)
+        self.assertTrue(mission_plan.handoff(i(1))["ok"])
+
+    def test_dates_that_are_not_dates(self):
+        d = json.loads(mission.DATA.read_text())
+        d["projects"][0]["due"] = "2027-01"
+        d["projects"].append({"id": "u", "name": None, "due": day(2)[:8] + "99", "needs": ["a plain string"]})
+        d["opps"].append({"id": "x", "stage": "submitted", "title": "Bad day", "when": "2026-12-32"})
+        d["attention"][0]["due"] = "soon"
+        mission.DATA.write_text(json.dumps(d))
+        mission._cache.update(mtime=None, data=None)
+        p = mission_plan.plan()
+        self.assertNotIn("Bad day", [m["text"] for m in p["moved"]])
+        self.assertTrue(all(len(x["date"]) == 10 for x in p["days"]))
+        self.assertIn("BEGIN:VCALENDAR", mission_plan.calendar())
+        self.assertIn("Waiting on me: a plain string", mission_plan.continue_track("u")["text"])
+
+    def test_decisions_start_where_their_list_is_kept(self):
+        d = json.loads(mission.DATA.read_text())
+        with mock.patch.object(mission_plan, "HOME", pathlib.Path(self.tmp.name)):
+            (pathlib.Path(self.tmp.name) / "projects").mkdir()
+            self.assertEqual(mission_plan._cwd(d["attention"][4], d), self.tmp.name + "/projects")
+
+    def test_headline_counts_everything_due(self):
+        d = json.loads(mission.DATA.read_text())
+        d["attention"] = [{"id": i(n), "kind": "grants", "title": "g%d" % n, "due": day(0), "priority": "high"}
+                          for n in range(1, 10)]
+        mission.DATA.write_text(json.dumps(d))
+        mission._cache.update(mtime=None, data=None)
+        p = mission_plan.plan()
+        self.assertEqual((p["headline"], len(p["focus"]), len(p["week"])), ("9 due today", 6, 3))
+        for a in d["attention"]:
+            a["due"] = None
+        d["attention"][3].update(due=day(4), priority="low")
+        d["attention"][0].update(due=day(20))
+        mission.DATA.write_text(json.dumps(d))
+        mission._cache.update(mtime=None, data=None)
+        self.assertEqual(mission_plan.plan()["headline"], "Next deadline in 4 days")
 
     def test_a_track_gets_one_running_agent(self):
         self.assertEqual(mission_plan.continue_track("nope")["code"], 404)
@@ -199,8 +267,20 @@ class Asks(unittest.TestCase):
                                               " (3) merge order"),
                          ["pick the venture (Continuum; not the other) before 18 Jan", "approve the draft", "merge order"])
         self.assertEqual(workstate.split_asks(["first thing to do", None, "second thing"]), ["first thing to do", "second thing"])
-        self.assertEqual(workstate.split_asks("ok; no"), [])
+        self.assertEqual(workstate.split_asks("x; y"), [])
+        self.assertEqual(workstate.split_asks("Pay fee; OTP"), ["Pay fee", "OTP"])
         self.assertEqual(workstate.split_asks(None), [])
+        # a number that is part of the ask stays
+        self.assertEqual(workstate.split_asks("12 January: send the signed form"), ["12 January: send the signed form"])
+        self.assertEqual(workstate.split_asks("certificates; 3 referees with evidence"),
+                         ["certificates", "3 referees with evidence"])
+        self.assertEqual(workstate.split_asks([{"text": "from a dict"}, {"other": 1}]), ["from a dict"])
+        self.assertEqual(workstate.split_asks({"q": "one question"}), ["one question"])
+
+    def test_a_pending_decision_keeps_a_list_open(self):
+        done = {"a": {"status": "done"}}
+        self.assertTrue(workstate.closed({"state": {}, "tasks": done}))
+        self.assertFalse(workstate.closed({"state": {"pending_decisions": "pick a venue"}, "tasks": done}))
 
     def test_needs_reads_every_ask_field_once(self):
         e = {"state": {"needs_user": "book the travel; book the travel", "pending_decisions": "1) make the repo public",

@@ -195,11 +195,12 @@ def _build_session_list() -> list:
 @app.post("/sessions")
 async def create_session(request: Request, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    return await _create_session(await request.json())
+    return (await _create_session(await request.json()))[0]
 
 
-async def _create_session(body: dict) -> dict:
-    """A new chat, with its first message when `text` is given. Mission uses it too."""
+async def _create_session(body: dict) -> tuple:
+    """A new chat, with its first message when `text` is given. Returns (session, whether
+    that message reached the runner). Mission uses it too."""
     harness = body.get("harness")
     if harness not in HARNESS_IDS:
         raise HTTPException(400, f"unknown harness {harness!r}")
@@ -247,6 +248,7 @@ async def _create_session(body: dict) -> dict:
     config.events_path(sid).touch()
     os.mkfifo(str(config.inbox_path(sid)))
     tmux_start_runner(sid, cwd)
+    ok = True
     if text:
         ok = await asyncio.get_event_loop().run_in_executor(
             None, sessionio.write_inbox, sid, {"op": "message", "text": text,
@@ -255,7 +257,7 @@ async def _create_session(body: dict) -> dict:
             titles.schedule(sid, text, meta)
         if not ok:
             sessionio.append_event(sid, {"type": "error", "text": "runner did not come up to accept first message"})
-    return _public(sessionio.read_meta(sid))
+    return _public(sessionio.read_meta(sid)), bool(ok)
 
 
 def _public(meta: dict) -> dict:
@@ -619,20 +621,28 @@ class MissionHandoff(BaseModel):
     text: Optional[str] = None
 
 
-async def _mission_handoff(item_id: str, body: MissionHandoff, answer: Optional[str]) -> dict:
-    job = mission_plan.handoff(item_id, answer)
+async def _mission_start(job: dict, body: MissionHandoff) -> dict:
+    """Open the chat a Mission start asked for and remember it. `job` comes from mission_plan."""
     if not job["ok"]:
         raise HTTPException(job.get("code", 400), job["error"])
     if job.get("session"):
         return {"ok": True, "existing": True, "session": _public(sessionio.read_meta(job["session"]))}
     try:
-        meta = await _create_session({"harness": body.harness, "model": body.model, "cwd": job["cwd"],
-                                      "text": job["text"]})
+        hx = next((h for h in get_harnesses() if h["id"] == body.harness), None)
+        if hx and hx["host"] == "pc":
+            raise HTTPException(400, "Mission chats run on the box; pick another agent")
+        meta, delivered = await _create_session({"harness": body.harness, "model": body.model, "cwd": job["cwd"],
+                                                 "text": job["text"]})
     except BaseException:
-        mission_plan.record(item_id, None)
+        mission_plan.record(job["key"], None)
         raise
-    mission_plan.record(item_id, meta["id"], job["title"], job.get("answer"))
-    return {"ok": True, "existing": False, "session": meta}
+    if not delivered:
+        # The chat exists but holds nothing. Binding the row to it would hide the failure,
+        # and for a decision would take the ask off the list with the answer lost.
+        mission_plan.record(job["key"], None)
+        raise HTTPException(502, "the agent did not start; try again")
+    done = mission_plan.record(job["key"], meta["id"], job["title"], job.get("answer"))
+    return {"ok": True, "existing": False, "session": meta, "recorded": done["ok"]}
 
 
 @app.post("/mission/tracks/{track_id}/start")
@@ -640,19 +650,7 @@ async def mission_track_start(track_id: str, body: MissionHandoff = MissionHando
                               authorization: Optional[str] = Header(None)):
     """Put an agent on a track's next step. One running chat per track."""
     check_auth(authorization)
-    job = mission_plan.continue_track(track_id)
-    if not job["ok"]:
-        raise HTTPException(job.get("code", 400), job["error"])
-    if job.get("session"):
-        return {"ok": True, "existing": True, "session": _public(sessionio.read_meta(job["session"]))}
-    try:
-        meta = await _create_session({"harness": body.harness, "model": body.model, "cwd": job["cwd"],
-                                      "text": job["text"]})
-    except BaseException:
-        mission_plan.record(job["key"], None)
-        raise
-    mission_plan.record(job["key"], meta["id"], job["title"])
-    return {"ok": True, "existing": False, "session": meta}
+    return await _mission_start(mission_plan.continue_track(track_id), body)
 
 
 @app.post("/mission/attention/{item_id}/start")
@@ -660,14 +658,14 @@ async def mission_start(item_id: str, body: MissionHandoff = MissionHandoff(),
                         authorization: Optional[str] = Header(None)):
     """Hand a row to an agent: a new chat in the right folder, opened with the row's facts."""
     check_auth(authorization)
-    return await _mission_handoff(item_id, body, None)
+    return await _mission_start(mission_plan.handoff(item_id), body)
 
 
 @app.post("/mission/attention/{item_id}/answer")
 async def mission_answer(item_id: str, body: MissionHandoff, authorization: Optional[str] = Header(None)):
     """Answer a decision. The answer goes to an agent that records it and carries on."""
     check_auth(authorization)
-    return await _mission_handoff(item_id, body, body.text or "")
+    return await _mission_start(mission_plan.handoff(item_id, body.text or ""), body)
 
 
 @app.get("/mission")

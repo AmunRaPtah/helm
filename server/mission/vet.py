@@ -183,7 +183,7 @@ def candidates(data, ws, tracks):
             title = (t["name"] if t else name.replace("-", " ").capitalize()) + ": " + clip(text, 110)
             out.append({"kind": "work", "ref": "ws:" + name + ":" + hashlib.sha1(text.encode()).hexdigest()[:8],
                         "title": title, "org": "", "due": iso(due), "body": clip(text, 700), "url": "", "stage": "",
-                        "importance": "medium", "track": t["id"] if t else None, "at": at, "list": name,
+                        "importance": "medium", "track": t["id"] if t else None, "at": at, "list": name, "project": e.get("project") or "",
                         "context": clip((e.get("state") or {}).get("goal") or "", 240)})
     for s in data["career"]["jobs"]["ladder"]["steps"]:
         left = days_to(s["due"])
@@ -252,7 +252,8 @@ def triage(data, ws, tracks, skip, known, terms):
     def as_row(c):
         row = {k: c.get(k) for k in ("id", "kind", "title", "org", "due", "ref", "stage", "body", "url", "track")}
         if c["kind"] == "work":  # the client shows where the ask came from
-            row.update(list=c.get("list"), context=c.get("context") or "", asked=c.get("at") or None)
+            row.update(list=c.get("list"), context=c.get("context") or "", asked=c.get("at") or None,
+                       project=c.get("project") or "")
         return {**row, "body": clip(c["body"], 700)}
 
     def researched(c):

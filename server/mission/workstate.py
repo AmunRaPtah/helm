@@ -33,6 +33,7 @@ def load():
             continue
         ts = int((r["created_at_epoch"] or 0) / 1000)
         e = out.setdefault(name, {"state": {}, "tasks": {}, "stamps": [], "last": 0})
+        e["project"] = r["project"] or e.get("project") or ""   # where the list is kept
         target = e["tasks"].setdefault(str(f["task"]), {}) if f.get("task") else e["state"]
         for k, v in f.items():
             if v is None:
@@ -52,18 +53,26 @@ def open_tasks(entry):
 def closed(entry):
     if entry["state"].get("status") in ("done", "dropped"):
         return True
-    return bool(entry["tasks"]) and not open_tasks(entry) and not entry["state"].get("needs_user")
+    return bool(entry["tasks"]) and not open_tasks(entry) and not any(entry["state"].get(k) for k in ASK_KEYS)
 
 
 ASK_KEYS = ("needs_user", "open_owner_decisions", "owner_decisions", "pending_decisions", "open_questions")
-_ENUM = re.compile(r"^\(?\d{1,2}[).:]?\s+(?=\S)")
+_ENUM = re.compile(r"^\(?(\d{1,2})[).:]?\s+(?=\S)")
 
 
 def split_asks(value):
     """One entry per ask. Sessions write several in one field, as a list or as
-    '1 this; 2 that' or 'this; that'. A semicolon inside brackets does not split."""
+    '1 this; 2 that' or 'this; that'. A semicolon inside brackets does not split, and
+    leading numbers go only when they count the asks (1, 2, 3), never a date or a quantity."""
+    if isinstance(value, dict):
+        value = value.get("text") or value.get("q") or value.get("ask") or ""
     if isinstance(value, (list, tuple)):
-        parts = [str(v) for v in value if v not in (None, "")]
+        parts = []
+        for v in value:
+            if isinstance(v, dict):
+                v = v.get("text") or v.get("q") or v.get("ask")
+            if v not in (None, ""):
+                parts.append(str(v))
     else:
         parts, depth, cur = [], 0, []
         for ch in str(value or ""):
@@ -75,10 +84,15 @@ def split_asks(value):
             else:
                 cur.append(ch)
         parts.append("".join(cur))
+    parts = [" ".join(p.split()) for p in parts]
+    parts = [p for p in parts if p]
+    nums = [_ENUM.match(p) for p in parts]
+    counted = bool(parts) and all(nums) and [int(m.group(1)) for m in nums] == list(range(1, len(parts) + 1)) and (
+        len(parts) > 1 or bool(re.match(r"^\(?1[).:]", parts[0])))   # a lone "1 March" keeps its number
     out = []
     for part in parts:
-        text = _ENUM.sub("", " ".join(part.split())).strip(" .")
-        if len(text) >= 8 and text not in out:
+        text = (_ENUM.sub("", part) if counted else part).strip(" .")
+        if len(text) >= 3 and text not in out:
             out.append(text)
     return out
 
