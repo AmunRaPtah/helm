@@ -325,7 +325,7 @@ class State:
             self.queues[sid] = []
         self.seed_files(now)
         self.seed_drop(now)
-        self.mission = Mission(now, HOME)
+        self.mission = Mission(now, HOME, self.sessions)
         self.seed_box(now)
 
     # -- events and turns
@@ -395,6 +395,18 @@ class State:
         await self.stream_text(sid, "Done. Watering now keeps a **history** instead of overwriting the last "
                                     "date, and all 7 tests pass.", 2.2)
         self.emit(sid, "usage", input_tokens=9120, output_tokens=486, cost_usd=0.02)
+        self.finish(sid)
+
+    async def carry(self, sid, cwd, reply):
+        """A hand-off from Mission: read what is there, then say where it stands."""
+        await asyncio.sleep(0.8)
+        cid = "call_" + uuid.uuid4().hex[:10]
+        self.emit(sid, "tool_call", call_id=cid, name="Bash",
+                  input=json.dumps({"command": f"ls {cwd}", "description": "See what is already there"}, indent=1))
+        await asyncio.sleep(2.5)
+        self.emit(sid, "tool_result", call_id=cid, output="draft.md\nnotes.md\n", is_error=False)
+        await self.stream_text(sid, reply, 2.0)
+        self.emit(sid, "usage", input_tokens=4310, output_tokens=212, cost_usd=0.01)
         self.finish(sid)
 
     def finish(self, sid):
@@ -1109,6 +1121,97 @@ async def mission_unlink(link_id: str):
 @app.post("/mission/refresh")
 async def mission_refresh():
     return {"ok": True, "building": True}
+
+
+def mission_chat(title: str, cwd: str, text: str, reply: str) -> dict:
+    """Starts the chat a hand-off opens: the first message is already in it and the agent is working."""
+    sid, now = uuid.uuid4().hex[:12], time.time()
+    S.sessions[sid] = {
+        "id": sid, "title": title[:60], "harness": "claude", "profile": None,
+        "model": OPUS, "active_model": OPUS, "model_label": LABELS[OPUS], "cwd": cwd,
+        "state": "starting", "created": now, "updated": now,
+        "last_seq": 0, "native_session_id": None, "tmux": f"hx-{sid}", "host": "box",
+        "category": "General", "title_source": "auto", "pinned": False, "archived": False,
+    }
+    S.events[sid], S.queues[sid] = [], []
+    S.emit(sid, "status", state="starting", detail=None)
+    S.emit(sid, "system", text="runner started")
+    S.emit(sid, "user", text=text, attachments=[], client_id=None, queue_id=None)
+    S.emit(sid, "status", state="running", detail=None)
+    S.tasks[sid] = asyncio.create_task(S.carry(sid, cwd, reply))
+    return S.sessions[sid]
+
+
+@app.get("/mission/plan")
+async def mission_plan():
+    return S.mission.plan()
+
+
+@app.get("/mission/search")
+async def mission_search(q: str = "", limit: int = 40):
+    return S.mission.search(q, notebook_seed.notebook.search(q).get("hits", []))
+
+
+def calendar_links(request: Request) -> dict:
+    host = request.headers.get("host") or "127.0.0.1"
+    path = f"/mission/calendar.ics?key={S.mission.calendar_key}"
+    return {"url": f"http://{host}{path}", "webcal": f"webcal://{host}{path}"}
+
+
+@app.get("/mission/calendar")
+async def mission_calendar(request: Request):
+    return calendar_links(request)
+
+
+@app.post("/mission/calendar/reset")
+async def mission_calendar_reset(request: Request):
+    S.mission.calendar_key = uuid.uuid4().hex[:12]
+    return calendar_links(request)
+
+
+@app.post("/mission/attention/{item_id}/start")
+async def mission_start(item_id: str):
+    row = S.mission.row(item_id)
+    if not row:
+        raise HTTPException(404, "that item is no longer on the list")
+    have = (S.mission.chats.get(item_id) or {}).get("sid")
+    if have in S.sessions:
+        return {"ok": True, "existing": True, "session": S.sessions[have]}
+    meta = mission_chat(row["title"], S.mission.folder(row), S.mission.prompt(row),
+                        "The draft is nearly there. I have filled in what was missing and checked it against the "
+                        "rules. **One thing is left for you:** read the last paragraph, then I will send it.")
+    S.mission.hand(item_id, meta["id"], row["title"])
+    return {"ok": True, "existing": False, "session": meta}
+
+
+@app.post("/mission/attention/{item_id}/answer")
+async def mission_answer(item_id: str, request: Request):
+    row = S.mission.row(item_id)
+    answer = " ".join(str((await body(request)).get("text") or "").split())
+    if not row:
+        raise HTTPException(404, "that item is no longer on the list")
+    if not answer:
+        raise HTTPException(400, "the answer is empty")
+    meta = mission_chat(row["title"], S.mission.folder(row), S.mission.prompt(row, answer),
+                        "Noted. I have recorded your answer in the work state and I am carrying on with the next step.")
+    S.mission.hand(item_id, meta["id"], row["title"], answer)
+    return {"ok": True, "existing": False, "session": meta}
+
+
+@app.post("/mission/tracks/{track_id}/start")
+async def mission_track_start(track_id: str):
+    track = S.mission.track(track_id)
+    if not track:
+        raise HTTPException(404, "no such track")
+    have = S.sessions.get((S.mission.chats.get("t:" + track_id) or {}).get("sid"))
+    if have and have["state"] in ("running", "starting"):
+        return {"ok": True, "existing": True, "session": have}
+    text = (f"Please carry on with {track['name']}. Where it stands: {track['reason']}. "
+            f"Next step: {track['next'] or 'work out what comes next'}. Do that step and tell me what is left.")
+    meta = mission_chat(track["name"], track["path"], text,
+                        "I have read the notes and the last results. Starting on the next step now.")
+    S.mission.hand("t:" + track_id, meta["id"], track["name"])
+    return {"ok": True, "existing": False, "session": meta}
 
 
 @app.post("/mission/attention/{item_id}/{action}")
