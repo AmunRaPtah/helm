@@ -42,6 +42,7 @@ BLOCKERS = [(name, re.compile(rx, re.I)) for name, rx in (
     ("Decision", r"\bdecide\b|\bdecision\b|\bconfirm\b|\bapprove\b|\bchoose\b|sign.?off"),
 )]
 
+TRACK = "t:"       # key in state.json `chats` for a chat that continues a track
 _lock = threading.Lock()
 _starting = set()   # row ids with a chat being created
 
@@ -110,6 +111,8 @@ def full(graph: bool = False) -> dict:
     d = mission.full(graph=graph)
     chats = mission._state().get("chats", {})
     d["attention"] = [decorate(a, chats) for a in d.get("attention", [])]
+    d["projects"] = [{**p, "chat": _chat((chats.get(TRACK + str(p.get("id"))) or {}).get("sid"))}
+                     for p in d.get("projects", [])]
     return d
 
 
@@ -324,6 +327,38 @@ def handoff(item_id: str, answer: str = None) -> dict:
         _starting.add(item_id)
     return {"ok": True, "text": _prompt(row, d, answer or ""), "cwd": _cwd(row, d),
             "title": row.get("title") or "", "answer": answer}
+
+
+def continue_track(track_id: str) -> dict:
+    """What a chat that picks a track up should be: as handoff(), keyed by the track."""
+    d = mission._load()
+    t = next((p for p in d.get("projects", []) if p.get("id") == track_id), None)
+    if not t:
+        return {"ok": False, "error": "no such track", "code": 404}
+    key = TRACK + track_id
+    with _lock:
+        if key in _starting:
+            return {"ok": False, "error": "a chat for this is already starting", "code": 409}
+        have = (mission._state().get("chats", {}).get(key) or {}).get("sid")
+        meta = sessionio.read_meta_cached(have) if have else None
+        if meta and meta.get("state") in ("running", "starting"):
+            return {"ok": True, "session": have, "key": key}   # one agent on a track at a time
+        _starting.add(key)
+    lines = ["Pick up %s from Mission." % t.get("name")]
+    for label, value in (("What it is", t.get("field") or t.get("desc")), ("Goal", t.get("desc") if t.get("field") else ""),
+                         ("Where it stands", "%s. %s" % (t.get("status"), t.get("reason") or "")),
+                         ("Stage", t.get("stage")), ("Next step", t.get("next")), ("Milestone due", _when(t.get("due"))),
+                         ("Waiting on me", "; ".join(n.get("text") or "" for n in t.get("needs") or [])),
+                         ("Work-state lists", ", ".join(t.get("lists") or []))):
+        if value and str(value).strip(" ."):
+            lines.append("%s: %s" % (label, str(value).strip()))
+    lines += ["",
+              "Read the work state and the latest notes for this track first. Then do the next step as far as it "
+              "goes without me, keep the work state current, and end with one line on what moved and what, if "
+              "anything, now waits on me."]
+    cwd = next((p for p in t.get("paths") or [] if Path(p).is_dir()), None) or \
+        (t.get("path") if t.get("path") and Path(t["path"]).is_dir() else str(HOME))
+    return {"ok": True, "text": "\n".join(lines), "cwd": cwd, "title": t.get("name") or "", "answer": None, "key": key}
 
 
 def record(item_id: str, sid, title: str = "", answer: str = None) -> dict:

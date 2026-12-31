@@ -406,6 +406,11 @@ overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
 - `POST /mission/attention/{id}/answer` `{text, harness?, model?}`: answer a decision. Starts a chat that records
   the answer in the work state and carries on, and takes the row off the list. Returns as `start`. 400 on an
   empty answer.
+- `POST /mission/tracks/{id}/start` `{harness?, model?}`: put an agent on a track. Starts a chat in the track's
+  folder that states where the track stands and its next step, and asks the agent to do that step. Returns as
+  `start`. While that chat is running the same call returns it with `existing: true`; once it has finished, the
+  next call starts a new one. Each track in `GET /mission` carries `chat` (null or the chat object), and the chat
+  shows in `plan.agents` with `item` set to `t:<track id>`.
 - `GET /mission/search?q=&limit=40`: `{q, hits: [{type: todo|decision|track|opp|paper|dossier|held|note|source,
   title, id?, sub?, due?, url?, path?, folder?, track?, area?, book?}]}`. Every word must match. Best first.
 - `GET /mission/calendar`: `{url, webcal}`, the address of a calendar feed of dated rows and track milestones.

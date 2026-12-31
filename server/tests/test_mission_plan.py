@@ -141,6 +141,20 @@ class Plan(unittest.TestCase):
         self.assertEqual(p["decisions"], [])
         self.assertEqual([a["answer"] for a in p["agents"]], ["Yes, send it"])
 
+    def test_a_track_gets_one_running_agent(self):
+        self.assertEqual(mission_plan.continue_track("nope")["code"], 404)
+        job = mission_plan.continue_track("t")
+        self.assertIn("Pick up Example track from Mission.", job["text"])
+        self.assertIn("Next step: Seal the plan", job["text"])
+        self.assertEqual(mission_plan.continue_track("t")["code"], 409)
+        mission_plan.record(job["key"], "sidt", job["title"])
+        self.metas["sidt"] = {"state": "running", "title": "Track", "updated": time.time()}
+        self.assertEqual(mission_plan.continue_track("t")["session"], "sidt")
+        self.assertEqual(mission_plan.full()["projects"][0]["chat"]["state"], "running")
+        self.assertEqual([a["title"] for a in mission_plan.plan()["agents"]], ["Example track"])
+        self.metas["sidt"]["state"] = "idle"            # finished: the next tap starts a new chat
+        self.assertIn("text", mission_plan.continue_track("t"))
+
     def test_old_finished_chats_drop_off(self):
         mission.STATE.write_text(json.dumps({"chats": {i(1): {"sid": "old", "at": 1}}}))
         self.metas["old"] = {"state": "idle", "title": "x", "updated": time.time() - 30 * 86400}

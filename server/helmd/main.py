@@ -635,6 +635,26 @@ async def _mission_handoff(item_id: str, body: MissionHandoff, answer: Optional[
     return {"ok": True, "existing": False, "session": meta}
 
 
+@app.post("/mission/tracks/{track_id}/start")
+async def mission_track_start(track_id: str, body: MissionHandoff = MissionHandoff(),
+                              authorization: Optional[str] = Header(None)):
+    """Put an agent on a track's next step. One running chat per track."""
+    check_auth(authorization)
+    job = mission_plan.continue_track(track_id)
+    if not job["ok"]:
+        raise HTTPException(job.get("code", 400), job["error"])
+    if job.get("session"):
+        return {"ok": True, "existing": True, "session": _public(sessionio.read_meta(job["session"]))}
+    try:
+        meta = await _create_session({"harness": body.harness, "model": body.model, "cwd": job["cwd"],
+                                      "text": job["text"]})
+    except BaseException:
+        mission_plan.record(job["key"], None)
+        raise
+    mission_plan.record(job["key"], meta["id"], job["title"])
+    return {"ok": True, "existing": False, "session": meta}
+
+
 @app.post("/mission/attention/{item_id}/start")
 async def mission_start(item_id: str, body: MissionHandoff = MissionHandoff(),
                         authorization: Optional[str] = Header(None)):
