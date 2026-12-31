@@ -13,6 +13,7 @@ enum MissionRoute: Hashable {
     case graph(String?)             // graph node to start on
     case research
     case held
+    case later                      // to-dos past this week
     case folder(String)             // box path, opened in the Files browser
     case notebook
     case book(String)               // NotebookBook.id
@@ -58,6 +59,36 @@ final class MissionNav {
     static func copy(_ text: String) {
         UIPasteboard.general.string = text
         HelmToast.success("Copied")
+    }
+
+    /// Opens a chat the way the Chats list does after creating one.
+    func openChat(_ id: String) {
+        Haptics.tap()
+        HelmRouter.shared.openChat(id)
+    }
+
+    /// Hands a to-do to an agent and opens the chat, or opens the chat it already has.
+    func handOff(_ item: AttentionItem, store: AppStore) {
+        if let chat = item.chat { return openChat(chat.id) }
+        Haptics.tap()
+        let api = store.api
+        Task {
+            guard let s = await MissionStore.shared.handOff(item, api: api) else { return }
+            store.upsert(s)
+            HelmRouter.shared.openChat(s.id)
+        }
+    }
+
+    /// Puts an agent on a track's next step and opens the chat, or opens the one still working.
+    func continueTrack(_ track: MissionTrack, store: AppStore) {
+        if let chat = track.chat, chat.isWorking { return openChat(chat.id) }
+        Haptics.tap()
+        let api = store.api
+        Task {
+            guard let s = await MissionStore.shared.continueTrack(track, api: api) else { return }
+            store.upsert(s)
+            HelmRouter.shared.openChat(s.id)
+        }
     }
 }
 
@@ -113,6 +144,13 @@ enum MissionStyle {
     }
 
     static func needYou(_ n: Int) -> String { n == 1 ? "1 needs you" : "\(n) need you" }
+
+    /// Minutes as "45 min", "2 h" or "2 h 20 min".
+    static func span(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        if h == 0 { return "\(m) min" }
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
+    }
 
     static func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
         "\(n) \(n == 1 ? one : many ?? one + "s")"

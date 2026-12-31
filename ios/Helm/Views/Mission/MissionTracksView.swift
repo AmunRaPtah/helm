@@ -98,6 +98,7 @@ struct MissionTracksView: View {
 
 /// A track in a list: how it is going and why, with twelve weeks of activity.
 struct TrackRow: View {
+    @Environment(AppStore.self) private var store
     @Environment(MissionNav.self) private var nav
     let track: MissionTrack
 
@@ -110,6 +111,9 @@ struct TrackRow: View {
                         .foregroundStyle(HelmColor.textPrimary)
                         .lineLimit(1)
                     LiveBadges(live: track.live, compact: true)
+                    if track.chat?.isWorking == true {
+                        PulseDot(color: HelmColor.lime, size: 6).accessibilityLabel("Agent working")
+                    }
                     Spacer(minLength: HelmSpace.sm)
                     WeekBars(weeks: track.weeks, height: 18, spacing: 2, noun: "updates")
                         .frame(width: 64)
@@ -146,6 +150,13 @@ struct TrackRow: View {
             }
         }
         .contextMenu {
+            Button { nav.continueTrack(track, store: store) } label: {
+                if track.chat?.isWorking == true {
+                    Label("Open chat", systemImage: "bubble.left")
+                } else {
+                    Label("Continue with agent", systemImage: "arrow.up.forward")
+                }
+            }
             Button { nav.push(.graph("p:" + track.id)) } label: {
                 Label("Show in graph", systemImage: "point.3.connected.trianglepath.dotted")
             }

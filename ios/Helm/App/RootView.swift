@@ -21,7 +21,7 @@ struct RootView: View {
                     .tag(HelmTab.chats)
                 MissionView()
                     .tabItem { Label("Mission", systemImage: "scope") }
-                    .badge(mission.urgent)
+                    .badge(mission.badge)
                     .tag(HelmTab.mission)
                 DropView()
                     .tabItem { Label("Drop", systemImage: "paperplane") }

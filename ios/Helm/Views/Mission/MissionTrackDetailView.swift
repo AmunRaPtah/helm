@@ -18,6 +18,7 @@ struct MissionTrackDetailView: View {
                         HelmErrorCard(message: e, retry: { await mission.loadFull(store.api) })
                     }
                     TrackHeaderCard(track: t, stages: mission.data?.stages ?? []).fadeSlideIn()
+                    agent(t)
                     if !t.needs.isEmpty { TrackNeedsCard(needs: t.needs) }
                     TrackActivityCard(track: t)
                     TrackConnectionsCard(nodeId: "p:" + t.id, graph: mission.graph)
@@ -51,11 +52,38 @@ struct MissionTrackDetailView: View {
         }
     }
 
+    /// Puts an agent on the next step. While one is working, the button opens its chat instead.
+    @ViewBuilder private func agent(_ t: MissionTrack) -> some View {
+        let busy = mission.sending.contains("t:" + t.id)
+        let working = t.chat?.isWorking ?? false
+        VStack(alignment: .leading, spacing: HelmSpace.sm) {
+            if let chat = t.chat { AgentState(chat: chat).padding(.horizontal, HelmSpace.xs) }
+            Button { nav.continueTrack(t, store: store) } label: {
+                Label(working ? "Open chat" : "Continue with agent",
+                      systemImage: working ? "bubble.left" : "arrow.up.forward")
+                    .opacity(busy ? 0 : 1)
+                    .overlay { if busy { ProgressView().controlSize(.small) } }
+            }
+            .buttonStyle(HelmPrimaryButtonStyle())
+            .disabled(busy)
+            .accessibilityIdentifier("track-continue")
+            if let chat = t.chat, !working {
+                Button { nav.openChat(chat.id) } label: {
+                    Label("Open the last chat", systemImage: "bubble.left").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(HelmSecondaryButtonStyle())
+                .accessibilityIdentifier("track-last-chat")
+            }
+        }
+    }
+
     @ViewBuilder private func actions(_ t: MissionTrack) -> some View {
         if let first = t.paths.first {
             VStack(spacing: HelmSpace.sm) {
-                Button { nav.startChat(in: first) } label: { Label("New chat here", systemImage: "plus.bubble") }
-                    .buttonStyle(HelmPrimaryButtonStyle())
+                Button { nav.startChat(in: first) } label: {
+                    Label("New chat here", systemImage: "plus.bubble").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(HelmSecondaryButtonStyle())
                 ForEach(t.paths, id: \.self) { p in
                     Button { nav.openFolder(p) } label: {
                         Label(t.paths.count == 1 ? "Open folder" : (p as NSString).lastPathComponent,

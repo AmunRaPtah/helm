@@ -71,6 +71,9 @@ struct AttentionSheet: View {
                 }
                 if let m = item.effort, m > 0 { HelmTag(text: Fmt.duration(m * 60), systemImage: "clock") }
             }
+            if item.verdict == nil {
+                if let chat = item.chat { AgentState(chat: chat) } else { WhoTag(item: item) }
+            }
         }
     }
 
@@ -92,8 +95,19 @@ struct AttentionSheet: View {
     private var track: MissionTrack? { item.track.flatMap { mission.data?.track($0) } }
 
     @ViewBuilder private var places: some View {
-        if item.link != nil || opp != nil || track != nil {
+        if item.verdict == nil || item.link != nil || opp != nil || track != nil {
             VStack(spacing: HelmSpace.sm) {
+                if item.verdict == nil {
+                    Button {
+                        // Read now: the sheet is gone by the time the chat opens.
+                        let n = nav, s = store
+                        n.leaveDetail { n.handOff(item, store: s) }
+                    } label: {
+                        place(item.chat == nil ? "Hand to agent" : "Open chat",
+                              item.chat == nil ? "arrow.up.forward" : "bubble.left")
+                    }
+                    .accessibilityIdentifier("attention-hand")
+                }
                 if let url = item.link {
                     Link(destination: url) { place("Open link", "safari") }
                 }
@@ -141,7 +155,7 @@ struct AttentionSheet: View {
         HStack(spacing: HelmSpace.sm) {
             if item.verdict != nil {
                 Button { act { await mission.keep(item, api: $0) } } label: {
-                    Label("Move to Needs you", systemImage: "arrow.up")
+                    Label("Move to your list", systemImage: "arrow.up")
                 }
                 .buttonStyle(HelmPrimaryButtonStyle())
                 .accessibilityIdentifier("attention-keep")
@@ -251,7 +265,7 @@ struct MissionHeldView: View {
                         .tint(HelmColor.raised)
                 }
                 .contextMenu {
-                    Button { keep(item) } label: { Label("Move to Needs you", systemImage: "arrow.up") }
+                    Button { keep(item) } label: { Label("Move to your list", systemImage: "arrow.up") }
                     Button { MissionNav.copy(item.title) } label: { Label("Copy title", systemImage: "doc.on.doc") }
                 }
                 .helmRow()
