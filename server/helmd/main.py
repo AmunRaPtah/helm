@@ -18,7 +18,7 @@ from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
 
-from . import adapters, box, catalog, config, control, drop, files, mission, notebook_ai, notebook_api, pc, previews, reaper, sessionio, titles
+from . import adapters, box, catalog, config, control, drop, files, mission, mission_plan, notebook_ai, notebook_api, pc, previews, reaper, sessionio, titles
 from .harnesses import HARNESS_IDS, get_harnesses
 from .idgen import new_id
 
@@ -195,7 +195,11 @@ def _build_session_list() -> list:
 @app.post("/sessions")
 async def create_session(request: Request, authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    body = await request.json()
+    return await _create_session(await request.json())
+
+
+async def _create_session(body: dict) -> dict:
+    """A new chat, with its first message when `text` is given. Mission uses it too."""
     harness = body.get("harness")
     if harness not in HARNESS_IDS:
         raise HTTPException(400, f"unknown harness {harness!r}")
@@ -567,7 +571,83 @@ def quota(authorization: Optional[str] = Header(None)):
 @app.get("/mission/summary")
 def mission_summary(authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    return mission.summary()
+    return mission_plan.summary()
+
+
+@app.get("/mission/plan")
+def mission_today(authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission_plan.plan()
+
+
+@app.get("/mission/search")
+def mission_search(q: str = Query(""), limit: int = Query(40), authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return mission_plan.search(q[:200], limit)
+
+
+def _calendar_links(request: Request, key: str) -> dict:
+    host = request.headers.get("host") or "%s:%s" % (request.url.hostname, request.url.port)
+    path = "/mission/calendar.ics?key=" + key
+    return {"url": "%s://%s%s" % (request.url.scheme, host, path), "webcal": "webcal://%s%s" % (host, path)}
+
+
+@app.get("/mission/calendar")
+def mission_calendar(request: Request, authorization: Optional[str] = Header(None)):
+    """Where a calendar app can subscribe. The address carries its own key, not the token."""
+    check_auth(authorization)
+    return _calendar_links(request, mission_plan.calendar_key())
+
+
+@app.post("/mission/calendar/reset")
+def mission_calendar_reset(request: Request, authorization: Optional[str] = Header(None)):
+    check_auth(authorization)
+    return _calendar_links(request, mission_plan.calendar_key(reset=True))
+
+
+@app.get("/mission/calendar.ics")
+def mission_calendar_feed(key: str = Query("")):
+    if not mission_plan.calendar_ok(key):
+        raise HTTPException(403, "bad calendar key")
+    return Response(mission_plan.calendar(), media_type="text/calendar; charset=utf-8",
+                    headers={"Cache-Control": "no-store"})
+
+
+class MissionHandoff(BaseModel):
+    harness: str = "claude"
+    model: Optional[str] = None
+    text: Optional[str] = None
+
+
+async def _mission_handoff(item_id: str, body: MissionHandoff, answer: Optional[str]) -> dict:
+    job = mission_plan.handoff(item_id, answer)
+    if not job["ok"]:
+        raise HTTPException(job.get("code", 400), job["error"])
+    if job.get("session"):
+        return {"ok": True, "existing": True, "session": _public(sessionio.read_meta(job["session"]))}
+    try:
+        meta = await _create_session({"harness": body.harness, "model": body.model, "cwd": job["cwd"],
+                                      "text": job["text"]})
+    except BaseException:
+        mission_plan.record(item_id, None)
+        raise
+    mission_plan.record(item_id, meta["id"], job["title"], job.get("answer"))
+    return {"ok": True, "existing": False, "session": meta}
+
+
+@app.post("/mission/attention/{item_id}/start")
+async def mission_start(item_id: str, body: MissionHandoff = MissionHandoff(),
+                        authorization: Optional[str] = Header(None)):
+    """Hand a row to an agent: a new chat in the right folder, opened with the row's facts."""
+    check_auth(authorization)
+    return await _mission_handoff(item_id, body, None)
+
+
+@app.post("/mission/attention/{item_id}/answer")
+async def mission_answer(item_id: str, body: MissionHandoff, authorization: Optional[str] = Header(None)):
+    """Answer a decision. The answer goes to an agent that records it and carries on."""
+    check_auth(authorization)
+    return await _mission_handoff(item_id, body, body.text or "")
 
 
 @app.get("/mission")
