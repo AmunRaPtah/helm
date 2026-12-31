@@ -6,13 +6,14 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import urllib.parse
 from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile, File, Form, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from pydantic import BaseModel
@@ -148,14 +149,32 @@ def harnesses(authorization: Optional[str] = Header(None)):
     return get_harnesses()
 
 
+_list_lock = threading.Lock()
+_list_last = (0.0, b"")  # when the newest finished build started, its JSON
+
+
 @app.get("/sessions")
 def list_sessions(authorization: Optional[str] = Header(None)):
+    """Calls that arrive during a build share the next one. Building per call let
+    timed-out clients pile up retries until helmd answered nothing (2026-12-27)."""
+    global _list_last
     check_auth(authorization)
+    arrived = time.monotonic()
+    with _list_lock:
+        # Only a build started after this call arrived is sure to be current for it.
+        if _list_last[0] < arrived:
+            started = time.monotonic()
+            _list_last = (started, JSONResponse(_build_session_list()).body)
+        body = _list_last[1]
+    return Response(body, media_type="application/json")
+
+
+def _build_session_list() -> list:
     out = []
     if config.SESSIONS_DIR.exists():
         live = tmux_live_runners()
         for d in config.SESSIONS_DIR.iterdir():
-            meta = sessionio.read_meta(d.name)
+            meta = sessionio.read_meta_cached(d.name)
             if meta:
                 m = _reconcile(meta, live, "runner is not running")
                 # The list is loaded often; per-chat slash-command lists made up ~90%
@@ -181,6 +200,9 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     if harness not in HARNESS_IDS:
         raise HTTPException(400, f"unknown harness {harness!r}")
     hx = next(h for h in get_harnesses() if h["id"] == harness)
+    if harness == "pc" and not hx["available"]:
+        # The list shows the last check, and a busy link can fail one.
+        hx["available"] = await asyncio.to_thread(pc.online, 5)
     if not hx["available"]:
         raise HTTPException(400, f"{hx['name']} is not available right now")
     # Every chat gets a definite model, so it can always be shown.

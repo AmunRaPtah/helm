@@ -19,6 +19,8 @@ struct HarnessUsage: Hashable {
     var blocked: Bool
 
     var weekly: Window? { windows.first { $0.id == "week" } }
+    /// The rolling 5-hour window.
+    var session: Window? { windows.first { $0.id == "session" } }
 
     init(json: JSONValue) {
         windows = (json["windows"]?.array ?? []).compactMap { w in

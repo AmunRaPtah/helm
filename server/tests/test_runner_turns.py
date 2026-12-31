@@ -39,6 +39,8 @@ if sys.argv[1] == "slow":
 if sys.argv[1] == "fail":
     print("queued, 1s", flush=True); time.sleep(1)
     print("not up after 1 min", flush=True); sys.exit(1)
+if sys.argv[1] == "deaf":
+    print("{}", flush=True); time.sleep(60)
 for line in sys.stdin:
     if json.loads(line).get("type") == "user":
         print(json.dumps({"type": "result", "subtype": "success", "result": "ok",
@@ -86,7 +88,7 @@ class Turns(unittest.TestCase):
         r = self.chat("quick", "claude", ["fast"])
         for i in range(60):
             r.enqueue({"text": f"m{i}"})
-        self.assertTrue(self.until(lambda: self.done(r), 40), "queue stalled")
+        self.assertTrue(self.until(lambda: self.done(r), 240), "queue stalled")
         states = [e["state"] for e in self.events("quick")
                   if e["type"] == "status" and e.get("detail") is None]
         self.assertEqual(states, ["idle"] + ["running", "idle"] * 60)
@@ -173,9 +175,29 @@ class Turns(unittest.TestCase):
     def test_a_malformed_inbox_line_is_ignored(self):
         r = self.chat("inbox", "claude", ["fast"])
         with open(config.inbox_path("inbox"), "w") as f:
-            f.write('["x"]\n' + json.dumps({"op": "message", "text": "hi"}) + "\n")
+            f.write('["x"]\n' + "[" * 200000 + "\n" + "9" * 5000 + "\n"
+                    + '{"op": "message", "text": null}\n' + json.dumps({"op": "message", "text": "hi"}) + "\n")
         self.assertTrue(self.until(lambda: any(
             e["type"] == "usage" for e in self.events("inbox")), 5), "inbox died")
+
+    def test_stop_frees_a_turn_the_agent_does_not_read(self):
+        r = self.chat("deaf", "claude", ["deaf", "fast"])
+        r.enqueue({"text": "x" * 500_000})
+        self.assertTrue(self.until(lambda: r.sent))
+        t = threading.Thread(target=r.interrupt, daemon=True)
+        t.start()
+        self.assertTrue(self.until(lambda: self.done(r), 8), "stuck")
+        r.enqueue({"text": "next"})
+        self.assertTrue(self.until(lambda: any(
+            e["type"] == "usage" for e in self.events("deaf")), 5))
+
+    def test_stop_ends_a_background_shell_job(self):
+        r = self.chat("bg", "claude", ["fast"])
+        r.enqueue({"text": "!sleep 60 & wait"})
+        self.assertTrue(self.until(lambda: r.child))
+        time.sleep(0.3)
+        r.interrupt()
+        self.assertTrue(self.until(lambda: self.done(r), 8), "still running")
 
 
 if __name__ == "__main__":

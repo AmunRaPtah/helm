@@ -1000,13 +1000,16 @@ function renderHead() {
   renderCard();
 }
 
-/** Weekly allowance used by this chat's agent, or why there is none to show. */
+/** 5-hour and weekly allowance used by this chat's agent, or why there is none to show. */
 function renderUsage(c) {
   const p = store.usage[c.session.harness], u = c.usage;
-  const week = p && !p.blocked && (p.windows || []).find((w) => w.id === "week");
-  const text = week ? `Weekly ${Math.round(week.used * 100)}%` : (p && p.note) || "";
+  const shown = p && !p.blocked ? [["session", "5h"], ["week", "Week"]].flatMap(([id, label]) => {
+    const w = (p.windows || []).find((x) => x.id === id);
+    return w ? [{ used: w.used, text: `${label} ${Math.round(w.used * 100)}%` }] : [];
+  }) : [];
+  const text = shown.map((w) => w.text).join(" · ") || (p && p.note) || "";
   ui.usage.classList.toggle("hidden", !text);
-  ui.usage.classList.toggle("warn", !!(p && p.blocked) || !!(week && week.used >= 0.8));
+  ui.usage.classList.toggle("warn", !!(p && p.blocked) || shown.some((w) => w.used >= 0.8));
   ui.usage.replaceChildren(icon("pulse"), h("span", { class: "num" }, text));
   ui.usage.title = [
     ...((p && p.windows) || []).map((w) => `${w.name}: ${Math.round(w.used * 100)}% used${w.resets_at ? `, resets ${whenLong(w.resets_at)}` : ""}`),

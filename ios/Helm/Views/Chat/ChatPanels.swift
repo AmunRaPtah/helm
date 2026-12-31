@@ -34,7 +34,7 @@ struct ComposerChip<Leading: View>: View {
     }
 }
 
-/// Weekly allowance used by an agent, or why there is none to show.
+/// 5-hour and weekly allowance used by an agent, or why there is none to show.
 struct UsageChip: View {
     let harness: String
     @Environment(AppStore.self) private var store
@@ -50,14 +50,18 @@ struct UsageChip: View {
                 ComposerChip(text: u.note ?? "Out of credit", tint: HelmColor.warning, opens: false) {
                     Image(systemName: "exclamationmark.triangle.fill")
                 }
-            } else if let w = u?.weekly {
-                ComposerChip(text: "Weekly \(w.percent)%", opens: false) {
-                    HelmRing(value: w.used, size: 14, lineWidth: 2.5, tint: Self.tint(w.used))
+            } else if let u, let w = u.weekly {
+                // The ring follows whichever window is closest to running out.
+                let peak = max(w.used, u.session?.used ?? 0)
+                ComposerChip(text: u.session.map { "5h \($0.percent)% · Week \(w.percent)%" } ?? "Week \(w.percent)%",
+                             opens: false) {
+                    HelmRing(value: peak, size: 14, lineWidth: 2.5, tint: Self.tint(peak))
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Weekly usage, \(w.percent) percent used")
+                .accessibilityLabel((u.session.map { "5-hour usage, \($0.percent) percent used. " } ?? "")
+                                    + "Weekly usage, \(w.percent) percent used")
             } else {
-                ComposerChip(text: u?.note ?? "Weekly usage unavailable", tint: HelmColor.textSecondary, opens: false) {
+                ComposerChip(text: u?.note ?? "Usage unavailable", tint: HelmColor.textSecondary, opens: false) {
                     Image(systemName: "gauge.with.dots.needle.33percent")
                 }
             }
