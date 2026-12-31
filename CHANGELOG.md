@@ -10,7 +10,14 @@ was already released.
 
 Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for breaking changes.
 
-## iOS 1.11.0 (2026-12-27)
+## iOS 1.11.0 (2026-12-31)
+- New: **Mission opens on Today.** A short focus list of what is due now, then this week and later, instead of one long list. The top line says how much is due, how many decisions wait and how many agents are working.
+- New: **every to-do says who it is for.** "Agent can take this", or "Only you" with what is in the way: a video, a referee, a sign-in, a payment, a test, your own words.
+- New: **Hand to agent.** One tap starts a chat in the right folder with everything Mission knows about the item, and the row then shows that chat working or finished. A track has the same button to continue its next step.
+- New: **Decisions.** Everything a session recorded as waiting on you is one list. Answer with Yes, No or a line of text; the answer goes to an agent that records it and carries on.
+- New: **Agenda, What moved and Pace** on the Mission home: the next three weeks by day, the last 48 hours of work and submissions, and how the application and job campaigns are going against their goals.
+- New: **search Mission**: to-dos, decisions, tracks, applications, jobs, papers and notes in one field.
+- New: **Subscribe in Calendar** puts deadlines and track milestones in your phone's calendar.
 - New: **Mission is rebuilt around your work.** Projects are research and development only, sorted into Research, Publications and Ventures. Each shows whether it is moving, drifting or waiting on you, and the evidence for that.
 - New: **Notebook.** Notebooks with sections, quick notes, checklists, pinning, search and a 30-day trash. Notes save by themselves, work offline, and ask before replacing text changed on another device.
 - New: **ask your notebook.** Add PDFs, Word files, web pages or pasted text, then ask a question. Each answer links to the passages it used. Summaries cover a source or a whole notebook.
@@ -20,8 +27,15 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - Change: **to-dos are researched before they appear.** Each says why it matters and what to do next. The rest wait under Held back with the reason.
 - Change: disk space and other box details are gone from Mission; they live in Box.
 
-## Windows 2.6.0 (2026-12-27)
-- New: the same Mission and Notebook as iOS 1.11.0.
+## Windows 2.6.0 (2026-12-31)
+- New: the same Mission and Notebook as iOS 1.11.0: Today, who each to-do is for, Hand to agent, Decisions, Agenda, What moved, Pace, search and the calendar address.
+
+## Server (helmd) 2026-12-31, Mission
+- New: `GET /mission/plan` (Today in one call), `GET /mission/search`, and a calendar feed with its own key at `/mission/calendar.ics`.
+- New: `POST /mission/attention/{id}/start` and `/answer`, and `POST /mission/tracks/{id}/start`, open an agent chat for a to-do, a decision or a track and remember it. One chat per row; nothing starts when `state.json` is damaged or the agent does not take the first message.
+- New: each to-do carries `who`, `blocker` and `chat`. Asks that sessions leave in work state (`needs_user`, `open_owner_decisions`, `pending_decisions`, `open_questions`) become one decision row each.
+- Change: the Mission build takes about 11 seconds, down from about 35.
+- Fix: Stop reaches a `!command` that is still starting and an agent that has stopped reading; a busy link to the PC no longer shows it as offline.
 
 ## Server (helmd) 2026-12-27, Mission and Notebook
 - New: Mission data version 3 with tracks, evidence, pipeline, careers and a graph. What counts as a project is set in `~/.helm/mission/tracks.json`.
