@@ -148,16 +148,22 @@ struct ComposerView: View {
         }
     }
 
-    /// Commands, the model answering and the week's allowance, always in view.
+    /// Commands, the model answering and the 5-hour and weekly allowance, always in view.
     private var strip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if !model.isExited {
                     Button { Haptics.tap(); open(.commands) } label: {
-                        ComposerChip(text: "Commands", opens: false) {
-                            Text("/").font(HelmFont.mono(.caption, weight: .bold)).foregroundStyle(HelmColor.lime)
-                        }
+                        // Just the slash, so model and usage fit without scrolling.
+                        Text("/")
+                            .font(HelmFont.mono(.caption, weight: .bold))
+                            .foregroundStyle(HelmColor.lime)
+                            .frame(width: 32, height: 32)
+                            .background(HelmColor.raised, in: Circle())
+                            .overlay(Circle().strokeBorder(HelmColor.line, lineWidth: 1))
+                            .contentShape(Rectangle().inset(by: -6))
                     }
+                    .accessibilityLabel("Commands")
                     .accessibilityIdentifier("chat-commands")
                 }
                 Button { Haptics.tap(); open(canSwitch ? .models : .info) } label: {

@@ -15,16 +15,22 @@ Versions are `MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
 - New: **the new-chat page starts with your message.** Pick an agent, a model and a folder, then send. Permission and profile settings are gone from the app.
 - New: agents are **Claude Code, Claude Code PC, DS and khermes**. Chats made with older agents still open.
 - New: **pick the model** when you start a chat and change it at any time from the chat's header. The list comes from the server: Opus 5.6, Fable 5.2, Sonnet 5.6 and Haiku 5.5 for Claude, V4 Flash and V4 Pro for DS.
-- New: **every chat shows its model and weekly usage.** Tap for the reset time and what this chat used. DS shows its balance, khermes its GPU hours.
+- New: **every chat shows its model, 5-hour usage and weekly usage** above the message field. Tap for the reset time and what this chat used. DS shows its balance, khermes its GPU hours.
 - New: **commands menu.** Every slash command the agent supports is a tap away, with its description. Typing `/` filters the same list.
 - Fix: **slash commands other than /clear work.** Their output appears in the chat.
 - New: pin, archive, duplicate and permanently delete chats. Messages that were not confirmed survive closing the app and are never sent twice.
 - Fix: the turn timer no longer counts from the previous turn after a reconnect.
 - Fix: the thread no longer goes blank after sending with the keyboard open, and the Chats title no longer stays on top of the rows.
 
+## Windows 2.5.1 (2026-12-31)
+- New: the chat header shows 5-hour usage next to weekly usage.
+
 ## Windows 2.5.0 (2026-12-27)
 - New: the same new-chat page, four agents, model switching, commands menu and usage display as iOS 1.10.0.
 - Change: permission and profile settings are gone. The chat header fits narrow windows.
+
+## Server (helmd) 2026-12-31
+- Fix: Claude usage also follows terminal sessions on the box, so it no longer reads 0% after a reset until the next Helm chat. The PC shows the same numbers when it is on the same account.
 
 ## Server (helmd) 2026-12-27
 - New: `catalog.py` serves each agent's models, commands and usage. New `GET /usage`, and `PATCH /sessions/{id}` takes `model`.
