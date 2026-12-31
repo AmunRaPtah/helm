@@ -462,10 +462,13 @@ def search(q: str, limit: int = 40) -> dict:
         hits.append((score, {"type": kind, "title": title, **{k: v for k, v in more.items() if v not in (None, "")}}))
 
     shown, _, held = mission._attention(d)
+    names = {p.get("id"): p.get("name") for p in d.get("projects", [])}
     for a in shown:
         kind = "decision" if a.get("kind") == "work" else "todo"
         add(6, kind, a.get("title"), "%s %s %s %s" % (a.get("org"), a.get("body"), a.get("why"), a.get("action")),
-            id=a.get("id"), sub=KIND_LABEL.get(a.get("kind"), ""), due=a.get("due"), url=a.get("url"), track=a.get("track"))
+            id=a.get("id"), sub=(names.get(a.get("track")) or str(a.get("list") or "").replace("-", " ").capitalize()
+                                 if kind == "decision" else "") or KIND_LABEL.get(a.get("kind"), ""),
+            due=a.get("due"), url=a.get("url"), track=a.get("track"))
     for p in d.get("projects", []):
         add(5, "track", p.get("name"), "%s %s %s %s %s" % (p.get("field"), p.get("desc"), p.get("next"),
                                                             " ".join(p.get("aliases") or []), p.get("category")),
@@ -476,7 +479,7 @@ def search(q: str, limit: int = 40) -> dict:
         add(3 if o.get("stage") in mission.OPEN_STAGES else 2, "opp", o.get("title"),
             "%s %s %s %s" % (o.get("org"), o.get("group"), o.get("kind"), o.get("note")), id=o.get("id"),
             sub=", ".join(x for x in (o.get("org"), o.get("stage")) if x), due=o.get("deadline"), url=o.get("url"),
-            folder=o.get("folder"), area=o.get("area"))
+            folder=o.get("folder"), area=o.get("area"), src=o.get("src"))
     for p in d.get("papers", []):
         add(4, "paper", p.get("title"), "%s %s" % (p.get("project"), p.get("stage")), path=p.get("path"),
             sub=p.get("stage"), track=p.get("track"))

@@ -235,6 +235,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(hit("fellowship"), [("todo", "Fellowship one"), ("opp", "Fellowship one")])
         self.assertEqual(hit("pilot approve"), [("decision", "Track: approve the pilot note")])
         self.assertEqual(hit("pharmacology"), [("track", "Example track")])
+        self.assertEqual(mission_plan.search("pilot")["hits"][0]["sub"], "Example track")   # where the ask came from
+        self.assertEqual(mission_plan.search("fellowship")["hits"][1]["src"], "opps500")
         self.assertEqual(hit("occupancy"), [("paper", "Occupancy paper")])
         self.assertEqual(hit("   "), [])
         self.assertEqual(hit("zzzz"), [])

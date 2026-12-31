@@ -419,7 +419,8 @@ overdue, plus decisions) for the tab badge; `urgent` stays for older clients.
   next call starts a new one. Each track in `GET /mission` carries `chat` (null or the chat object), and the chat
   shows in `plan.agents` with `item` set to `t:<track id>`.
 - `GET /mission/search?q=&limit=40`: `{q, hits: [{type: todo|decision|track|opp|paper|dossier|held|note|source,
-  title, id?, sub?, due?, url?, path?, folder?, track?, area?, book?}]}`. Every word must match. Best first.
+  title, id?, sub?, due?, url?, path?, folder?, track?, area?, src?, book?}]}`. Every word must match. Best first.
+  A decision's `sub` is its track or list name; an `opp` hit carries the `src` of its row in `opps`.
 - `GET /mission/calendar`: `{url, webcal}`, the address of a calendar feed of dated rows and track milestones.
   The address carries its own key and needs no token, so a calendar app can subscribe to it.
   `POST /mission/calendar/reset` replaces the key and returns the new address. `GET /mission/calendar.ics?key=`
