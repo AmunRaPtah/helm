@@ -98,6 +98,9 @@ class Plan(unittest.TestCase):
         self.assertEqual(p["pace"]["opps"]["weeks_left"], 16)
         self.assertIsNone(p["pace"]["jobs"]["weeks_left"])
 
+    def test_the_full_payload_says_who_too(self):
+        self.assertEqual({a["who"] for a in mission_plan.full()["attention"]}, {"you", "agent"})
+
     def test_summary_carries_the_badge(self):
         s = mission_plan.summary()["plan"]
         self.assertEqual((s["due_today"], s["decisions"], s["badge"]), (1, 1, 2))

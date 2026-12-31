@@ -653,7 +653,7 @@ async def mission_answer(item_id: str, body: MissionHandoff, authorization: Opti
 @app.get("/mission")
 def mission_full(graph: int = Query(0), authorization: Optional[str] = Header(None)):
     check_auth(authorization)
-    return mission.full(graph=bool(graph))
+    return mission_plan.full(graph=bool(graph))
 
 
 @app.get("/mission/graph")

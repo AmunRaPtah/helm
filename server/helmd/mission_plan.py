@@ -106,6 +106,13 @@ def summary() -> dict:
     return s
 
 
+def full(graph: bool = False) -> dict:
+    d = mission.full(graph=graph)
+    chats = mission._state().get("chats", {})
+    d["attention"] = [decorate(a, chats) for a in d.get("attention", [])]
+    return d
+
+
 # ---------- today ----------
 
 def _agents(chats: dict, titles: dict) -> list:
