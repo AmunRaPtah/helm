@@ -17,6 +17,7 @@ only ever stored as text.
 Anything damaged (tracks.json, vetting.json, private_terms.json, the queue) stops vetting, and so
 does a missing private_terms.json. A subject that cannot be cleaned is never sent.
 """
+import functools
 import fcntl
 import glob
 import hashlib
@@ -116,6 +117,11 @@ SECRET = re.compile(r"\b(pass(word|code|phrase|port)|iban|pin|cvv|otp|2fa|secret
 def subject(title, private=()):
     """The programme or platform a to-do is about, without the user's own notes on it.
     None when it cannot be cleaned: such an item is not sent."""
+    return _subject(str(title or ""), tuple(private))
+
+
+@functools.lru_cache(maxsize=None)   # duplicates are found by comparing every pair of subjects
+def _subject(title, private):
     t = re.sub(r"[(\[][^)\]]*([)\]]|$)", " ", scrub(title))
     t = re.split(r";|, (?:needs|ask|blocked|portal|saved)\b|: (?:ask|then|submit|send|record)\b", t)[0]
     for w in private:
