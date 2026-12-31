@@ -196,6 +196,9 @@ async def create_session(request: Request, authorization: Optional[str] = Header
     if harness not in HARNESS_IDS:
         raise HTTPException(400, f"unknown harness {harness!r}")
     hx = next(h for h in get_harnesses() if h["id"] == harness)
+    if harness == "pc" and not hx["available"]:
+        # The list shows the last check, and a busy link can fail one.
+        hx["available"] = await asyncio.to_thread(pc.online, 5)
     if not hx["available"]:
         raise HTTPException(400, f"{hx['name']} is not available right now")
     # Every chat gets a definite model, so it can always be shown.
