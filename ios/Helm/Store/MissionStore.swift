@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// Mission's state: the summary (home screen and tab badge), the full payload
-/// (tracks, applications, held to-dos, papers) and the graph, all cached on disk
-/// so the tab opens instantly offline.
+/// Mission's state: the plan (the Today page), the summary (tab badge and tallies),
+/// the full payload (tracks, applications, held to-dos, papers) and the graph, all
+/// cached on disk so the tab opens instantly offline.
 @MainActor @Observable
 final class MissionStore {
     static let shared = MissionStore()
@@ -15,7 +15,17 @@ final class MissionStore {
         let label: String
     }
 
+    /// An answer that has gone out, while the toast still offers its chat.
+    struct Sent: Identifiable, Equatable {
+        let id = UUID()
+        let title: String
+        let session: Session
+    }
+
     private(set) var summary: MissionSummary?
+    private(set) var plan: MissionPlan?
+    /// The plan's last failure (home screen).
+    private(set) var planError: String?
     private(set) var data: MissionData?
     /// The summary's last failure (home screen).
     private(set) var error: String?
@@ -28,8 +38,14 @@ final class MissionStore {
     private(set) var graph: MissionGraph?
     private(set) var graphError: String?
     var undo: Undo?
+    var sent: Sent?
+    /// Rows and tracks ("t:" and the track id) with a hand-off on its way to the box.
+    private(set) var sending: Set<String> = []
 
     @ObservationIgnored private var undoTimer: Task<Void, Never>?
+    @ObservationIgnored private var sentTimer: Task<Void, Never>?
+    /// Goes up with every change made here, so a plan fetched before it is not shown after it.
+    @ObservationIgnored private var planEdits = 0
     @ObservationIgnored private var fullFetched: Date?
 
     /// Goes up when the server changes, so late answers from the old one are dropped.
@@ -40,9 +56,11 @@ final class MissionStore {
         if let j = DiskCache.loadMissionSummary() { summary = MissionSummary(json: j) }
         else { summary = data?.summary }
         if let j = DiskCache.loadMissionGraph() { graph = MissionGraph(json: j) }
+        if let j = DiskCache.loadMissionPlan() { plan = MissionPlan(json: j) }
     }
 
-    var urgent: Int { summary?.urgent ?? 0 }
+    /// The tab badge: due today or overdue plus decisions, or the urgent count from an older box.
+    var badge: Int { summary?.planBadge ?? summary?.urgent ?? 0 }
 
     /// Polls the summary while the app is active so the tab badge stays current.
     func run(api: APIClient) async {
@@ -65,6 +83,28 @@ final class MissionStore {
         } catch {
             if mine == era { self.error = APIClient.describe(error) }
         }
+    }
+
+    func refreshPlan(_ api: APIClient) async {
+        let mine = era, edits = planEdits
+        do {
+            let j = try await api.missionPlan()
+            // A row dismissed while this was on its way would come back for a moment.
+            guard mine == era, edits == planEdits else { return }
+            plan = MissionPlan(json: j)
+            DiskCache.saveMissionPlan(j)
+            planError = nil
+            lastSync = Date()
+        } catch is CancellationError {
+        } catch {
+            if mine == era { planError = APIClient.describe(error) }
+        }
+    }
+
+    /// The home screen: the plan, and the summary for the badge and the tallies.
+    func refreshHome(_ api: APIClient) async {
+        await refreshPlan(api)
+        await refreshSummary(api)
     }
 
     /// Fetches the full payload unless it was fetched in the last couple of minutes
@@ -124,7 +164,9 @@ final class MissionStore {
             await refreshSummary(api)
             if let s = summary, s.generated != before, !s.building { break }
         }
-        if data != nil, mine == era { await loadFull(api) }
+        guard mine == era else { return }
+        await refreshPlan(api)
+        if data != nil { await loadFull(api) }
     }
 
     // MARK: Needs you
@@ -138,7 +180,7 @@ final class MissionStore {
         await act(item, action: "snooze", days: days, label: label, api: api)
     }
 
-    /// Moves a held to-do into Needs you, overruling the check. Stays there until unkept.
+    /// Moves a held to-do onto the list, overruling the check. Stays there until unkept.
     func keep(_ item: AttentionItem, api: APIClient) async {
         let at = data?.held.firstIndex { $0.id == item.id }
         data?.held.removeAll { $0.id == item.id }
@@ -147,8 +189,9 @@ final class MissionStore {
             try await api.missionAttention(item.id, action: "keep")
             guard mine == era else { return }
             Haptics.success()
-            HelmToast.success("Moved to Needs you")
+            HelmToast.success("Moved to your list")
             await loadFull(api)
+            await refreshPlan(api)
         } catch {
             guard mine == era else { return }
             // Only this row: others may have changed meanwhile.
@@ -170,6 +213,75 @@ final class MissionStore {
             HelmToast.error("Couldn't change \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
         }
         await loadFull(api)
+        await refreshPlan(api)
+    }
+
+    // MARK: Hand to an agent
+
+    /// Hands a to-do to an agent, or finds the chat it already has. Returns the chat to open.
+    func handOff(_ item: AttentionItem, api: APIClient) async -> Session? {
+        guard !sending.contains(item.id) else { return nil }
+        sending.insert(item.id)
+        defer { sending.remove(item.id) }
+        let mine = era
+        do {
+            let s = try await api.missionStart(item.id)
+            guard mine == era else { return nil }
+            Haptics.success()
+            planEdits += 1
+            plan?.setChat(MissionChat(session: s), on: item.id)
+            Task { await self.refreshHome(api) }
+            return s
+        } catch {
+            guard mine == era else { return nil }
+            HelmToast.error("Couldn't hand \u{201C}\(item.title)\u{201D} to an agent: \(APIClient.describe(error))")
+            await refreshPlan(api)
+            return nil
+        }
+    }
+
+    /// Puts an agent on a track's next step, or finds the chat already doing it.
+    func continueTrack(_ track: MissionTrack, api: APIClient) async -> Session? {
+        let key = "t:" + track.id
+        guard !sending.contains(key) else { return nil }
+        sending.insert(key)
+        defer { sending.remove(key) }
+        let mine = era
+        do {
+            let s = try await api.missionTrackStart(track.id)
+            guard mine == era else { return nil }
+            Haptics.success()
+            if var d = data, let i = d.tracks.firstIndex(where: { $0.id == track.id }) {
+                d.tracks[i].chat = MissionChat(session: s)
+                data = d
+            }
+            Task { await self.refreshPlan(api) }
+            return s
+        } catch {
+            guard mine == era else { return nil }
+            HelmToast.error("Couldn't start an agent on \u{201C}\(track.name)\u{201D}: \(APIClient.describe(error))")
+            return nil
+        }
+    }
+
+    /// Answers a decision. The row leaves at once; the toast offers the chat that carries it on.
+    func answer(_ item: AttentionItem, text: String, api: APIClient) async {
+        let at = summary?.attention.firstIndex { $0.id == item.id }
+        let spot = hideLocally(item)
+        sending.insert(item.id)
+        defer { sending.remove(item.id) }
+        let mine = era
+        do {
+            let s = try await api.missionAnswer(item.id, text: text)
+            guard mine == era else { return }
+            Haptics.success()
+            showSent(Sent(title: item.title, session: s))
+            await refreshHome(api)
+        } catch {
+            guard mine == era else { return }
+            putBack(item, at: at, spot: spot)
+            HelmToast.error("Couldn't send your answer: \(APIClient.describe(error))")
+        }
     }
 
     // MARK: Graph
@@ -230,24 +342,35 @@ final class MissionStore {
 
     private func act(_ item: AttentionItem, action: String, days: Int?, label: String, api: APIClient) async {
         let at = summary?.attention.firstIndex { $0.id == item.id }
-        hideLocally(item)
+        let spot = hideLocally(item)
         let mine = era
         Haptics.success()
         do {
             try await api.missionAttention(item.id, action: action, days: days)
             guard mine == era else { return }
             showUndo(Undo(item: item, label: label))
-            await refreshSummary(api)  // also re-caches the summary without the row
+            await refreshHome(api)  // also re-caches both without the row
         } catch {
             guard mine == era else { return }
-            // Only this row: others may have been dismissed meanwhile.
-            if let at, var s = summary, !s.attention.contains(where: { $0.id == item.id }) {
-                s.attention.insert(item, at: min(at, s.attention.count))
-                s.attentionHidden = max(0, s.attentionHidden - 1)
-                if item.priority == .high { s.urgent += 1 }
-                summary = s
-            }
+            putBack(item, at: at, spot: spot)
             HelmToast.error("Couldn't update \u{201C}\(item.title)\u{201D}: \(APIClient.describe(error))")
+        }
+    }
+
+    /// Only this row: others may have been dismissed meanwhile.
+    private func putBack(_ item: AttentionItem, at: Int?, spot: MissionPlan.Spot?) {
+        if var s = summary, !s.attention.contains(where: { $0.id == item.id }) {
+            if let at { s.attention.insert(item, at: min(at, s.attention.count)) }
+            s.attentionHidden = max(0, s.attentionHidden - 1)
+            if item.priority == .high { s.urgent += 1 }
+            if let b = s.planBadge, item.countsForBadge { s.planBadge = b + 1 }
+            summary = s
+        }
+        if let spot, var p = plan {
+            planEdits += 1
+            p.insert(item, at: spot)
+            p.hidden = max(0, p.hidden - 1)
+            plan = p
         }
     }
 
@@ -260,12 +383,12 @@ final class MissionStore {
         } catch {
             HelmToast.error("Couldn't undo: \(APIClient.describe(error))")
         }
-        await refreshSummary(api)
+        await refreshHome(api)
     }
 
     func restoreAll(api: APIClient) async {
         // restore-all needs any well-formed id; the server ignores which.
-        let anyId = summary?.attention.first?.id ?? "0000000000"
+        let anyId = plan?.allRows.first?.id ?? summary?.attention.first?.id ?? "0000000000"
         do {
             try await api.missionAttention(anyId, action: "restore-all")
             undo = nil
@@ -273,18 +396,41 @@ final class MissionStore {
         } catch {
             HelmToast.error("Couldn't restore: \(APIClient.describe(error))")
         }
-        await refreshSummary(api)
+        await refreshHome(api)
     }
 
-    private func hideLocally(_ item: AttentionItem) {
-        guard var s = summary else { return }
-        s.attention.removeAll { $0.id == item.id }
-        s.attentionHidden += 1
-        if item.priority == .high { s.urgent = max(0, s.urgent - 1) }
-        summary = s
+    /// Takes a row off the summary and the plan before the box has agreed. Returns
+    /// where it sat in the plan.
+    @discardableResult
+    private func hideLocally(_ item: AttentionItem) -> MissionPlan.Spot? {
+        if var s = summary {
+            s.attention.removeAll { $0.id == item.id }
+            s.attentionHidden += 1
+            if item.priority == .high { s.urgent = max(0, s.urgent - 1) }
+            if let b = s.planBadge, item.countsForBadge { s.planBadge = max(0, b - 1) }
+            summary = s
+        }
+        guard var p = plan, let spot = p.remove(item.id) else { return nil }
+        planEdits += 1
+        p.hidden += 1
+        plan = p
+        return spot
+    }
+
+    private func showSent(_ s: Sent) {
+        undo = nil
+        undoTimer?.cancel()
+        sent = s
+        sentTimer?.cancel()
+        sentTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.sent?.id == s.id { self?.sent = nil }
+        }
     }
 
     private func showUndo(_ u: Undo) {
+        sent = nil
         undo = u
         undoTimer?.cancel()
         undoTimer = Task { [weak self] in
@@ -299,8 +445,13 @@ final class MissionStore {
         era += 1
         loadingFull = false
         summary = nil
+        plan = nil
+        planError = nil
         data = nil
         error = nil
+        sent = nil
+        sending = []
+        planEdits += 1
         fullError = nil
         graph = nil
         graphError = nil

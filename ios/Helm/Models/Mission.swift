@@ -43,6 +43,16 @@ struct AttentionItem: Identifiable, Hashable {
     var kept: Bool
     var verdict: HeldVerdict?
     var reason: String
+    /// "you" or "agent": whether anything in the row's own words stops an agent finishing it.
+    var who: String
+    /// What is in the way when it is yours ("Video", "Sign-in"). A guess, shown as a hint.
+    var blocker: String
+    /// The chat this was handed to.
+    var chat: MissionChat?
+    /// Decisions only: the work list that asked, what that list is for and when it asked.
+    var list: String?
+    var context: String?
+    var asked: Double?
 
     init?(json j: JSONValue) {
         guard let id = j["id"]?.string, !id.isEmpty else { return nil }
@@ -67,6 +77,22 @@ struct AttentionItem: Identifiable, Hashable {
         kept = j["kept"]?.bool ?? false
         verdict = j["verdict"]?.string.flatMap(HeldVerdict.init(rawValue:))
         reason = j["reason"]?.string ?? ""
+        who = j["who"]?.string ?? ""
+        blocker = j["blocker"]?.string ?? ""
+        chat = MissionChat(json: j["chat"])
+        list = j["list"]?.nonEmptyString
+        context = j["context"]?.nonEmptyString
+        asked = j["asked"]?.double
+    }
+
+    /// Something a session is waiting on the user to decide. `body` is the question.
+    var isDecision: Bool { kind == "work" }
+
+    /// Due today or overdue, or a decision: what the tab badge counts.
+    var countsForBadge: Bool {
+        if isDecision { return true }
+        guard let n = due.flatMap(MissionDate.daysFromToday) else { return false }
+        return n <= 0
     }
 
     /// Kinds whose `ref` is an opportunity or job application id.
@@ -78,10 +104,12 @@ struct AttentionItem: Identifiable, Hashable {
 
     var link: URL? { MissionLink.url(url) }
 
-    var icon: String {
+    var icon: String { Self.icon(for: kind) }
+
+    static func icon(for kind: String) -> String {
         switch kind {
         case "task": return "checklist"
-        case "work": return "hammer"
+        case "work": return "questionmark.bubble"
         case "ladder": return "stairs"
         case "grants", "opps500", "checklist": return "sparkles"
         case "jobs", "campaign": return "briefcase"
@@ -212,6 +240,8 @@ struct MissionSummary {
     var attention: [AttentionItem]
     var attentionHidden: Int
     var urgent: Int
+    /// Due today or overdue, plus decisions. Missing from an older box.
+    var planBadge: Int?
     /// To-dos kept out of Needs you. The list itself is in the full payload.
     var heldCount: Int
     var tracks: [TrackTally]
@@ -231,6 +261,7 @@ struct MissionSummary {
         attention = att
         attentionHidden = j["attention_hidden"]?.int ?? 0
         urgent = j["urgent"]?.int ?? att.filter { $0.priority == .high }.count
+        planBadge = j["plan"]?["badge"]?.int
         // A count in the summary, the rows themselves in the full payload.
         heldCount = j["held"]?.array?.count ?? j["held"]?.int ?? 0
         tracks = (j["tracks"]?.array ?? []).compactMap(TrackTally.init(json:))
@@ -285,6 +316,8 @@ struct MissionTrack: Identifiable, Hashable {
     var tasksTotal: Int
     var recent: [Event]
     var needs: [Need]
+    /// The chat an agent is carrying this track on in.
+    var chat: MissionChat?
 
     init?(json j: JSONValue) {
         let path = j["path"]?.nonEmptyString
@@ -319,6 +352,7 @@ struct MissionTrack: Identifiable, Hashable {
             guard let t = n["text"]?.nonEmptyString else { return nil }
             return Need(text: t, due: n["due"]?.nonEmptyString)
         }
+        chat = MissionChat(json: j["chat"])
     }
 
     func matches(_ q: String) -> Bool {
@@ -530,6 +564,23 @@ enum MissionDate {
         guard let d = date(s) else { return nil }
         let cal = Calendar.current
         return cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: d)).day
+    }
+
+    private static let dayMonth: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale.current
+        f.dateFormat = "EEE d MMM"
+        return f
+    }()
+
+    /// A day of the agenda: "Sat 3 Jan, in 3 days".
+    static func dayTitle(_ s: String, left: Int) -> String {
+        let day = date(s).map { dayMonth.string(from: $0) } ?? s
+        switch left {
+        case 0: return "\(day), today"
+        case 1: return "\(day), tomorrow"
+        default: return left > 1 ? "\(day), in \(left) days" : day
+        }
     }
 
     /// "today", "in 3d", "5d ago", or the date itself when far out.

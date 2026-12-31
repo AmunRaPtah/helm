@@ -27,6 +27,52 @@ extension APIClient {
         _ = try await request("POST", "/mission/attention/\(encode(id))/\(action)", query: query)
     }
 
+    /// The Today page in one call: focus, decisions, agents, agenda, pace.
+    func missionPlan() async throws -> JSONValue {
+        try await request("GET", "/mission/plan")
+    }
+
+    /// Hands a to-do to an agent. Returns the chat: a new one, or the one it already has.
+    func missionStart(_ id: String) async throws -> Session {
+        try missionChat(try await request("POST", "/mission/attention/\(encode(id))/start", body: .object([:])))
+    }
+
+    /// Answers a decision. The chat records the answer and carries on; the row leaves the list.
+    func missionAnswer(_ id: String, text: String) async throws -> Session {
+        try missionChat(try await request("POST", "/mission/attention/\(encode(id))/answer",
+                                          body: .object(["text": .string(text)])))
+    }
+
+    /// Puts an agent on a track's next step. While that chat runs, returns it again.
+    func missionTrackStart(_ id: String) async throws -> Session {
+        try missionChat(try await request("POST", "/mission/tracks/\(encode(id))/start", body: .object([:])))
+    }
+
+    private func missionChat(_ v: JSONValue) throws -> Session {
+        if let s = v["session"].flatMap(Session.init(json:)) { return s }
+        throw APIError.decoding(v["error"]?.nonEmptyString ?? "the box sent no chat")
+    }
+
+    /// Every word must match. Best first.
+    func missionSearch(_ q: String) async throws -> [MissionHit] {
+        MissionHit.list(try await request("GET", "/mission/search", query: [URLQueryItem(name: "q", value: q)]))
+    }
+
+    /// The address of the calendar feed. It carries its own key, so a calendar app can subscribe.
+    func missionCalendar() async throws -> MissionCalendar {
+        try calendarAddress(try await request("GET", "/mission/calendar"))
+    }
+
+    /// Replaces the key: the old address stops working.
+    func missionCalendarReset() async throws -> MissionCalendar {
+        try calendarAddress(try await request("POST", "/mission/calendar/reset"))
+    }
+
+    private func calendarAddress(_ v: JSONValue) throws -> MissionCalendar {
+        if let c = MissionCalendar(json: v) { return c }
+        throw APIError.decoding("the box sent no calendar address")
+    }
+
     func missionGraph() async throws -> JSONValue {
         try await request("GET", "/mission/graph")
     }

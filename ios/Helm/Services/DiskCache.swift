@@ -73,6 +73,9 @@ enum DiskCache {
     static func loadMissionSummary() -> JSONValue? { load(JSONValue.self, from: url("mission-summary.json")) }
     static func saveMissionSummary(_ v: JSONValue) { save(v, to: url("mission-summary.json")) }
 
+    static func loadMissionPlan() -> JSONValue? { load(JSONValue.self, from: url("mission-plan.json")) }
+    static func saveMissionPlan(_ v: JSONValue) { save(v, to: url("mission-plan.json")) }
+
     static func loadMission() -> JSONValue? { load(JSONValue.self, from: url("mission.json")) }
     static func saveMission(_ v: JSONValue) { save(v, to: url("mission.json")) }
 
@@ -161,6 +164,7 @@ enum DiskCache {
             try? FileManager.default.removeItem(at: r.appendingPathComponent("sessions.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-summary.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission.json"))
+            try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-plan.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("mission-graph.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("notebook.json"))
             try? FileManager.default.removeItem(at: r.appendingPathComponent("notes.json"))
