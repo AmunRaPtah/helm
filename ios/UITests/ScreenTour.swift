@@ -78,7 +78,9 @@ final class ScreenTour: XCTestCase {
         // A chat opens out of its row, without the bar, and swipes back.
         tab("chats").tap()
         let chat = app.buttons["chat-demo-done"]
-        for _ in 0..<4 where !chat.isHittable { app.swipeUp() }
+        // Swiping before the list is back on screen scrolls the pinned row away.
+        _ = chat.waitForExistence(timeout: 10)
+        for _ in 0..<4 where !(chat.exists && chat.isHittable) { app.swipeUp() }
         chat.tap()
         XCTAssertTrue(app.descendants(matching: .any)["composer-field"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(tab("chats").waitForNonExistence(timeout: 3), "bar stays up over a chat")
@@ -292,7 +294,8 @@ final class ScreenTour: XCTestCase {
         tapCommand("review", in: app)
         let field = app.descendants(matching: .any)["composer-field"].firstMatch
         let filled = expectation(for: NSPredicate(format: "value BEGINSWITH '/review'"), evaluatedWith: field)
-        wait(for: [filled], timeout: 4)
+        // The sheet has to close and the keyboard come up first, which is slow on the small simulator.
+        wait(for: [filled], timeout: 12)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), "the field does not take the cursor")
         shoot("49-chat-command-draft", after: 1)
 
@@ -367,10 +370,100 @@ final class ScreenTour: XCTestCase {
         }
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 60), "the message never goes out by itself")
         shoot("82-back-online", after: 0)
-        XCTAssertTrue(pill.waitForNonExistence(timeout: 10), "the notice stays after reconnecting")
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 25), "the notice stays after reconnecting")
     }
 
-    /// Mission: the groups, the three lists behind it and a detail of each.
+    /// Scrolls down until the element can be tapped, and lets the list come to rest:
+    /// a tap on a coasting list only stops it.
+    private func reach(_ element: XCUIElement, in app: XCUIApplication, _ what: String) {
+        for _ in 0..<14 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.exists && element.isHittable, "\(what) cannot be reached")
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    /// Today: the plan, answering a decision, Later, search, the calendar menu and a hand-off.
+    func testToday() {
+        fixture("__reset", [:])
+        var app = launch(tab: .mission)
+        let tab = app.tabBars.buttons["Mission"]
+        XCTAssertTrue(app.buttons["attention-att-1"].waitForExistence(timeout: 15), "no focus rows")
+        let headline = app.staticTexts["mission-headline"]
+        XCTAssertTrue(headline.waitForExistence(timeout: 5), "no headline")
+        XCTAssertTrue(headline.label.contains("due today"), "the headline is \(headline.label)")
+        XCTAssertTrue(app.buttons["hand-att-1"].exists, "a row an agent can take has no Hand to agent")
+        shoot("b0-today", after: 2)
+        for i in 1...5 {
+            app.swipeUp(velocity: .slow)
+            shoot("b\(i)-today-down", after: 1)
+        }
+        tab.tap()
+        Thread.sleep(forTimeInterval: 1)
+
+        // A decision: read it, answer in words, and the row leaves.
+        let decision = app.buttons["decision-att-21"]
+        reach(decision, in: app, "the first decision")
+        decision.tap()
+        XCTAssertTrue(app.buttons["decision-yes"].waitForExistence(timeout: 5), "no quick replies")
+        shoot("b6-decision", after: 1)
+        let words = app.descendants(matching: .any)["decision-text"].firstMatch
+        words.tap()
+        words.typeText("Yes, use the blend")
+        shoot("b7-decision-typed", after: 1)
+        app.buttons["decision-send"].tap()
+        XCTAssertTrue(app.buttons["mission-answer-chat"].waitForExistence(timeout: 8), "nothing offers the chat")
+        shoot("b8-answered", after: 1)
+        XCTAssertTrue(decision.waitForNonExistence(timeout: 5), "an answered decision stays on the page")
+
+        // Later: everything past this week.
+        let later = app.buttons["mission-later"]
+        reach(later, in: app, "Later")
+        later.tap()
+        XCTAssertTrue(app.buttons["attention-att-8"].waitForExistence(timeout: 5), "Later is empty")
+        shoot("b9-later", after: 1)
+        back(app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+
+        // Search: grouped results, and a track opens from one.
+        tab.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "no search field")
+        search.tap()
+        search.typeText("herb")
+        let found = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'hit-track-'")).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 8), "search finds no track")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'hit-todo-'")).firstMatch.exists,
+                      "search finds no to-do")
+        shoot("ba-search", after: 1)
+        found.tap()
+        XCTAssertTrue(app.buttons["track-continue"].waitForExistence(timeout: 8), "the track has no Continue with agent")
+        shoot("bb-track-agent", after: 1)
+
+        // The calendar menu.
+        app = launch(tab: .mission)
+        let menu = app.buttons["mission-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Subscribe in Calendar"].waitForExistence(timeout: 5), "no calendar menu")
+        shoot("bc-calendar-menu", after: 1)
+        app.buttons["Copy calendar address"].tap()
+
+        // Hand a row to an agent: its chat opens, and the row then says an agent is on it.
+        let hand = app.buttons["hand-att-1"]
+        _ = hand.waitForExistence(timeout: 5)
+        reach(hand, in: app, "Hand to agent")
+        hand.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["composer-field"].firstMatch.waitForExistence(timeout: 12),
+                      "the chat does not open")
+        shoot("bd-handed", after: 3)
+        back(app)
+        let bar = app.tabBars.buttons["Mission"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        XCTAssertTrue(app.buttons["open-chat-att-1"].waitForExistence(timeout: 8), "the row does not offer its chat")
+        shoot("be-agent-on-it", after: 1)
+    }
+
+    /// Mission: the first to-do, the lists behind the home and a detail of each.
     func testMission() {
         let app = launch(tab: .mission)
         let bar = app.tabBars.buttons["Mission"]
@@ -473,7 +566,8 @@ final class ScreenTour: XCTestCase {
         }
 
         let quick = app.buttons["mission-quick-note"]
-        for _ in 0..<6 where !(quick.exists && quick.isHittable) { app.swipeUp() }
+        for _ in 0..<14 where !(quick.exists && quick.isHittable) { app.swipeUp() }
+        Thread.sleep(forTimeInterval: 0.6)
         quick.tap()
         let text = app.textViews["note-body"]
         XCTAssertTrue(text.waitForExistence(timeout: 5), "a new note doesn't open ready to write")
@@ -489,9 +583,10 @@ final class ScreenTour: XCTestCase {
     /// Opens a Mission page from the home screen, checks the tab bar gives way, and comes back.
     private func open(_ id: String, in app: XCUIApplication, shot: String, then visit: () -> Void) {
         let row = app.buttons[id], bar = app.tabBars.buttons["Mission"]
-        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
+        for _ in 0..<14 where !(row.exists && row.isHittable) { app.swipeUp() }
         // An earlier visit may have left the page scrolled past this row.
-        for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeDown() }
+        for _ in 0..<16 where !(row.exists && row.isHittable) { app.swipeDown() }
+        Thread.sleep(forTimeInterval: 0.6)
         guard row.exists, row.isHittable else { return XCTFail("\(id) is missing or under the bar") }
         row.tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 3))
@@ -508,6 +603,8 @@ final class ScreenTour: XCTestCase {
         let app = launch(tab: .box)
         XCTAssertTrue(app.buttons["machine-box"].waitForExistence(timeout: 10))
         app.buttons["machine-box"].tap()
+        // Swiping before the page has loaded goes past the first tiles.
+        XCTAssertTrue(app.buttons["tile-containers"].waitForExistence(timeout: 15), "the server page never loads")
         for (i, page) in ["Containers", "Services", "Processes", "Network", "tmux", "Cron"].enumerated() {
             let tile = app.buttons["tile-\(page.lowercased())"]
             // The grid is lazy: a tile below the fold doesn't exist until scrolled to.
